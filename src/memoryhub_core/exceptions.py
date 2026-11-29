@@ -357,3 +357,7 @@ class RequestForbiddenError(PermissionError):
 
 class DecisionUnavailableError(RuntimeError):
     """The change a request asks for has no service in this deployment yet (for example, lifecycle before C7)."""
+
+
+class LifecycleConflictError(ValueError):
+    """The memory is not in a state this lifecycle change can apply to (for example, not deleted)."""
