@@ -153,6 +153,14 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   membership through project governance, which rechecks the reviewer's live
   project role, refuses archived projects and audits `project.member_added`;
   people may ask for the admin, member or viewer role, never owner (#730).
+- Memory lifecycle (`services/lifecycle.py`): `restore_deleted` undoes exactly
+  one soft delete and `hard_delete` removes a memory's whole version and
+  descendant closure, both in the caller's transaction with tenant and
+  moderation checks and their own audit event. Review decisions on restore
+  and hard-delete requests now apply them; personal memories are never
+  changed through review (#667). The operator hard delete
+  (`services.admin.hard_delete_memory`) uses the same removal, so newer
+  versions and deeper descendants are no longer left behind (#712, #729).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.

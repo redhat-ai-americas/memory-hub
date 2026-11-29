@@ -20,9 +20,11 @@ delegated, never re-implemented here:
 - restore from deletion and hard delete: the lifecycle service.
 
 The lifecycle contract is ``LifecycleService``: two coroutines that change
-the memory in the caller's transaction and never commit. Until the lifecycle service provides
-``memoryhub_core.services.lifecycle`` with them, those two decisions raise
-``DecisionUnavailableError``; tests pass a contract fixture.
+the memory in the caller's transaction, check the reviewer's moderation
+authority and never commit. ``memoryhub_core.services.lifecycle`` provides
+them; a deployment without that module answers ``DecisionUnavailableError``
+for those two decisions. A memory that can no longer be restored or removed
+turns into ``RequestValidationError``, so the reviewer rejects the request.
 
 Contradiction reports are listed with the queue but decided on their own
 path (``services.memory.review_contradiction``, #738). Notifications about a
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import importlib
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -43,6 +46,9 @@ from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.exceptions import (
     DecisionUnavailableError,
+    LifecycleConflictError,
+    MemoryAccessDeniedError,
+    MemoryNotFoundError,
     ProjectAccessDeniedError,
     ProjectReadOnlyError,
     RequestNotFoundError,
@@ -69,10 +75,10 @@ class LifecycleService(Protocol):
     """What the review queue needs from the lifecycle service."""
 
     async def restore_deleted(self, session: AsyncSession, *, memory_id: uuid.UUID, tenant_id: str,
-                              actor_id: str) -> None: ...
+                              actor_id: str, access: Access | None = None) -> dict: ...
 
     async def hard_delete(self, session: AsyncSession, *, memory_id: uuid.UUID, tenant_id: str, actor_id: str,
-                          reason: str) -> None: ...
+                          reason: str, access: Access | None = None) -> dict: ...
 
 
 def default_lifecycle() -> LifecycleService | None:
@@ -207,9 +213,10 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
     if request.kind == "restore":
         node = await _memory(session, request)
         if node.deleted_at is not None:
-            await _lifecycle(lifecycle).restore_deleted(session, memory_id=node.id, tenant_id=tenant,
-                                                        actor_id=reviewer)
-            return {"restored_from": "deleted"}
+            async with _lifecycle_errors():
+                restored = await _lifecycle(lifecycle).restore_deleted(
+                    session, memory_id=node.id, tenant_id=tenant, actor_id=reviewer, access=access)
+            return {"restored_from": "deleted", "restored": (restored or {}).get("restored")}
         if node.status != "quarantined":
             raise RequestValidationError("The memory is no longer quarantined")
         await moderation.restore_memory(session, memory_id=node.id, tenant_id=tenant, actor_id=reviewer,
@@ -218,9 +225,11 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
         return {"restored_from": "quarantined"}
     if request.kind == "hard_delete":
         node = await _memory(session, request)
-        await _lifecycle(lifecycle).hard_delete(session, memory_id=node.id, tenant_id=tenant, actor_id=reviewer,
-                                                reason=request.reason or "")
-        return {"hard_deleted": True}
+        async with _lifecycle_errors():
+            removed = await _lifecycle(lifecycle).hard_delete(
+                session, memory_id=node.id, tenant_id=tenant, actor_id=reviewer, reason=request.reason or "",
+                access=access)
+        return {"hard_deleted": True, "removed": (removed or {}).get("removed")}
     raise RequestValidationError(f"Requests of kind '{request.kind}' cannot be decided here")
 
 
@@ -231,6 +240,15 @@ async def _memory(session, request: ReviewRequest, *, live: bool = False) -> Mem
     if node is None:
         raise RequestValidationError("The memory no longer exists; reject the request")
     return node
+
+
+@asynccontextmanager
+async def _lifecycle_errors():
+    """A memory that changed since the request is a reason to reject it, not a server error."""
+    try:
+        yield
+    except (LifecycleConflictError, MemoryAccessDeniedError, MemoryNotFoundError) as exc:
+        raise RequestValidationError(str(exc)) from exc
 
 
 def _lifecycle(lifecycle: LifecycleService | None) -> LifecycleService:
