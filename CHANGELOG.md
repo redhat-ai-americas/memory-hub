@@ -134,6 +134,10 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 
 ### [Unreleased]
 
+- Requests (`models/requests.py`, `queries/requests.py`, `services/requests.py`,
+  migration `034_requests`): submit, withdraw and the locked decided
+  transition for promotion, shared-knowledge, project-access and restore
+  requests. Every change is audited in its own transaction (#719, #730).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.
@@ -169,6 +173,8 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 ### [Unreleased]
 
+- My requests endpoints: `GET/POST /api/me/requests`, `GET /api/me/requests/{id}`
+  and `POST /api/me/requests/{id}/withdraw` (users only).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
