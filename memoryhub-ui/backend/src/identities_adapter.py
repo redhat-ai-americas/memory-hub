@@ -1,0 +1,194 @@
+"""Agents, identities and API keys over HTTP.
+
+Thin routes. Clients and keys live in the auth service (its admin API, via
+``routes._admin_request``); who an agent belongs to and who may see its
+activity are decided in Core (``services.identities``,
+``queries.identities``, ``Access``). Nothing here builds SQL.
+
+- ``GET  /api/identities``: the viewer's agents (User) or the tenant's
+  clients (Admin), with whether each is bound to a person, last use and
+  status (new, active, stale, revoked). ``?status=`` filters. The owner's
+  name stays in the auth service (#738).
+- ``GET  /api/identities/{client_id}``: one identity and its activity over
+  the last 24 hours, where the viewer may see it.
+- ``PUT  /api/identities/{client_id}/owner``: an Admin assigns, changes or
+  clears the owner.
+- ``POST /api/identities/link``: a User links an unowned agent by showing
+  one of its API keys.
+- ``GET  /api/clients/{client_id}/keys``, ``POST .../keys``,
+  ``POST .../keys/{key_id}/revoke``: stand-alone API keys.
+
+Last use and activity of a user agent are that person's activity, so an
+Admin sees them for service identities only (#667).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from memoryhub_core.exceptions import IdentityConflictError, IdentityForbiddenError
+from memoryhub_core.queries import identities as identity_queries
+from memoryhub_core.services import identities as identity_service
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src import routes as auth_proxy
+from src.authorization import Access, AccessDep
+from src.config import Settings, get_settings
+from src.database import get_db
+from src.identity_views import STALE_AFTER, identity_view, people
+
+router = APIRouter()
+DbDep = Annotated[AsyncSession, Depends(get_db)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+Status = Literal["new", "active", "stale", "revoked"]
+
+
+class OwnerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    owner: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class LinkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(min_length=1, max_length=255)
+
+
+class NewKeyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=255)
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+
+
+def _key_view(access: Access, client: dict, key: dict) -> dict:
+    visible = access.can_see_identity_activity(client["client_id"], client.get("identity_type"))
+    return {**key, "last_used_at": key.get("last_used_at") if visible else None}
+
+
+async def _clients(settings: Settings, access: Access) -> list[dict]:
+    owner = access.principal.username if access.principal.role == "user" else None
+    response = await auth_proxy._admin_request(settings, "GET", "/admin/clients",
+                                               tenant_id=access.principal.tenant_id, owner=owner)
+    return [c for c in response.json() if c.get("tenant_id") == access.principal.tenant_id
+            and (owner is None or c.get("client_id") in access.agents)]
+
+
+async def _client(settings: Settings, access: Access, client_id: str, *, own: bool = False) -> dict:
+    """One tenant client; a User (or ``own``) only reaches clients bound to them."""
+    owner = access.principal.username if (own or access.principal.role == "user") else None
+    if owner is not None and client_id not in access.agents:
+        raise HTTPException(status_code=404, detail="Client not found")
+    response = await auth_proxy._admin_request(settings, "GET", f"/admin/clients/{quote(client_id, safe='')}",
+                                               tenant_id=access.principal.tenant_id, owner=owner)
+    client = response.json()
+    if client.get("tenant_id") != access.principal.tenant_id:
+        raise HTTPException(status_code=404, detail="Client not found")
+    return client
+
+
+@router.get("/api/identities")
+async def list_identities(settings: SettingsDep, access: AccessDep, status: Status | None = None,
+                          identity_type: Annotated[Literal["user", "service"] | None, Query(alias="type")] = None):
+    items = [identity_view(access, c) for c in await _clients(settings, access)]
+    if status:
+        items = [i for i in items if i["status"] == status]
+    if identity_type:
+        items = [i for i in items if i["identity_type"] == identity_type]
+    return {"items": items, "stale_after_days": STALE_AFTER.days}
+
+
+@router.get("/api/identities/{client_id}")
+async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
+    client = await _client(settings, access, client_id)
+    view = identity_view(access, client)
+    activity = None
+    if access.can_see_identity_activity(client_id, client.get("identity_type")):
+        activity = await identity_queries.identity_activity(db, access.principal.tenant_id, client_id)
+    return {**view, "activity_24h": activity}
+
+
+@router.put("/api/identities/{client_id}/owner")
+async def set_owner(client_id: str, body: OwnerBody, db: DbDep, settings: SettingsDep, access: AccessDep):
+    if not access.can_manage_identity_owners():
+        raise HTTPException(status_code=403, detail="Only an Admin assigns an agent's owner")
+    client = await _client(settings, access, client_id)
+    try:
+        await identity_service.assign_owner(db, access, client_id=client_id, owner=body.owner,
+                                            people=people(settings))
+        await db.commit()
+    except IdentityConflictError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
+    return identity_view(access, {**client, "owner": body.owner})
+
+
+@router.post("/api/identities/link")
+async def link_identity(body: LinkBody, db: DbDep, settings: SettingsDep, access: AccessDep):
+    if access.principal.role != "user":
+        raise HTTPException(status_code=403, detail="Agents are linked by the person who runs them")
+    proof = await auth_proxy._admin_request(settings, "POST", "/admin/verify-api-key",
+                                            json_body={"api_key": body.api_key,
+                                                       "tenant_id": access.principal.tenant_id})
+    client_id = proof.json()["client_id"]
+    try:
+        await identity_service.link_identity(db, access, client_id=client_id, people=people(settings))
+        await db.commit()
+    except (IdentityConflictError, IdentityForbiddenError) as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
+    linked = await auth_proxy._admin_request(settings, "GET", f"/admin/clients/{quote(client_id, safe='')}",
+                                             tenant_id=access.principal.tenant_id, owner=access.principal.username)
+    # Grants are loaded per request; this response already reflects the new binding.
+    return {**identity_view(access, linked.json()), "owned": True}
+
+
+@router.get("/api/clients/{client_id}/keys")
+async def list_keys(client_id: str, settings: SettingsDep, access: AccessDep):
+    client = await _client(settings, access, client_id)
+    owner = access.principal.username if access.principal.role == "user" else None
+    response = await auth_proxy._admin_request(settings, "GET", f"/admin/clients/{quote(client_id, safe='')}/keys",
+                                               tenant_id=access.principal.tenant_id, owner=owner)
+    return {"items": [_key_view(access, client, key) for key in response.json()]}
+
+
+@router.post("/api/clients/{client_id}/keys", status_code=201)
+async def issue_key(client_id: str, body: NewKeyBody, db: DbDep, settings: SettingsDep, access: AccessDep):
+    # Only the agent's owner holds its credentials; an Admin issues keys for their own clients only.
+    client = await _client(settings, access, client_id, own=True)
+    response = await auth_proxy._admin_request(
+        settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/keys",
+        json_body={**body.model_dump(), "created_by": access.principal.username},
+        tenant_id=access.principal.tenant_id, owner=access.principal.username,
+    )
+    key = response.json()
+    identity_service.record_identity_event(db, access, "identity.key_issued", client_id, client.get("owner"),
+                                           {"key_id": key["id"], "prefix": key["prefix"]})
+    await db.commit()
+    return key
+
+
+@router.post("/api/clients/{client_id}/keys/{key_id}/revoke")
+async def revoke_key(client_id: str, key_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
+    # Revoking protects a tenant, so an Admin may revoke any client's key; a User only their own.
+    client = await _client(settings, access, client_id)
+    owner = access.principal.username if access.principal.role == "user" else None
+    response = await auth_proxy._admin_request(
+        settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/keys/{quote(key_id, safe='')}/revoke",
+        json_body={"revoked_by": access.principal.username}, tenant_id=access.principal.tenant_id, owner=owner,
+    )
+    key = response.json()
+    identity_service.record_identity_event(db, access, "identity.key_revoked", client_id, client.get("owner"),
+                                           {"key_id": key["id"], "prefix": key["prefix"]})
+    await db.commit()
+    return _key_view(access, client, key)

@@ -26,6 +26,35 @@ class OAuthClient(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     api_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    # Last successful token issue or API-key use (migration 003).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApiKey(Base):
+    """A stand-alone API key for a client, next to the client's built-in key.
+
+    Only a SHA-256 of the key is stored. A key acts as its client: it carries
+    the client's identity and scopes, and stops working when the client is
+    deactivated, the key is revoked, or it expires.
+    """
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, server_default=sa.text("uuid_generate_v4()"))
+    client_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # The first characters of the key, so a person can tell keys apart.
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class AgentOwnerBinding(Base):

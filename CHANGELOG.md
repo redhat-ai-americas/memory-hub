@@ -184,6 +184,12 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   capabilities and mutation preflight use the same recursive closure.
 - Subscriber shutdown honors pending cancellation even when a dependency
   swallows `CancelledError` during a Python 3.11 `wait_for` race (#738).
+- Agent owners (`services/identities.py`): Admins assign, change or clear an
+  agent's owner and people link an unowned agent, all on the one owner binding
+  with row locks and audit events. `queries.identities.identity_activity`
+  counts an identity's searches, writes and denials from the audit log, and
+  `Access.can_see_identity_activity` shows Admins service identities only
+  (#667, #721, #726, #727).
 - Revision curation, deletion preflight/staging and batched project queries
   are shared by HTTP and MCP. Deleted descendants retain their original
   timestamps and are excluded from deletion counts (#738).
@@ -211,6 +217,10 @@ Not yet published.
 
 - OAuth 2.1 authorization server with PKCE, JWT issuance, LibreChat-compatible
   metadata endpoints.
+- Clients record their last use (token issue and API-key use) and admin
+  responses carry the owner binding. Stand-alone API keys per client
+  (`api_keys`, migration 003): issue, list, revoke, optional expiry and last
+  use; `/admin/verify-api-key` proves which client a key belongs to (#721, #727).
 
 ## memoryhub-ui
 
@@ -242,6 +252,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
   delete capabilities. Added User/Admin browser regression coverage (#738).
+- Identity endpoints: `/api/identities` (with status filter), identity detail
+  with 24-hour activity, owner assignment, linking an agent by its API key, and
+  stand-alone API keys under `/api/clients/{id}/keys`. Client lists show last
+  use and status where the viewer may see them; suspending and resuming a
+  client is audited. Owner names stay in the auth service (#721, #726, #727).
 - HTTP contradiction review now uses the shared Core locked query, keeps the
   live-memory restriction, and reports typed self-review/state conflicts
   consistently (#738).

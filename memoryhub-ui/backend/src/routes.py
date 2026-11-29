@@ -23,6 +23,7 @@ from memoryhub_core.services.exceptions import (
     ContradictionSelfReviewError,
     MemoryNotFoundError,
 )
+from memoryhub_core.services.identities import record_identity_event
 from memoryhub_core.services.memory import (
     review_contradiction,
     stage_memory_delete,
@@ -34,6 +35,7 @@ from src.config import Settings, get_settings
 from src.database import get_db
 from src.deletion import prepare_human_delete
 from src.human_adapters import _record_human_audit
+from src.identity_views import identity_view
 from src.schemas import (
     ApiKeyRotatedResponse,
     AuthStatusResponse,
@@ -554,8 +556,12 @@ def _client_scopes_allowed(access: AccessDep, scopes: list[str], identity_type: 
 
 
 def _with_ownership(client: dict, access: AccessDep, *, owned: bool | None = None) -> dict:
-    """Tell the UI whether this human owns the client (rotation needs ownership)."""
-    return {**client, "owned": client.get("client_id") in access.agents if owned is None else owned}
+    """Tell the UI whether this human owns the client (rotation needs ownership), its owner and last use."""
+    view = identity_view(access, client)
+    return {
+        **client, "owned": client.get("client_id") in access.agents if owned is None else owned,
+        "bound": view["bound"], "last_used_at": view["last_used_at"], "status": view["status"],
+    }
 
 
 async def _authorize_client(
@@ -623,7 +629,9 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
 
 
 @router.patch("/api/clients/{client_id}", response_model=ClientResponse)
-async def update_client(client_id: str, body: UpdateClientRequest, settings: SettingsDep, access: AccessDep):
+async def update_client(
+    client_id: str, body: UpdateClientRequest, db: DbDep, settings: SettingsDep, access: AccessDep,
+):
     payload = body.model_dump(exclude_none=True)
     client = await _authorize_client(settings, access, client_id)
     if (access.principal.role == "admin" and body.default_scopes is not None
@@ -642,6 +650,11 @@ async def update_client(client_id: str, body: UpdateClientRequest, settings: Set
         json_body=payload, tenant_id=access.principal.tenant_id,
         owner=access.principal.username if client_id in access.agents else None,
     )
+    if body.active is not None and body.active != client.get("active"):
+        # The auth service has applied the change; record who suspended or resumed the identity.
+        record_identity_event(db, access, "identity.resumed" if body.active else "identity.suspended",
+                              client_id, client.get("owner"))
+        await db.commit()
     return _with_ownership(resp.json(), access)
 
 

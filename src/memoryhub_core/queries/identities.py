@@ -1,10 +1,13 @@
 """Resolve tenant-bound human owner and membership grants in one place."""
 
-from sqlalchemy import any_, or_, select
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import any_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.agent_owner import AgentOwner
+from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.conversation import ConversationThread
 from memoryhub_core.models.curation import CuratorRule
@@ -133,3 +136,46 @@ async def identity_in_use(db: AsyncSession, client_id, tenant_id):
 async def owner_binding_exists(db: AsyncSession, client_id, tenant):
     stmt = select(AgentOwner.client_id).where(AgentOwner.tenant_id == tenant, AgentOwner.client_id == client_id)
     return (await db.execute(stmt)).scalar_one_or_none() is not None
+
+
+SEARCH_EVENTS = ("memory.search",)
+WRITE_EVENTS = ("memory.write", "memory.update", "memory.delete", "memory.relationship_created")
+
+
+async def owners(db: AsyncSession, tenant: str, client_ids) -> dict[str, str]:
+    """The person each client belongs to (the one owner binding)."""
+    ids = list(client_ids)
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(AgentOwner.client_id, AgentOwner.owner).where(AgentOwner.tenant_id == tenant,
+                                                             AgentOwner.client_id.in_(ids))
+    )
+    return dict(rows.all())
+
+
+async def owner_binding(db: AsyncSession, tenant: str, client_id: str, *, lock: bool = False):
+    stmt = select(AgentOwner).where(AgentOwner.tenant_id == tenant, AgentOwner.client_id == client_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def identity_activity(db: AsyncSession, tenant: str, identity: str, *, hours: int = 24) -> dict:
+    """Searches, writes and denials by one identity, per hour, from the audit log.
+
+    Callers check ``Access.can_see_identity_activity`` first.
+    """
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    acting = (AuditLog.tenant_id == tenant, AuditLog.timestamp >= since,
+              or_(AuditLog.actor_id == identity, AuditLog.driver_id == identity))
+    searches, writes, denied, total = (await db.execute(select(
+        func.count().filter(AuditLog.event_type.in_(SEARCH_EVENTS), AuditLog.decision == "allowed"),
+        func.count().filter(AuditLog.event_type.in_(WRITE_EVENTS), AuditLog.decision == "allowed"),
+        func.count().filter(AuditLog.decision == "denied"),
+        func.count(),
+    ).where(*acting))).one()
+    hour = func.date_trunc("hour", AuditLog.timestamp)
+    hourly = (await db.execute(select(hour, func.count()).where(*acting).group_by(hour).order_by(hour))).all()
+    return {"hours": hours, "searches": searches, "writes": writes, "denied": denied, "total": total,
+            "hourly": [{"hour": at, "count": count} for at, count in hourly]}
