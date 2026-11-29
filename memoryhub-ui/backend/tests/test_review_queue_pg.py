@@ -90,19 +90,21 @@ async def _decide(env, access, request_id, *, approve=True, reason="Reviewed", l
 
 
 class FakeLifecycle:
-    """The C7 contract: change the memory in the caller's transaction, never commit."""
+    """The lifecycle contract: change the memory in the caller's transaction, never commit."""
 
     def __init__(self):
         self.calls = []
 
-    async def restore_deleted(self, session, *, memory_id, tenant_id, actor_id):
-        self.calls.append(("restore", memory_id, actor_id, session.in_transaction()))
+    async def restore_deleted(self, session, *, memory_id, tenant_id, actor_id, access=None):
+        self.calls.append(("restore", memory_id, actor_id, session.in_transaction(), access is not None))
         await session.execute(update(MemoryNode).where(MemoryNode.id == memory_id, MemoryNode.tenant_id == tenant_id)
                               .values(deleted_at=None))
+        return {"restored": 1}
 
-    async def hard_delete(self, session, *, memory_id, tenant_id, actor_id, reason):
-        self.calls.append(("hard_delete", memory_id, actor_id, session.in_transaction()))
+    async def hard_delete(self, session, *, memory_id, tenant_id, actor_id, reason, access=None):
+        self.calls.append(("hard_delete", memory_id, actor_id, session.in_transaction(), access is not None))
         await session.execute(delete(MemoryNode).where(MemoryNode.id == memory_id, MemoryNode.tenant_id == tenant_id))
+        return {"removed": 1}
 
 
 async def test_admin_decides_owner_requested_promotion_without_reading_personal_memory(req):
@@ -216,13 +218,14 @@ async def test_restore_from_quarantine_is_decided_by_a_moderator(req):
     assert [m.status for m in await _rows(req, MemoryNode, MemoryNode.id == held.id)] == ["active"]
 
 
-async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contract(req):
+async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contract(req, monkeypatch):
     http, act_as = req["http"], req["act_as"]
+    monkeypatch.setattr(review_queue, "default_lifecycle", lambda: None)  # a deployment without the module
     gone = await req["seed"]("Removed by mistake")
     async with req["sessions"]() as db:
         await delete_memory(gone.id, db, tenant_id=TENANT)
     restore_id = await _submit(req, ALICE, kind="restore", memory_id=gone.id)
-    # Without C7 the decision is refused and nothing changes.
+    # Without the lifecycle module the decision is refused and nothing changes.
     act_as("admin", "admin")
     refused = await http.post(f"/api/review/{restore_id}/decision", json={
         "decision": "approve", "comment": "Reviewed"})
@@ -230,7 +233,7 @@ async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contrac
     assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == restore_id)] == ["open"]
     lifecycle = FakeLifecycle()
     await _decide(req, ADMIN, restore_id, lifecycle=lifecycle)
-    assert lifecycle.calls == [("restore", gone.id, "admin", True)]
+    assert lifecycle.calls == [("restore", gone.id, "admin", True, True)]
     assert [m.deleted_at for m in await _rows(req, MemoryNode, MemoryNode.id == gone.id)] == [None]
 
     target = await req["seed"]("Leaked credential")
@@ -242,7 +245,7 @@ async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contrac
     with pytest.raises(RequestNotFoundError):  # two people: the moderator who asked cannot decide
         await _decide(req, ADMIN, hard_id, lifecycle=lifecycle)
     await _decide(req, ADMIN2, hard_id, lifecycle=lifecycle)
-    assert lifecycle.calls[-1] == ("hard_delete", target.id, "admin2", True)
+    assert lifecycle.calls[-1] == ("hard_delete", target.id, "admin2", True, True)
     assert await _rows(req, MemoryNode, MemoryNode.id == target.id) == []
     request = (await _rows(req, ReviewRequest, ReviewRequest.id == hard_id))[0]
     assert (request.state, request.outcome, request.memory_id) == ("decided", "approved", None)
