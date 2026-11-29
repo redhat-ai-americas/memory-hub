@@ -10,6 +10,12 @@ commits.
 ``mark_decided`` only moves the request to its final state. The change the
 request asks for (promotion, membership, moderation, restore) is applied by
 the service that owns it, in the same transaction, by the review queue.
+
+Every request must have a reviewer (``Access.can_decide_request``). An Admin
+never reviews anything about a personal memory (#667), so a personal memory
+is published to a project (reviewed by that project's admins) rather than
+straight to organizational scope, and only shared memories can be asked
+back from quarantine or deletion.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ from memoryhub_core.exceptions import (
     RequestValidationError,
 )
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.models.project import PROJECT_ROLES as MEMBERSHIP_ROLES
 from memoryhub_core.models.requests import REQUEST_OUTCOMES, ReviewRequest
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import projects as project_queries
@@ -40,14 +47,15 @@ from memoryhub_core.queries import requests as request_queries
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.promotion import PROMOTION_ORDER
 
-# Kinds a person submits. Hard-delete requests are raised by moderators and
-# get their submit path with the review queue.
+# Kinds a person submits. Hard-delete requests are raised by moderators
+# (``create_hard_delete_request``).
 USER_KINDS = ("promotion", "shared_knowledge", "project_access", "restore")
 # Scopes a memory can be promoted or submitted to, by the existing promotion
 # service. Campaigns are not a promotion target yet.
 PROMOTION_TARGETS = ("project", "organizational")
-# Membership roles a person can ask for (project_memberships.role).
-PROJECT_ROLES = ("member", "admin")
+# Membership roles a person can ask for: every project role except owner,
+# which only an owner grants, through a role change.
+PROJECT_ROLES = tuple(role for role in MEMBERSHIP_ROLES if role != "owner")
 MAX_REASON = 2000
 
 
@@ -90,7 +98,6 @@ async def create_request(
         raise RequestValidationError(f"Unknown request kind '{kind}'")
     if reason is not None and len(reason) > MAX_REASON:
         raise RequestValidationError(f"The reason is limited to {MAX_REASON} characters")
-    tenant = access.principal.tenant_id
 
     if kind in ("promotion", "shared_knowledge"):
         node = await _promotable_memory(session, access, memory_id, target_scope, project)
@@ -107,6 +114,36 @@ async def create_request(
         values = dict(memory=node, dedupe_key=str(node.id))
 
     node = values.pop("memory")
+    return await _insert(session, access, kind, node, values, reason=reason, via=via)
+
+
+async def create_hard_delete_request(
+    session: AsyncSession, access: Access, memory_id: uuid.UUID, *, reason: str, via: str = "dashboard",
+) -> ReviewRequest:
+    """A moderator asks for a memory to be removed for good; a second moderator decides.
+
+    The memory may be live, quarantined or already soft-deleted. The
+    moderator needs the same authority over its scope that deciding needs
+    (``Access.can_decide_request``), so the two-person rule is between two
+    moderators of that scope.
+    """
+    if access.principal.role != "admin":
+        raise RequestForbiddenError("Hard-delete requests are raised by moderators")
+    if not reason or not reason.strip():
+        raise RequestValidationError("Give the reason for removing this memory for good")
+    if len(reason) > MAX_REASON:
+        raise RequestValidationError(f"The reason is limited to {MAX_REASON} characters")
+    node = await memory_queries.get_memory_row(session, memory_id, access.principal.tenant_id)
+    if node is None or node.scope == "user" or not access.can_read(node):
+        raise MemoryNotFoundError(memory_id)
+    if not access.moderates_scope(node.scope, node.scope_id, node.owner_id):
+        raise RequestForbiddenError("You do not moderate this memory's scope")
+    return await _insert(session, access, "hard_delete", node, {"dedupe_key": str(node.id)}, reason=reason,
+                         via=via)
+
+
+async def _insert(session, access: Access, kind: str, node: MemoryNode | None, values: dict, *, reason, via):
+    tenant = access.principal.tenant_id
     existing = await request_queries.open_duplicate(session, tenant, access.principal.username, kind,
                                                     values["dedupe_key"])
     if existing is not None:
@@ -161,6 +198,7 @@ async def mark_decided(
     outcome: str,
     reason: str,
     authorize: Callable[[ReviewRequest], None],
+    details: dict | None = None,
 ) -> ReviewRequest:
     """Move an open request to ``decided`` under its row lock.
 
@@ -170,6 +208,8 @@ async def mark_decided(
     ``RequestNotOpenError`` when the request was decided or withdrawn
     meanwhile, and ``RequestSelfDecisionError`` for the requester. Every
     decision stores a non-empty reason.
+    ``details`` (for example, the id of the published memory) go into the
+    ``request.decided`` audit event.
     """
     reason = require_decision_reason(reason)
     if outcome not in REQUEST_OUTCOMES:
@@ -188,7 +228,7 @@ async def mark_decided(
     request.decided_at = datetime.now(UTC)
     request.decision_reason = reason
     await session.flush()
-    _audit(session, request, "request.decided", decided_by, outcome=outcome)
+    _audit(session, request, "request.decided", decided_by, outcome=outcome, **(details or {}))
     return request
 
 
@@ -209,6 +249,9 @@ async def _promotable_memory(session, access: Access, memory_id, target_scope, p
         raise RequestValidationError(f"The target scope must be one of: {', '.join(PROMOTION_TARGETS)}")
     if node.scope not in PROMOTION_ORDER or PROMOTION_ORDER.index(node.scope) >= PROMOTION_ORDER.index(target_scope):
         raise RequestValidationError(f"A {node.scope} memory cannot move to {target_scope} scope")
+    if node.scope == "user" and target_scope != "project":
+        # A separate request promotes the resulting shared copy to organizational scope.
+        raise RequestValidationError("Share a personal memory with a project first; the project can publish it further")
     if target_scope == "project":
         if not project:
             raise RequestValidationError("Choose the project to promote to")
@@ -245,6 +288,9 @@ async def _restorable_memory(session, access: Access, memory_id) -> MemoryNode:
         raise MemoryNotFoundError(memory_id)
     if node.deleted_at is None and node.status != "quarantined":
         raise RequestValidationError("Only a quarantined or deleted memory can be restored")
+    if node.scope == "user":
+        # Moderators review restores and never see personal memories (#667).
+        raise RequestValidationError("A personal memory cannot be restored through review")
     return node
 
 

@@ -32,6 +32,7 @@ async def promote_memory(
     promoted_by: str,
     target_scope_id: str | None = None,
     project_id: str | None = None,
+    commit: bool = True,
 ) -> MemoryNodeRead:
     """Promote a memory from a narrower scope to a broader one.
 
@@ -50,6 +51,9 @@ async def promote_memory(
         target_scope_id: Scope ID for the target (e.g., project ID for
             project scope). Required for project/role scopes.
         project_id: Project context for the promotion (used for authz).
+        commit: False writes the promoted memory and its ``derived_from``
+            link in the caller's transaction (flush, no commit), so a review
+            decision and the promotion commit together.
 
     Returns:
         The newly promoted memory.
@@ -103,6 +107,7 @@ async def promote_memory(
         embedding_service=embedding_service,
         tenant_id=tenant_id,
         skip_curation=True,
+        commit=commit,
     )
 
     if promoted_memory is None:
@@ -118,6 +123,6 @@ async def promote_memory(
         relationship_type="derived_from",
         created_by=promoted_by,
     )
-    await create_relationship(relationship_data, session)
+    await create_relationship(relationship_data, session, commit=commit)
 
     return promoted_memory

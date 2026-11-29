@@ -1,0 +1,375 @@
+# ruff: noqa: F811 - the shared fixtures are imported from test_admin_privacy_pg
+"""Review queue (C2, second part) against a real PostgreSQL database.
+
+Covers who sees and decides which request (and that the SQL filter and the
+Python rule agree), that an Admin never sees a request about a personal
+memory, delegation of each approved change to the service that owns it,
+the lifecycle contract C7 will fill, assignment, two reviewers deciding at
+once, and that a failed audit write rolls back both the decision and the
+change.
+
+Fixtures from test_admin_privacy_pg.py: project atlas-p with alice and carol
+as members and bob as project admin; ``admin`` is a platform Admin who is a
+project admin of atlas-p and moderates project and organizational scope.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import pytest
+from memoryhub_core.authorization.human import Access, Principal
+from memoryhub_core.exceptions import (
+    DecisionUnavailableError,
+    RequestNotFoundError,
+    RequestNotOpenError,
+    RequestValidationError,
+)
+from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.contradiction import ContradictionReport
+from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
+from memoryhub_core.models.project import ProjectMembership
+from memoryhub_core.models.requests import ReviewRequest
+from memoryhub_core.queries import review_queue as queue_queries
+from memoryhub_core.services import requests as request_service
+from memoryhub_core.services import review_queue
+from memoryhub_core.services.embeddings import MockEmbeddingService
+from memoryhub_core.services.memory import delete_memory
+from sqlalchemy import delete, select, text, update
+
+from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - shared fixtures
+from tests.test_requests_pg import req  # noqa: F401 - adds borealis-p and vault-p, clears requests
+
+ALICE = Access(principal=Principal("alice", "user", TENANT), agents={"alice-agent"}, human_projects={"atlas-p"})
+BOB = Access(principal=Principal("bob", "user", TENANT), human_projects={"atlas-p"},
+             human_project_admins={"atlas-p"})
+ERIN = Access(principal=Principal("erin", "user", TENANT), human_projects={"atlas-p"},
+              human_project_admins={"atlas-p"})
+CAROL = Access(principal=Principal("carol", "user", TENANT), human_projects={"atlas-p"})
+DANA = Access(principal=Principal("dana", "user", TENANT))
+MODERATOR = dict(human_projects={"atlas-p"}, human_project_admins={"atlas-p"},
+                 moderation_scopes={"project", "organizational"})
+ADMIN = Access(principal=Principal("admin", "admin", TENANT), **MODERATOR)
+ADMIN2 = Access(principal=Principal("admin2", "admin", TENANT), **MODERATOR)
+PUBLISHER = Access(principal=Principal("publisher", "admin", TENANT), **MODERATOR,
+                   admin_write_scopes={"organizational"})
+
+
+async def _rows(env, model, *where):
+    async with env["sessions"]() as db:
+        stmt = select(model).where(*where)
+        if model is AuditLog:
+            stmt = stmt.where(AuditLog.tenant_id == TENANT).order_by(AuditLog.id)
+        return (await db.execute(stmt)).scalars().all()
+
+
+async def _submit(env, access, **kwargs):
+    async with env["sessions"]() as db:
+        request = await request_service.create_request(db, access, **kwargs)
+        await db.commit()
+        return request.id
+
+
+async def _decide(env, access, request_id, *, approve=True, lifecycle=None):
+    async with env["sessions"]() as db:
+        request = await review_queue.decide(db, access, request_id, approve=approve,
+                                            embedding_service=MockEmbeddingService(), lifecycle=lifecycle)
+        await db.commit()
+        return request
+
+
+class FakeLifecycle:
+    """The C7 contract: change the memory in the caller's transaction, never commit."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def restore_deleted(self, session, *, memory_id, tenant_id, actor_id):
+        self.calls.append(("restore", memory_id, actor_id, session.in_transaction()))
+        await session.execute(update(MemoryNode).where(MemoryNode.id == memory_id, MemoryNode.tenant_id == tenant_id)
+                              .values(deleted_at=None))
+
+    async def hard_delete(self, session, *, memory_id, tenant_id, actor_id, reason):
+        self.calls.append(("hard_delete", memory_id, actor_id, session.in_transaction()))
+        await session.execute(delete(MemoryNode).where(MemoryNode.id == memory_id, MemoryNode.tenant_id == tenant_id))
+
+
+async def test_a_project_admin_decides_publishing_into_their_project(req):
+    http, act_as = req["http"], req["act_as"]
+    personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
+    made = (await http.post("/api/me/requests", json={
+        "kind": "promotion", "memory_id": str(personal.id), "target_scope": "project", "project": "atlas-p",
+        "reason": "The team uses metric too"})).json()
+
+    act_as("bob")
+    queue = (await http.get("/api/review")).json()
+    assert [(i["id"], i["kind"], i["title"], i["memory"]["content"]) for i in queue["items"]] == [
+        (made["id"], "promotion", personal.stub, "Prefer metric units")]
+    assert queue["counts"]["promotion"] == 1
+    opened = (await http.get(f"/api/review/{made['id']}")).json()
+    assert [e["event_type"] for e in opened["history"]] == ["request.created", "request.read"]
+
+    # A project member who is not its admin, and a platform Admin, see nothing of it (#667).
+    for who, role in (("carol", "user"), ("admin", "admin")):
+        act_as(who, role)
+        body = (await http.get("/api/review")).json()
+        assert body["items"] == [] and body["counts"]["promotion"] == 0, who
+        assert (await http.get(f"/api/review/{made['id']}")).status_code == 404
+        assert (await http.post(f"/api/review/{made['id']}/decision", json={"decision": "approve"})).status_code == 404
+
+    act_as("bob")
+    decided = await http.post(f"/api/review/{made['id']}/decision", json={"decision": "approve", "comment": "Yes"})
+    assert decided.json() == {"id": made["id"], "state": "decided", "outcome": "approved"}
+    published = (await _rows(req, AuditLog, AuditLog.event_type == "request.decided"))[0].event_metadata
+    copy = (await _rows(req, MemoryNode, MemoryNode.id == uuid.UUID(published["published_memory_id"])))[0]
+    assert (copy.scope, copy.scope_id, copy.owner_id, copy.content) == ("project", "atlas-p", "alice",
+                                                                        "Prefer metric units")
+    link = await _rows(req, MemoryRelationship, MemoryRelationship.source_id == copy.id)
+    assert [(r.target_id, r.relationship_type) for r in link] == [(personal.id, "derived_from")]
+    act_as("alice")
+    mine = (await http.get(f"/api/me/requests/{made['id']}")).json()
+    assert (mine["state"], mine["outcome"], mine["decided_by"], mine["reason"]) == ("decided", "approved", "bob", "Yes")
+    # The requester sees the reviewer's read and decision in their activity (C1 reads owner_id).
+    assert {(e.actor_id, e.owner_id) for e in await _rows(
+        req, AuditLog, AuditLog.event_type.in_(["request.read", "request.decided"]))} == {("bob", "alice")}
+
+
+async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see_the_memory(req):
+    note = await req["seed"]("Atlas deploys on Fridays")
+    request_id = await _submit(req, ALICE, kind="shared_knowledge", memory_id=note.id, target_scope="organizational")
+    for reviewer in (BOB, ADMIN):  # no organizational write grant
+        with pytest.raises(RequestNotFoundError):
+            await _decide(req, reviewer, request_id)
+    await _decide(req, PUBLISHER, request_id)
+    published = (await _rows(req, MemoryNode, MemoryNode.scope == "organizational", MemoryNode.tenant_id == TENANT,
+                             MemoryNode.content == "Atlas deploys on Fridays"))
+    assert len(published) == 1 and published[0].owner_id == "alice"
+
+
+async def test_project_access_approval_adds_the_membership_and_rejection_does_not(req):
+    first = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    await _decide(req, BOB, first, approve=False)
+    assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []
+    second = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    await _decide(req, BOB, second)
+    rows = await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana")
+    assert [(m.project_id, m.role, m.joined_by) for m in rows] == [("atlas-p", "member", "bob")]
+    with pytest.raises(RequestNotOpenError):
+        await _decide(req, BOB, second)
+
+
+async def test_restore_from_quarantine_is_decided_by_a_moderator(req):
+    held = await req["seed"]("Held by policy")
+    async with req["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
+        await db.commit()
+    request_id = await _submit(req, ALICE, kind="restore", memory_id=held.id)
+    with pytest.raises(RequestNotFoundError):  # a project admin without the moderator role
+        await _decide(req, BOB, request_id)
+    await _decide(req, ADMIN, request_id)
+    assert [m.status for m in await _rows(req, MemoryNode, MemoryNode.id == held.id)] == ["active"]
+
+
+async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contract(req):
+    http, act_as = req["http"], req["act_as"]
+    gone = await req["seed"]("Removed by mistake")
+    async with req["sessions"]() as db:
+        await delete_memory(gone.id, db, tenant_id=TENANT)
+    restore_id = await _submit(req, ALICE, kind="restore", memory_id=gone.id)
+    # Without C7 the decision is refused and nothing changes.
+    act_as("admin", "admin")
+    refused = await http.post(f"/api/review/{restore_id}/decision", json={"decision": "approve"})
+    assert refused.status_code == 501
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == restore_id)] == ["open"]
+    lifecycle = FakeLifecycle()
+    await _decide(req, ADMIN, restore_id, lifecycle=lifecycle)
+    assert lifecycle.calls == [("restore", gone.id, "admin", True)]
+    assert [m.deleted_at for m in await _rows(req, MemoryNode, MemoryNode.id == gone.id)] == [None]
+
+    target = await req["seed"]("Leaked credential")
+    raised = await http.post(f"/api/memory/{target.id}/hard-delete-request", json={"reason": "Credential leak"})
+    assert raised.status_code == 201, raised.text
+    hard_id = uuid.UUID(raised.json()["id"])
+    assert (await http.post(f"/api/memory/{target.id}/hard-delete-request",
+                            json={"reason": "Again"})).status_code == 409
+    with pytest.raises(RequestNotFoundError):  # two people: the moderator who asked cannot decide
+        await _decide(req, ADMIN, hard_id, lifecycle=lifecycle)
+    await _decide(req, ADMIN2, hard_id, lifecycle=lifecycle)
+    assert lifecycle.calls[-1] == ("hard_delete", target.id, "admin2", True)
+    assert await _rows(req, MemoryNode, MemoryNode.id == target.id) == []
+    request = (await _rows(req, ReviewRequest, ReviewRequest.id == hard_id))[0]
+    assert (request.state, request.outcome, request.memory_id) == ("decided", "approved", None)
+    act_as("alice")
+    assert (await http.post(f"/api/memory/{target.id}/hard-delete-request",
+                            json={"reason": "x"})).status_code == 403
+
+
+async def test_assignment(req):
+    http, act_as = req["http"], req["act_as"]
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    act_as("bob")
+    taken = await http.post(f"/api/review/{request_id}/assign", json={"take": True})
+    assert taken.json()["assigned_to"] == "bob"
+    assert [i["id"] for i in (await http.get("/api/review", params={"assigned": "me"})).json()["items"]] == [
+        str(request_id)]
+    assert (await http.get("/api/review", params={"assigned": "unassigned"})).json()["items"] == []
+    act_as("carol")
+    assert (await http.post(f"/api/review/{request_id}/assign", json={"take": True})).status_code == 404
+    async with req["sessions"]() as db:  # another project admin can hand it back
+        await review_queue.assign(db, ERIN, request_id, take=False)
+        await db.commit()
+    act_as("bob")
+    assert (await http.get("/api/review", params={"assigned": "unassigned"})).json()["items"][0]["assigned_to"] is None
+    await _decide(req, BOB, request_id, approve=False)
+    assert (await http.post(f"/api/review/{request_id}/assign", json={"take": True})).status_code == 409
+    events = [e.event_type for e in await _rows(req, AuditLog, AuditLog.event_type.like("request.%"))]
+    assert events == ["request.created", "request.assigned", "request.unassigned", "request.decided"]
+
+
+async def test_two_reviewers_deciding_at_once_apply_the_change_once(req):
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    first_locked = asyncio.Event()
+
+    async def decide(reviewer, *, hold):
+        async with req["sessions"]() as db:
+            try:
+                await review_queue.decide(db, reviewer, request_id, approve=True)
+                if hold:
+                    first_locked.set()
+                    await asyncio.sleep(0.3)  # keep the row lock while the other reviewer waits for it
+                await db.commit()
+                return "decided"
+            except RequestNotOpenError:
+                await db.rollback()
+                return "refused"
+
+    async def second():
+        await first_locked.wait()
+        return await decide(ERIN, hold=False)
+
+    assert sorted(await asyncio.gather(decide(BOB, hold=True), second())) == ["decided", "refused"]
+    assert len(await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana")) == 1
+    assert len(await _rows(req, AuditLog, AuditLog.event_type == "request.decided")) == 1
+
+
+async def test_a_failed_audit_write_rolls_back_the_decision_and_the_change(req, monkeypatch):
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+
+    def broken_audit(session, *, actor_id, tenant_id, event_type, scope, owner_id, memory_id=None, metadata=None):
+        session.add(AuditLog(event_type=None, actor_id=actor_id, driver_id=actor_id, scope=scope, owner_id=owner_id,
+                             memory_id=memory_id, decision="allowed", tenant_id=tenant_id))
+
+    monkeypatch.setattr(request_service, "stage_event", broken_audit)
+    async with req["sessions"]() as db:
+        with pytest.raises(Exception):  # noqa: B017 - the NOT NULL violation of the audit row
+            await review_queue.decide(db, BOB, request_id, approve=True)
+            await db.commit()
+        await db.rollback()
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
+    assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []
+
+
+async def test_a_lifecycle_change_that_fails_leaves_the_request_open(req):
+    gone = await req["seed"]("Removed by mistake")
+    async with req["sessions"]() as db:
+        await delete_memory(gone.id, db, tenant_id=TENANT)
+    request_id = await _submit(req, ALICE, kind="restore", memory_id=gone.id)
+
+    class Broken(FakeLifecycle):
+        async def restore_deleted(self, session, **kwargs):
+            raise DecisionUnavailableError("lifecycle failed")
+
+    with pytest.raises(DecisionUnavailableError):
+        await _decide(req, ADMIN, request_id, lifecycle=Broken())
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
+
+
+async def test_the_queue_filter_and_the_reviewer_rule_agree(req):
+    personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
+    note = await req["seed"]("Atlas deploys on Fridays")
+    held = await req["seed"]("Held by policy")
+    org = await req["seed"]("Org glossary", scope="organizational", owner="admin", actor="admin")
+    async with req["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
+        await db.commit()
+    await _submit(req, ALICE, kind="promotion", memory_id=personal.id, target_scope="project", project="atlas-p")
+    await _submit(req, ALICE, kind="shared_knowledge", memory_id=note.id, target_scope="organizational")
+    await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    await _submit(req, DANA, kind="project_access", project="borealis-p", project_role="member")
+    await _submit(req, ALICE, kind="restore", memory_id=held.id)
+    for memory in (note, org):
+        async with req["sessions"]() as db:
+            await request_service.create_hard_delete_request(db, ADMIN, memory.id, reason="Test")
+            await db.commit()
+    everything = await _rows(req, ReviewRequest, ReviewRequest.tenant_id == TENANT)
+    assert len(everything) == 7
+    for access in (ALICE, BOB, CAROL, DANA, ADMIN, ADMIN2, PUBLISHER):
+        async with req["sessions"]() as db:
+            _, listed = await queue_queries.queue(db, access, state="all")
+        expected = {r.id for r in everything if access.can_decide_request(r)}
+        assert {r.id for r in listed} == expected, access.principal.username
+        if access.principal.role == "admin":
+            assert all(r.memory_scope != "user" for r in listed)
+    async with req["sessions"]() as db:
+        # admin2 moderates atlas-p (restore, the project hard delete) and administers it (joining).
+        # The organizational hard delete needs the memory's owner as moderator, as can_moderate does.
+        listed = (await queue_queries.queue(db, ADMIN2, state="all"))[1]
+    assert sorted((r.kind, r.memory_scope) for r in listed) == [
+        ("hard_delete", "project"), ("project_access", None), ("restore", "project")]
+
+
+async def test_contradictions_are_listed_but_decided_on_their_own_path(req):
+    http, act_as = req["http"], req["act_as"]
+    note = await req["seed"]("Atlas deploys on Fridays")
+    async with req["sessions"]() as db:
+        report = ContradictionReport(memory_id=note.id, observed_behavior="Deploys moved to Thursdays",
+                                     confidence=0.8, reporter="carol", tenant_id=TENANT)
+        db.add(report)
+        await db.commit()
+    act_as("admin", "admin")
+    body = (await http.get("/api/review")).json()
+    assert [(c["id"], c["kind"], c["decide_at"]) for c in body["contradictions"]] == [
+        (str(report.id), "contradiction", f"/api/contradictions/{report.id}")]
+    assert body["counts"]["contradiction"] == 1
+    assert (await http.post(f"/api/review/{report.id}/decision", json={"decision": "approve"})).status_code == 404
+    act_as("carol")
+    assert (await http.get("/api/review")).json()["contradictions"] == []
+
+
+async def test_project_access_goes_through_project_governance(req):
+    """Approving access adds the membership with the same rules and audit as any membership change."""
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="viewer")
+    await _decide(req, BOB, request_id)
+    [member] = await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana")
+    assert (member.project_id, member.role, member.joined_by) == ("atlas-p", "viewer", "bob")
+    [added] = await _rows(req, AuditLog, AuditLog.event_type == "project.member_added")
+    assert (added.actor_id, added.event_metadata) == (
+        "bob", {"project_id": "atlas-p", "via": "review", "user_id": "dana", "role": "viewer"})
+
+
+async def test_project_access_rechecks_the_reviewers_live_role(req):
+    """ERIN's grants say project admin, but the membership is gone: Core refuses under the project lock."""
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    with pytest.raises(RequestValidationError, match="no longer grant"):
+        await _decide(req, ERIN, request_id)
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
+    # Ownership is never requested: only an owner grants it, through a role change.
+    with pytest.raises(RequestValidationError, match="must be one of: admin, member, viewer"):
+        await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="owner")
+    assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []
+
+
+async def test_project_access_to_an_archived_project_is_refused(req):
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    async with req["sessions"]() as db:
+        await db.execute(text("update projects set archived_at = now(), archived_by = 'bob' where name = 'atlas-p'"))
+        await db.commit()
+    try:
+        with pytest.raises(RequestValidationError, match="archived"):
+            await _decide(req, BOB, request_id)
+    finally:
+        async with req["sessions"]() as db:
+            await db.execute(text("update projects set archived_at = null, archived_by = null where name = 'atlas-p'"))
+            await db.commit()
+    assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []

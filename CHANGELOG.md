@@ -144,6 +144,15 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   transition for promotion, shared-knowledge, project-access and restore
   requests. Decisions require a non-empty reason. Every change is audited
   in its own transaction (#719, #730).
+- Review queue (`queries/review_queue.py`, `services/review_queue.py`, migration
+  `037_review_queue`): reviewers see only requests they may decide
+  (`Access.can_decide_request`), take or hand back a request, and decide it
+  in one transaction that applies the change through its owning service.
+  Admins never see requests about personal memories (#667). Promotion and
+  memory creation accept `commit=False`. Approving project access adds the
+  membership through project governance, which rechecks the reviewer's live
+  project role, refuses archived projects and audits `project.member_added`;
+  people may ask for the admin, member or viewer role, never owner (#730).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.
@@ -186,6 +195,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 - My requests endpoints: `GET/POST /api/me/requests`, `GET /api/me/requests/{id}`
   and `POST /api/me/requests/{id}/withdraw` (users only).
+- Review queue endpoints: `GET /api/review`, `GET /api/review/{id}`,
+  `POST /api/review/{id}/assign`, `POST /api/review/{id}/decision` and
+  `POST /api/memory/{id}/hard-delete-request`.
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
