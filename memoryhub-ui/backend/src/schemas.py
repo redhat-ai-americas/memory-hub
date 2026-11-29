@@ -123,8 +123,14 @@ class ClientResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     # True when this human is the bound owner (AgentOwner) of the client, which
-    # is what credential rotation requires. The owner's name is not exposed.
+    # is what credential rotation requires.
     owned: bool = False
+    # Whether the client is bound to a person; the owner's name stays in the auth service.
+    bound: bool | None = None
+    # Last use and status only where the viewer may see the identity's
+    # activity (Access.can_see_identity_activity): never a user agent's for an Admin.
+    last_used_at: datetime | None = None
+    status: str | None = None
 
 
 class ClientCreatedResponse(ClientResponse):

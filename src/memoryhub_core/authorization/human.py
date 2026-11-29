@@ -309,6 +309,21 @@ class Access:
             and not self.hides_content(node)
         )
 
+    def can_see_identity_activity(self, identity: str, identity_type: str | None) -> bool:
+        """Per-identity activity: counts, hourly use, last use of a client or key.
+
+        A person sees their own identities. An Admin sees service identities
+        only: a user agent's activity is the activity of the person who runs
+        it (#667).
+        """
+        if self.principal.role == "user":
+            return identity in self.identities
+        return identity_type == "service"
+
+    def can_manage_identity_owners(self) -> bool:
+        """Assigning, changing or clearing the person an agent belongs to is an Admin task."""
+        return self.principal.role == "admin"
+
     def can_edit_entity(self, node: MemoryNode) -> bool:
         return (
             self.principal.role == "user"

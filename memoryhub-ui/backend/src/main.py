@@ -15,6 +15,7 @@ from src.csrf import CrossSiteRequestGuard
 from src.export_adapter import router as export_router
 from src.graph_adapters import router as graph_router
 from src.human_adapters import router as human_router
+from src.identities_adapter import router as identities_router
 from src.memory_context import router as context_router
 from src.projects_teams_adapter import router as projects_teams_router
 from src.requests_adapter import router as requests_router
@@ -78,6 +79,7 @@ def create_app() -> FastAPI:
     # dashboard's session cookie (src/csrf.py).
     app.add_middleware(CrossSiteRequestGuard, allowed_origins=trusted_origins)
 
+    app.include_router(identities_router)
     app.include_router(router)
     app.include_router(human_router)
     app.include_router(requests_router)

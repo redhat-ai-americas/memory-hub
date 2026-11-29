@@ -2,23 +2,30 @@ import hashlib
 import logging
 import os
 import secrets
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
-from src.models import AgentOwnerBinding, OAuthClient
+from src.models import AgentOwnerBinding, ApiKey, OAuthClient
 from src.schemas import (
+    ApiKeyCreatedResponse,
+    ApiKeyResponse,
     ApiKeyRotatedResponse,
     ClientCreatedResponse,
     ClientResponse,
+    CreateApiKeyRequest,
     CreateClientRequest,
+    RevokeApiKeyRequest,
     SecretRotatedResponse,
     UpdateClientRequest,
+    VerifyApiKeyRequest,
+    VerifyApiKeyResponse,
 )
 
 log = logging.getLogger("memoryhub-auth.routes.admin")
@@ -35,7 +42,7 @@ async def require_admin_key(
         raise HTTPException(status_code=401, detail="Invalid or missing admin key")
 
 
-def _client_to_response(client: OAuthClient) -> ClientResponse:
+def _client_to_response(client: OAuthClient, owner: str | None = None) -> ClientResponse:
     return ClientResponse(
         client_id=client.client_id,
         client_name=client.client_name,
@@ -47,7 +54,23 @@ def _client_to_response(client: OAuthClient) -> ClientResponse:
         active=client.active,
         created_at=client.created_at,
         updated_at=client.updated_at,
+        owner=owner,
+        last_used_at=client.last_used_at,
     )
+
+
+async def _owners(session: AsyncSession, clients: list[OAuthClient]) -> dict[tuple[str, str], str]:
+    """The owner binding of each client, read in one query."""
+    if not clients:
+        return {}
+    rows = await session.execute(select(AgentOwnerBinding).where(
+        AgentOwnerBinding.client_id.in_([c.client_id for c in clients])))
+    return {(b.tenant_id, b.client_id): b.owner for b in rows.scalars()}
+
+
+async def _response(session: AsyncSession, client: OAuthClient) -> ClientResponse:
+    owners = await _owners(session, [client])
+    return _client_to_response(client, owners.get((client.tenant_id, client.client_id)))
 
 
 def _with_owner_binding(stmt, owner: str | None):
@@ -74,7 +97,8 @@ async def list_clients(
         stmt = stmt.where(OAuthClient.tenant_id == tenant_id)
     result = await session.execute(stmt)
     clients = result.scalars().all()
-    return [_client_to_response(c) for c in clients]
+    owners = await _owners(session, list(clients))
+    return [_client_to_response(c, owners.get((c.tenant_id, c.client_id))) for c in clients]
 
 
 @router.post(
@@ -163,7 +187,7 @@ async def get_client(
     client = result.scalar_one_or_none()
     if client is None:
         raise HTTPException(status_code=404, detail=f"Client '{client_id}' not found")
-    return _client_to_response(client)
+    return await _response(session, client)
 
 
 @router.patch("/clients/{client_id}", dependencies=[Depends(require_admin_key)])
@@ -198,7 +222,7 @@ async def update_client(
     await session.refresh(client)
 
     log.info("Updated client %s", client_id)
-    return _client_to_response(client)
+    return await _response(session, client)
 
 
 @router.post(
@@ -261,3 +285,115 @@ async def rotate_api_key(
 
     log.info("Rotated API key for client %s", client_id)
     return ApiKeyRotatedResponse(client_id=client.client_id, api_key=api_key)
+
+
+# ---------------------------------------------------------------------------
+# Stand-alone API keys
+# ---------------------------------------------------------------------------
+
+KEY_PREFIX = "mh-key-"
+
+
+async def _scoped_client(session: AsyncSession, client_id: str, tenant_id: str | None, owner: str | None):
+    stmt = _with_owner_binding(select(OAuthClient).where(OAuthClient.client_id == client_id), owner)
+    if tenant_id is not None:
+        stmt = stmt.where(OAuthClient.tenant_id == tenant_id)
+    client = (await session.execute(stmt)).scalar_one_or_none()
+    if client is None:
+        raise HTTPException(status_code=404, detail=f"Client '{client_id}' not found")
+    return client
+
+
+def _key_to_response(key: ApiKey) -> ApiKeyResponse:
+    return ApiKeyResponse(
+        id=key.id, client_id=key.client_id, prefix=key.prefix, label=key.label, created_by=key.created_by,
+        created_at=key.created_at, expires_at=key.expires_at, last_used_at=key.last_used_at,
+        revoked_at=key.revoked_at, revoked_by=key.revoked_by,
+    )
+
+
+@router.get("/clients/{client_id}/keys", dependencies=[Depends(require_admin_key)])
+async def list_api_keys(
+    client_id: str,
+    tenant_id: str | None = Query(default=None, description="Filter by tenant"),
+    owner: str | None = Query(default=None, description="Filter by owner binding"),
+    session: AsyncSession = Depends(get_session),
+) -> list[ApiKeyResponse]:
+    client = await _scoped_client(session, client_id, tenant_id, owner)
+    keys = (await session.execute(
+        select(ApiKey).where(ApiKey.client_id == client.client_id).order_by(ApiKey.created_at.desc())
+    )).scalars().all()
+    return [_key_to_response(k) for k in keys]
+
+
+@router.post("/clients/{client_id}/keys", status_code=201, dependencies=[Depends(require_admin_key)])
+async def create_api_key(
+    client_id: str,
+    body: CreateApiKeyRequest,
+    tenant_id: str | None = Query(default=None, description="Filter by tenant"),
+    owner: str | None = Query(default=None, description="Filter by owner binding"),
+    session: AsyncSession = Depends(get_session),
+) -> ApiKeyCreatedResponse:
+    client = await _scoped_client(session, client_id, tenant_id, owner)
+    plaintext = KEY_PREFIX + secrets.token_urlsafe(24)
+    now = datetime.now(UTC)
+    key = ApiKey(
+        id=str(uuid.uuid4()), client_id=client.client_id, tenant_id=client.tenant_id,
+        key_hash=hashlib.sha256(plaintext.encode()).hexdigest(), prefix=plaintext[:12], label=body.label,
+        created_by=body.created_by, created_at=now,
+        expires_at=now + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
+    )
+    session.add(key)
+    await session.commit()
+    log.info("Issued API key %s for client %s", key.prefix, client.client_id)
+    return ApiKeyCreatedResponse(**_key_to_response(key).model_dump(), api_key=plaintext)
+
+
+@router.post("/clients/{client_id}/keys/{key_id}/revoke", dependencies=[Depends(require_admin_key)])
+async def revoke_api_key(
+    client_id: str,
+    key_id: str,
+    body: RevokeApiKeyRequest,
+    tenant_id: str | None = Query(default=None, description="Filter by tenant"),
+    owner: str | None = Query(default=None, description="Filter by owner binding"),
+    session: AsyncSession = Depends(get_session),
+) -> ApiKeyResponse:
+    client = await _scoped_client(session, client_id, tenant_id, owner)
+    key = (await session.execute(
+        select(ApiKey).where(ApiKey.id == key_id, ApiKey.client_id == client.client_id).with_for_update()
+    )).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status_code=404, detail="API key not found")
+    if key.revoked_at is None:
+        key.revoked_at = datetime.now(UTC)
+        key.revoked_by = body.revoked_by
+        await session.commit()
+        log.info("Revoked API key %s of client %s", key.prefix, client.client_id)
+    return _key_to_response(key)
+
+
+@router.post("/verify-api-key", dependencies=[Depends(require_admin_key)])
+async def verify_api_key(
+    body: VerifyApiKeyRequest, session: AsyncSession = Depends(get_session),
+) -> VerifyApiKeyResponse:
+    """Which active client in the tenant this key belongs to: proof of holding the client's credentials.
+
+    Used to link an existing agent to the person who holds its key. It does
+    not count as a use of the key.
+    """
+    key_hash = hashlib.sha256(body.api_key.encode()).hexdigest()
+    now = datetime.now(UTC)
+    client = (await session.execute(select(OAuthClient).where(
+        OAuthClient.api_key_hash == key_hash, OAuthClient.tenant_id == body.tenant_id, OAuthClient.active,
+    ))).scalar_one_or_none()
+    if client is None:
+        client = (await session.execute(
+            select(OAuthClient).join(ApiKey, ApiKey.client_id == OAuthClient.client_id).where(
+                ApiKey.key_hash == key_hash, ApiKey.revoked_at.is_(None),
+                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+                OAuthClient.tenant_id == body.tenant_id, OAuthClient.active,
+            )
+        )).scalar_one_or_none()
+    if client is None:
+        raise HTTPException(status_code=404, detail="No active client in this tenant holds that key")
+    return VerifyApiKeyResponse(client_id=client.client_id, identity_type=client.identity_type)
