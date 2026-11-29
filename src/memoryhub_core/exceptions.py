@@ -353,3 +353,7 @@ class RequestValidationError(ValueError):
 
 class RequestForbiddenError(PermissionError):
     """The caller may not submit this request (for example, an admin asking on a user's behalf)."""
+
+
+class DecisionUnavailableError(RuntimeError):
+    """The change a request asks for has no service in this deployment yet (for example, lifecycle before C7)."""

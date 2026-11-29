@@ -8,7 +8,9 @@ hands Core an ``ActorContext``:
   what may administer projects;
 - MCP (``for_agent``): the agent identity from its verified token; the
   ``memory:admin`` scope is what may administer projects;
-- the review queue: the reviewer's dashboard ``Access``, via ``from_access``.
+- the review queue (``for_reviewer``): the reviewer, once
+  ``Access.can_decide_request`` has authorized the decision; a project's
+  managers decide access requests to it whatever their platform role.
 
 Being allowed to administer is only the transport's half of the rule. Core
 always rechecks the actor's live project role (owner or project manager)
@@ -31,7 +33,7 @@ class ActorContext:
     tenant_id: str
     # The transport lets this actor administer projects (dashboard Admin role or memory:admin scope).
     administers: bool
-    # Recorded in the audit row: "dashboard" or "mcp".
+    # Recorded in the audit row: "dashboard", "mcp" or "review".
     via: str
     # Read policy for dashboard-only lookups (team visibility); None for agents.
     access: Access | None = None
@@ -41,6 +43,13 @@ class ActorContext:
         principal = access.principal
         return cls(actor_id=principal.username, tenant_id=principal.tenant_id,
                    administers=principal.role == "admin", via="dashboard", access=access)
+
+    @classmethod
+    def for_reviewer(cls, access: Access) -> ActorContext:
+        """A reviewer applying a decision that ``Access.can_decide_request`` already allowed."""
+        principal = access.principal
+        return cls(actor_id=principal.username, tenant_id=principal.tenant_id, administers=True, via="review",
+                   access=access)
 
     @classmethod
     def for_agent(cls, subject: str, tenant_id: str, scopes) -> ActorContext:

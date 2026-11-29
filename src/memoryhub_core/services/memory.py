@@ -80,6 +80,7 @@ async def create_memory(
     skip_curation: bool = False,
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
+    commit: bool = True,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -93,6 +94,12 @@ async def create_memory(
 
     Set ``skip_curation=True`` to bypass the pipeline entirely (used for
     downstream writes from merge operations).
+
+    Set ``commit=False`` to write the node (and its chunks) in the caller's
+    transaction: the service flushes instead of committing, and entity
+    extraction, which reads the committed row, is left to the caller. A
+    review decision uses this to publish a memory and mark the request
+    decided in one commit.
 
     Set ``force=True`` to bypass similarity gate checks (near-duplicate and
     exact-duplicate). Tier 1 regex checks (secrets, PII) are still enforced.
@@ -174,7 +181,8 @@ async def create_memory(
     # Mark extraction pending before commit so the status is visible immediately
     node_metadata = data.metadata
     if (
-        app_settings.entity_extraction_enabled
+        commit
+        and app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         node_metadata = dict(node_metadata or {})
@@ -216,7 +224,10 @@ async def create_memory(
         node.relevant_until = classify_temporal(data.content, now)
 
     session.add(node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(node)
 
     # Create semantic chunks for oversized memories so each section is
@@ -241,8 +252,13 @@ async def create_memory(
                 now=now,
                 chunk_target_tokens=data.chunk_target_tokens,
                 chunk_overlap_tokens=data.chunk_overlap_tokens,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                # In the caller's transaction a failed chunk write cannot be
+                # isolated from the node; let the caller's rollback undo both.
+                raise
             logger.warning(
                 "Failed to create chunks for oversized memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -284,6 +300,7 @@ async def _create_chunk_children(
     upstream_trust_level: str = "trusted",
     chunk_target_tokens: int | None = None,
     chunk_overlap_tokens: int | None = None,
+    commit: bool = True,
 ) -> bool:
     """Create semantic chunk children for an oversized memory.
 
@@ -334,7 +351,10 @@ async def _create_chunk_children(
             updated_at=now,
         )
         session.add(chunk_node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return True
 
 
