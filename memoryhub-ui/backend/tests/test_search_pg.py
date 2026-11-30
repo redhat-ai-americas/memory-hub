@@ -46,6 +46,15 @@ class DownEmbedding:
         raise EmbeddingServiceUnavailableError("connection refused")
 
 
+class FailingEmbedding:
+    """The service answers, but with an error status (TEI returning HTTP 503)."""
+
+    async def embed(self, _text):
+        from memoryhub_core.exceptions import EmbeddingServiceError
+
+        raise EmbeddingServiceError("Embedding request failed (HTTP 503)")
+
+
 @pytest.fixture
 async def sp(database):  # noqa: F811
     """kite-p: alice and root; harbor-p: bob only. Each person has personal notes."""
@@ -268,6 +277,11 @@ async def test_embedding_outage_falls_back_visibly_without_widening_visibility(s
     assert health.status_code == 200
     assert health.json()["embedding"]["available"] is False and health.json()["retrieval"] == "text"
     assert health.json()["reranker"]["configured"] is False and health.json()["rerank"] == "not_configured"
+
+    sp["who"]["embedding"] = FailingEmbedding()
+    payload = await sp["search"](query="lighthouse", max_results=50)
+    assert payload["retrieval"] == "text" and "HTTP 503" in payload["fallback_reason"]
+    assert set(ids(payload)) == {str(c[k].id) for k in ("alice_note", "kite", "kite_low", "org")}
 
 
 async def test_health_reports_a_working_embedding_service(sp):

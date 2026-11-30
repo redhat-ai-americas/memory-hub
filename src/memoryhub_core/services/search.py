@@ -21,7 +21,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
-from memoryhub_core.exceptions import EmbeddingServiceUnavailableError, ProjectNotFoundError
+from memoryhub_core.exceptions import (
+    EmbeddingContentTooLargeError,
+    EmbeddingServiceError,
+    EmbeddingServiceUnavailableError,
+    ProjectNotFoundError,
+)
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.schemas import MemoryNodeRead, MemoryNodeStub, MemoryScope
 from memoryhub_core.queries import search as search_queries
@@ -170,9 +175,10 @@ async def run_search(
     ``total_matching`` counts every memory under the same filter set,
     independent of ``max_results``.
 
-    With ``keyword_fallback``, an unavailable embedding service does not fail
-    the search: results come from full-text ranking under the same filters,
-    and the outcome says so (``retrieval="keyword"`` and ``fallback_reason``).
+    With ``keyword_fallback``, an embedding service that is unreachable,
+    times out or answers with an error does not fail the search: results
+    come from full-text ranking under the same filters, and the outcome says
+    so (``retrieval="keyword"`` and ``fallback_reason``).
     Without it the error propagates, as agents expect.
     """
     backend = backend or SearchBackend()
@@ -204,11 +210,15 @@ async def run_search(
     try:
         await _retrieve(session, embedding_service, options, backend, common, outcome, grants,
                         detect_owner_patterns)
-    except EmbeddingServiceUnavailableError as exc:
+    except EmbeddingContentTooLargeError:
+        raise
+    except EmbeddingServiceError as exc:
+        # Unreachable, timed out or answering with an error: the query itself is fine.
         if not keyword_fallback:
             raise
         outcome.focused = False
-        outcome.retrieval, outcome.fallback_reason = "keyword", f"embedding service unavailable: {exc.reason}"
+        reason = exc.reason if isinstance(exc, EmbeddingServiceUnavailableError) else str(exc)
+        outcome.retrieval, outcome.fallback_reason = "keyword", f"embedding service unavailable: {reason}"
         outcome.results = await keyword_search(session, options, grants, trace=trace)
     outcome.total_matching = await backend.count(
         session=session,
