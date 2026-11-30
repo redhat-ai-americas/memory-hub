@@ -32,6 +32,11 @@ class Access:
     project_admins: set[str] = field(default_factory=set)
     human_projects: set[str] = field(default_factory=set)
     human_project_admins: set[str] = field(default_factory=set)
+    # Owner memberships, viewer (read-only) memberships and archived projects
+    # narrow the grants above; empty sets keep the historical behavior.
+    human_project_owners: set[str] = field(default_factory=set)
+    human_project_viewers: set[str] = field(default_factory=set)
+    archived_projects: set[str] = field(default_factory=set)
     roles: set[str] = field(default_factory=set)
     campaigns: set[str] = field(default_factory=set)
     human_roles: set[str] = field(default_factory=set)
@@ -106,10 +111,28 @@ class Access:
             or (node.scope == "campaign" and node.owner_id in self.human_campaigns)
         )
 
+    def can_write_project(self, name: str) -> bool:
+        """A direct membership that is neither a viewer grant nor on an archived project."""
+        return (
+            name in self.human_projects
+            and name not in self.human_project_viewers
+            and name not in self.archived_projects
+        )
+
+    def can_manage_project(self, name: str) -> bool:
+        """Settings, roles, links and archive state: a dashboard admin who manages the project."""
+        return self.principal.role == "admin" and name in self.human_project_admins
+
+    def can_own_project(self, name: str) -> bool:
+        """Owner-only steps: granting or revoking ownership and deleting the project."""
+        return self.can_manage_project(name) and name in self.human_project_owners
+
     def can_delete(self, node: MemoryNode) -> bool:
         if node.tenant_id != self.principal.tenant_id:
             return False
         if node.status != "active":
+            return False
+        if node.scope == "project" and node.scope_id in self.archived_projects | self.human_project_viewers:
             return False
         authored = node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities
         project_admin = node.scope == "project" and node.scope_id in self.human_project_admins
@@ -153,11 +176,13 @@ class Access:
             or (not node.is_current)
         ):
             return False
+        if node.scope == "project" and node.scope_id in self.archived_projects:
+            return False
         if self.principal.role == "user":
             return (
                 node.scope == "user"
                 and node.owner_id in self.identities
-                or (node.scope == "project" and node.scope_id in self.human_projects)
+                or (node.scope == "project" and self.can_write_project(node.scope_id))
             )
         return (
             node.scope == "project"

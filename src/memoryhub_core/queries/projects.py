@@ -1,12 +1,14 @@
 """Project lookup and human project summaries shared by Core clients."""
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
+from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode
-from memoryhub_core.models.project import Project, ProjectMembership
+from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_WRITER_ROLES, Project, ProjectMembership
+from memoryhub_core.models.team import Team, TeamProject
 
 
 async def project_by_name(db: AsyncSession, name: str, tenant: str | None = None, *, lock=False):
@@ -18,7 +20,13 @@ async def project_by_name(db: AsyncSession, name: str, tenant: str | None = None
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
-async def human_membership(db: AsyncSession, access: Access, name: str, *, admin=False):
+async def human_membership(db: AsyncSession, access: Access, name: str, *, admin=False, writer=False):
+    """Lock and recheck the caller's live membership inside a mutation.
+
+    ``admin`` asks for a managing role (owner or project manager) and
+    ``writer`` for any role that may write; both also require that the
+    project is not archived.
+    """
     stmt = (
         select(ProjectMembership)
         .join(Project, ProjectMembership.project_id == Project.name)
@@ -29,8 +37,89 @@ async def human_membership(db: AsyncSession, access: Access, name: str, *, admin
         )
         .with_for_update(of=ProjectMembership)
     )
+    if admin or writer:
+        stmt = stmt.where(Project.archived_at.is_(None))
     rows = (await db.execute(stmt)).scalars().all()
-    return any(row.role == "admin" for row in rows) if admin else bool(rows)
+    if admin:
+        return any(row.role in PROJECT_MANAGER_ROLES for row in rows)
+    if writer:
+        return any(row.role in PROJECT_WRITER_ROLES for row in rows)
+    return bool(rows)
+
+
+async def membership_row(db: AsyncSession, name: str, user_id: str, *, lock=False):
+    stmt = select(ProjectMembership).where(
+        ProjectMembership.project_id == name, ProjectMembership.user_id == user_id,
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def role_counts(db: AsyncSession, name: str) -> dict[str, int]:
+    rows = (await db.execute(
+        select(ProjectMembership.role, func.count())
+        .where(ProjectMembership.project_id == name)
+        .group_by(ProjectMembership.role)
+    )).all()
+    return dict(rows)
+
+
+async def has_memories(db: AsyncSession, tenant: str, name: str) -> bool:
+    """Any project memory row at all, deleted or historical versions included."""
+    stmt = select(MemoryNode.id).where(
+        MemoryNode.tenant_id == tenant, MemoryNode.scope == "project", MemoryNode.scope_id == name,
+    ).limit(1)
+    return (await db.execute(stmt)).first() is not None
+
+
+async def project_teams(db: AsyncSession, tenant: str, names: list[str]):
+    if not names:
+        return {}
+    rows = (await db.execute(
+        select(TeamProject.project_id, Team)
+        .join(Team, Team.id == TeamProject.team_id)
+        .where(Team.tenant_id == tenant, TeamProject.project_id.in_(names))
+        .order_by(Team.name)
+    )).all()
+    teams = {name: [] for name in names}
+    for name, team in rows:
+        teams[name].append(team)
+    return teams
+
+
+async def own_project_stats(db: AsyncSession, access: Access, names: list[str]):
+    """The caller's own current writes and open contradictions per project.
+
+    Own writes count only memories the caller or the caller's agents wrote,
+    never other people's activity.
+    """
+    if not names:
+        return {}
+    live = (
+        MemoryNode.tenant_id == access.principal.tenant_id,
+        MemoryNode.scope == "project",
+        MemoryNode.scope_id.in_(names),
+        MemoryNode.deleted_at.is_(None),
+        MemoryNode.is_current.is_(True),
+    )
+    identities = sorted(access.identities)
+    mine = or_(MemoryNode.actor_id.in_(identities),
+               and_(MemoryNode.actor_id.is_(None), MemoryNode.owner_id.in_(identities)))
+    rows = (await db.execute(
+        select(
+            MemoryNode.scope_id,
+            func.count(distinct(MemoryNode.id)).filter(mine),
+            func.count(distinct(ContradictionReport.id)),
+        )
+        .outerjoin(ContradictionReport, and_(
+            ContradictionReport.memory_id == MemoryNode.id, ContradictionReport.resolved.is_(False),
+        ))
+        .where(*live)
+        .group_by(MemoryNode.scope_id)
+    )).all()
+    stats = {name: (own, reports) for name, own, reports in rows}
+    return {name: stats.get(name, (0, 0)) for name in names}
 
 
 async def select_projects(db: AsyncSession, tenant: str, user_id: str | None, *, visibility="member"):
@@ -115,4 +204,5 @@ async def writable_by_human(db: AsyncSession, access: Access, node):
         access,
         node.scope_id,
         admin=access.principal.role == "admin",
+        writer=True,
     )

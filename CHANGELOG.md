@@ -119,6 +119,11 @@ OpenShift; not published as a package.
 - Contradiction resolution now stages its required audit event in the same
   transaction as the mutation, preserves soft-deleted-memory compatibility,
   and emits the compatibility log only after commit (#738).
+- Project writes are refused for archived projects and viewer memberships.
+  `manage_project` creates projects and adds and removes members through the
+  same Core project governance as the dashboard: it accepts the owner, admin,
+  member and viewer roles, keeps the last owner and manager, refuses archived
+  projects and audits every change with `via: "mcp"` (#720, #728).
 - **Project membership authorization (#514)**: `list_memory` and `search_memory` verify membership in the resolved tenant before serving an explicit `project_id`, regardless of the project-isolation setting. For requests without an explicit project, when isolation is enabled and membership claims are empty, both tools use tenant-scoped database memberships for retrieval and authorization filters.
 
 - **Procedural graph content type, Phase 1 (#552)**: `write`/`list`/`search` accept `content_type="procedural"`; `relate` accepts `precedes`/`requires`/`alternative_to` edge types (`mentions` remains system-managed). `reconstruct` is unchanged and still scoped to `behavioral` only — procedural graphs are not returned by it. Retrieval/traversal support is #553, not this change.
@@ -147,6 +152,11 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 - Revision curation, deletion preflight/staging and batched project queries
   are shared by HTTP and MCP. Deleted descendants retain their original
   timestamps and are excluded from deletion counts (#738).
+- Projects have owner, project manager, contributor and viewer roles, a
+  memory quota, a declared memory policy and archive state. Archived projects
+  and viewer memberships are read-only on human and agent write paths. Teams
+  and campaign enrollment are managed through shared Core services that stage
+  their audit event in the mutation's transaction (#720, #728).
 
 - **Fixed (#553)**: `find_related` wrote each neighbor's stub to the opposite end of the edge, so `RelationshipRead.source_stub` and `target_stub` were inverted in the returned paths. Pre-existing; only observable once #553 began returning these edges through the API.
 - **Procedural retrieval (#553)**: `find_related` requires `tenant_id` and applies it in SQL on the start node, every edge, and every neighbor. Each result hop carries direction and role. `resolve_procedure_entry` uses `metadata_.procedure.entry_step_id` when it names a live in-tenant step, and otherwise the single step with no incoming `precedes` edge.
@@ -188,6 +198,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   current versions (#738).
 - Deployment helpers use an explicit OpenShift context (default `mcp-rhoai`)
   and verify Route TLS with the ingress CA or `MEMORYHUB_ROUTE_CA_FILE` (#738).
+- Projects & teams BFF endpoints: project settings, member roles, archive,
+  confirmed delete, join and leave, campaign enrollment, teams and per-project
+  stats limited to the caller's own writes (#720, #728).
 
 
 - BFF walker, dashboard views, memory inspector.
