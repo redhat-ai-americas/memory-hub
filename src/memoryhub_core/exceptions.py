@@ -167,6 +167,56 @@ class LastAdminError(Exception):
         super().__init__(f"Cannot remove the last admin from project '{project_id}'")
 
 
+class ProjectReadOnlyError(Exception):
+    """Raised when writing to an archived project or with a viewer membership."""
+
+    def __init__(self, project_id: str, reason: str) -> None:
+        self.project_id = project_id
+        self.reason = reason
+        detail = "is archived and read-only" if reason == "archived" else "grants you read-only (viewer) access"
+        super().__init__(f"Project '{project_id}' {detail}")
+
+
+class ProjectAccessDeniedError(Exception):
+    """Raised when the caller's live project role does not allow a step."""
+
+
+class ProjectNotEmptyError(Exception):
+    """Raised when deleting a project that still holds memories."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"Project '{project_id}' still holds memories")
+
+
+class ProjectStateError(Exception):
+    """Raised when a project lifecycle step does not match its current state."""
+
+
+class ProjectRoleError(Exception):
+    """Raised for an unknown role or a role change the caller may not make."""
+
+
+class LastOwnerError(Exception):
+    """Raised when a change would leave a project that has owners without one."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"Cannot remove the last owner from project '{project_id}'")
+
+
+class TeamNotFoundError(Exception):
+    """Raised when a team does not exist in the caller's tenant."""
+
+
+class TeamAlreadyExistsError(Exception):
+    """Raised when a team name is already used in the tenant."""
+
+
+class TeamMembershipError(Exception):
+    """Raised for a team join, leave or role change that is not allowed."""
+
+
 class EmbeddingServiceError(Exception):
     """Base class for embedding service failures."""
 

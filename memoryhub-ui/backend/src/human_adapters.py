@@ -13,9 +13,10 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.config import ValkeySettings
 from memoryhub_core.models.memory import MemoryNode
-from memoryhub_core.models.project import Project
+from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_ROLE_LABELS, Project
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate, RelationshipCreate, RelationshipType
 from memoryhub_core.queries import browse as browse_queries
 from memoryhub_core.queries import entities as entity_queries
@@ -24,6 +25,7 @@ from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import mutations as mutation_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.filters import MemoryFilters
+from memoryhub_core.services import project_governance
 from memoryhub_core.services.admin import quarantine_memory, record_moderation_audit, restore_memory
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import HttpEmbeddingService
@@ -31,13 +33,10 @@ from memoryhub_core.services.entity import merge_entities, rename_entity
 from memoryhub_core.services.exceptions import (
     CrossTenantRelationshipError,
     CurationBlockedError,
-    LastAdminError,
-    MembershipNotFoundError,
     MemoryAccessDeniedError,
     MemoryNotCurrentError,
     MemoryNotFoundError,
     ProjectAlreadyExistsError,
-    ProjectNotFoundError,
 )
 from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import (
@@ -50,14 +49,7 @@ from memoryhub_core.services.memory import stage_memory_delete
 from memoryhub_core.services.memory import (
     update_memory as core_update_memory,
 )
-from memoryhub_core.services.project import (
-    add_project_member,
-    get_project_members,
-    remove_project_member,
-)
-from memoryhub_core.services.project import (
-    create_project as core_create_project,
-)
+from memoryhub_core.services.project import get_project_members
 from memoryhub_core.services.valkey_client import ValkeyClient, ValkeyUnavailableError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,10 +58,12 @@ from src.authorization import AccessDep
 from src.config import Settings, get_settings
 from src.database import get_db
 from src.deletion import delete_capabilities, prepare_human_delete
+from src.project_errors import project_errors
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+_actor = ActorContext.from_access  # the person, as the project governance actor
 
 
 class StrictBody(BaseModel):
@@ -78,7 +72,7 @@ class StrictBody(BaseModel):
 
 class ProjectMemberBody(StrictBody):
     user_id: str = Field(min_length=1, max_length=255)
-    role: Literal["member", "admin"] = "member"
+    role: Literal["member", "admin", "viewer"] = "member"
 
 
 class ProjectCreateBody(StrictBody):
@@ -178,9 +172,14 @@ async def _project(db: AsyncSession, access: AccessDep, name: str, *, lock: bool
     return project
 
 
-async def _membership(db: AsyncSession, access: AccessDep, name: str, *, admin: bool = False) -> bool:
+async def _membership(db: AsyncSession, access: AccessDep, name: str, *, admin: bool = False,
+                      writer: bool = False) -> bool:
     """Recheck a live human membership inside the mutation transaction."""
-    return await project_queries.human_membership(db, access, name, admin=admin)
+    return await project_queries.human_membership(db, access, name, admin=admin, writer=writer)
+
+
+async def _has_owner(db: AsyncSession, name: str) -> bool:
+    return (await project_queries.role_counts(db, name)).get("owner", 0) > 0
 
 
 async def _known_member(db: AsyncSession, settings: Settings, tenant: str, user_id: str) -> bool:
@@ -191,10 +190,19 @@ async def _known_member(db: AsyncSession, settings: Settings, tenant: str, user_
     return await identity_queries.owner_binding_exists(db, user_id, tenant)
 
 
-async def _project_row(db: AsyncSession, access: AccessDep, project: Project, *, summary=None) -> dict:
-    if summary is None:
-        summary = await project_queries.project_summary(db, access, project)
+async def _project_rows(db: AsyncSession, access: AccessDep, projects: list[Project]) -> list[dict]:
+    """Batch project rows: the same aggregates for lists and details."""
+    names = [p.name for p in projects]
+    summaries = await project_queries.project_summaries(db, access, projects)
+    own = await project_queries.own_project_stats(db, access, names)
+    teams = await project_queries.project_teams(db, access.principal.tenant_id, names)
+    return [_project_row(access, p, summaries[p.name], own[p.name], teams[p.name]) for p in projects]
+
+
+def _project_row(access: AccessDep, project: Project, summary, own, teams) -> dict:
     member_count, memory_info, campaigns, my_role = summary
+    own_writes, open_contradictions = own
+    quota = project.memory_quota
     return {
         "name": project.name,
         "description": project.description,
@@ -206,15 +214,29 @@ async def _project_row(db: AsyncSession, access: AccessDep, project: Project, *,
         "members": member_count,
         "campaigns": [{"id": str(c.id), "name": c.name, "status": c.status} for c in campaigns],
         "my_role": my_role,
+        "my_role_label": PROJECT_ROLE_LABELS.get(my_role) if my_role else None,
         "owner": project.created_by,
+        "archived": project.archived,
+        "archived_at": project.archived_at,
+        "archived_by": project.archived_by,
+        "memory_quota": quota,
+        "memory_policy": project.memory_policy or {},
+        "teams": [{"id": str(t.id), "name": t.name} for t in teams],
+        "can_write": access.can_write_project(project.name) and not project.archived,
+        "can_join": (my_role is None and not project.invite_only and not project.archived),
+        "stats": {
+            "own_writes": own_writes,
+            "quota_used": round(memory_info[0] / quota, 4) if quota else None,
+            "open_contradictions": open_contradictions,
+            "agent_loading": (project.memory_policy or {}).get("agent_loading"),
+        },
     }
 
 
 @router.get("/api/projects")
 async def list_projects(db: DbDep, access: AccessDep, mine: bool = Query(False)):
     projects = await project_queries.visible_projects(db, access, mine=mine)
-    summaries = await project_queries.project_summaries(db, access, projects)
-    items = [await _project_row(db, access, p, summary=summaries[p.name]) for p in projects]
+    items = await _project_rows(db, access, projects)
     return {
         "items": items,
         "total": len(items),
@@ -236,7 +258,7 @@ async def project_detail(name: str, db: DbDep, settings: SettingsDep, access: Ac
     can_read_project_content = is_member and (
         access.principal.role == "user" or "project" in access.moderation_scopes
     )
-    row = await _project_row(db, access, project)
+    [row] = await _project_rows(db, access, [project])
     focus = None
     focus_available = False
     if can_read_project_content and settings.valkey_url:
@@ -252,9 +274,14 @@ async def project_detail(name: str, db: DbDep, settings: SettingsDep, access: Ac
             focus = [{"focus": value, "count": count}
                      for value, count in sorted(focus_counts.items(), key=lambda item: (-item[1], item[0]))]
             focus_available = True
+    my_role, archived = row.get("my_role"), bool(row.get("archived"))
+    is_owner = access.can_own_project(name) and my_role == "owner"
+    can_manage = access.can_manage_project(name) and my_role in PROJECT_MANAGER_ROLES
     row.update({
-        "can_manage": access.principal.role == "admin" and await _membership(db, access, name, admin=True),
-        "can_delete": False,
+        "can_manage": can_manage and not archived,
+        "can_archive": can_manage,
+        "can_grant_owner": is_owner,
+        "can_delete": can_manage and archived and (is_owner or not await _has_owner(db, name)),
         "members_list": await get_project_members(db, name) if can_read_project_details else [],
         "focus_history": focus,
         "focus_available": focus_available,
@@ -275,18 +302,11 @@ async def create_project(body: ProjectCreateBody, db: DbDep, settings: SettingsD
         if not await _known_member(db, settings, access.principal.tenant_id, member.user_id):
             raise HTTPException(status_code=422, detail="Unknown project member")
     try:
-        await core_create_project(
-            db, body.name, access.principal.tenant_id, access.principal.username,
-            description=body.description, invite_only=body.invite_only,
-        )
-        _record_human_audit(db, access, "project.created", "project", access.principal.username,
-                            metadata={"project_id": body.name})
-        for member in members:
-            added = await add_project_member(db, body.name, member.user_id, access.principal.username, member.role)
-            if not added:
-                raise HTTPException(status_code=409, detail="Project member already exists")
-            _record_human_audit(db, access, "project.member_added", "project", access.principal.username,
-                                metadata={"project_id": body.name, "user_id": member.user_id, "role": member.role})
+        with project_errors():
+            await project_governance.create_project(
+                db, _actor(access), body.name, description=body.description,
+                invite_only=body.invite_only, members=tuple((m.user_id, m.role) for m in members),
+            )
         await db.commit()
     except ProjectAlreadyExistsError:
         raise HTTPException(status_code=409, detail="Project already exists") from None
@@ -297,45 +317,26 @@ async def create_project(body: ProjectCreateBody, db: DbDep, settings: SettingsD
 async def add_member(name: str, body: ProjectMemberBody, db: DbDep, settings: SettingsDep, access: AccessDep):
     if access.principal.role != "admin":
         raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    await _project(db, access, name, lock=True)
-    if not await _membership(db, access, name, admin=True):
-        raise HTTPException(status_code=403, detail="Project membership management forbidden")
     if not await _known_member(db, settings, access.principal.tenant_id, body.user_id):
         raise HTTPException(status_code=422, detail="Unknown project member")
-    try:
-        added = await add_project_member(db, name, body.user_id, access.principal.username, body.role)
-    except ProjectNotFoundError:
-        raise HTTPException(status_code=404, detail="Project not found") from None
+    with project_errors():
+        added = await project_governance.add_member(db, _actor(access), name, body.user_id, body.role)
     if not added:
         raise HTTPException(status_code=409, detail="Project member already exists")
-    _record_human_audit(db, access, "project.member_added", "project", access.principal.username,
-                        metadata={"project_id": name, "user_id": body.user_id, "role": body.role})
     await db.commit()
     return {"ok": True}
 
 
 @router.delete("/api/projects/{name}/members/{user_id}", status_code=204)
 async def remove_member(name: str, user_id: str, db: DbDep, access: AccessDep):
-    await _project(db, access, name, lock=True)
+    # People leave on their own; administrators remove others, never themselves here.
     self_leave = access.principal.role == "user" and user_id == access.principal.username
     admin_remove = access.principal.role == "admin" and user_id != access.principal.username
-    if self_leave:
-        if not await _membership(db, access, name):
-            raise HTTPException(status_code=404, detail="Project membership not found")
-    elif admin_remove:
-        if not await _membership(db, access, name, admin=True):
-            raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    else:
+    if not (self_leave or admin_remove):
         raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    try:
-        await remove_project_member(db, name, user_id)
-        _record_human_audit(db, access, "project.member_removed", "project", access.principal.username,
-                            metadata={"project_id": name, "user_id": user_id})
-        await db.commit()
-    except (ProjectNotFoundError, MembershipNotFoundError):
-        raise HTTPException(status_code=404, detail="Project membership not found") from None
-    except LastAdminError:
-        raise HTTPException(status_code=409, detail="Cannot remove the last project admin") from None
+    with project_errors():
+        await project_governance.remove_member(db, _actor(access), name, user_id)
+    await db.commit()
 
 
 async def _node(db: AsyncSession, access: AccessDep, memory_id: uuid.UUID, *, lock: bool = False) -> MemoryNode:
@@ -371,7 +372,7 @@ async def create_memory(body: MemoryCreateBody, db: DbDep, access: AccessDep, em
         if not body.scope_id or body.owner_id not in (None, username, body.scope_id):
             raise HTTPException(status_code=403, detail="Memory scope forbidden")
         await _project(db, access, body.scope_id, lock=True)
-        if not await _membership(db, access, body.scope_id, admin=access.principal.role == "admin"):
+        if not await _membership(db, access, body.scope_id, admin=access.principal.role == "admin", writer=True):
             raise HTTPException(status_code=403, detail="Project write forbidden")
         owner, scope_id = username, body.scope_id
     else:
