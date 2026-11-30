@@ -52,6 +52,7 @@ from memoryhub_core.services.rerank import (
     batched_rerank,
 )
 from memoryhub_core.services.user_prefs import enforce_memory_quota
+from memoryhub_core.services.search_trace import SearchTrace
 from memoryhub_core.storage.chunker import semantic_chunk
 from memoryhub_core.storage.s3 import S3StorageAdapter
 
@@ -1254,6 +1255,7 @@ async def search_memories(
     retrieval_unit: str | None = None,
     source: str | None = None,
     exclude_source: str | None = None,
+    trace: SearchTrace | None = None,
 ) -> list[tuple[MemoryNodeRead | MemoryNodeStub, float]]:
     """Search memories using pgvector cosine similarity with optional keyword recall.
 
@@ -1330,6 +1332,9 @@ async def search_memories(
     else:
         candidate_nodes = list(result.scalars().all())
         total = len(candidate_nodes) if candidate_nodes else 1
+        if trace is not None:
+            trace.path, trace.pool = "weight_order", len(candidate_nodes)
+            trace.record_order([(n, 1.0 - (i / total)) for i, n in enumerate(candidate_nodes)], max_results)
         results: list[tuple[MemoryNodeRead | MemoryNodeStub, float]] = []
         node_ids = [n.id for n in candidate_nodes]
         branch_flags = await _bulk_branch_flags(node_ids, session)
@@ -1394,6 +1399,7 @@ async def search_memories(
             use_keyword = False
 
     # Cross-encoder rerank stage (optional, independent of focus).
+    reranked = False
     if (
         reranker is not None
         and getattr(reranker, "is_configured", True)
@@ -1409,6 +1415,7 @@ async def search_memories(
                 rank_cosine[node.id] = new_rank
             for idx in range(len(rerank_pool), len(candidate_nodes)):
                 rank_cosine[candidate_nodes[idx].id] = idx + 1
+            reranked = True
             logger.info("search_memories: reranker applied to %d candidates", len(rerank_pool))
         except Exception as exc:
             logger.warning("search_memories reranker fallback: %s", exc)
@@ -1428,6 +1435,12 @@ async def search_memories(
         )
         scored.append((node, score_q + score_k))
     scored.sort(key=lambda pair: pair[1], reverse=True)
+    if trace is not None:
+        trace.path, trace.k_recall, trace.pool, trace.rrf_k = "plain", k_recall, len(candidate_nodes), RRF_K
+        trace.keyword_hits, trace.reranked = len(rank_keyword), reranked
+        trace.weights = {"query": weight_q, "keyword": weight_k}
+        signals = {"query": rank_cosine, **({"keyword": rank_keyword} if use_keyword else {})}
+        trace.record_ranks(candidate_nodes, signals, miss_rank)
 
     unit = retrieval_unit or ("chunks" if return_chunks else None)
     if unit == "facts":
@@ -1446,6 +1459,8 @@ async def search_memories(
     else:
         scored = await _expand_chunks_to_parents(scored, session)
 
+    if trace is not None:
+        trace.record_order(scored, max_results)
     top_nodes = scored[:max_results]
 
     node_ids = [n.id for n, _ in top_nodes]
@@ -1652,6 +1667,7 @@ async def search_memories_with_focus(
     retrieval_unit: str | None = None,
     source: str | None = None,
     exclude_source: str | None = None,
+    trace: SearchTrace | None = None,
 ) -> FocusedSearchResult:
     """Two-vector retrieval with session focus bias.
 
@@ -1707,6 +1723,7 @@ async def search_memories_with_focus(
             retrieval_unit=retrieval_unit,
             source=source,
             exclude_source=exclude_source,
+            trace=trace,
         )
         return FocusedSearchResult(results=plain)
 
@@ -1982,6 +1999,15 @@ async def search_memories_with_focus(
         )
         blended_scores.append((node, score_q + score_f + score_d + score_g + score_k))
     blended_scores.sort(key=lambda pair: pair[1], reverse=True)
+    if trace is not None:
+        trace.path, trace.k_recall, trace.pool, trace.rrf_k = "focus", k_recall, len(candidate_nodes), RRF_K
+        trace.keyword_hits, trace.reranked = len(rank_keyword), used_reranker
+        trace.graph_neighbors = graph_neighbors_added
+        trace.weights = {"query": weight_q, "focus": weight_f, "domain": weight_d, "graph": weight_g,
+                         "keyword": weight_k}
+        signals = {"query": rank_query, "focus": rank_focus, "domain": rank_domain, "graph": rank_graph,
+                   "keyword": rank_keyword}
+        trace.record_ranks(candidate_nodes, {k: v for k, v in signals.items() if trace.weights[k]}, k_recall + 1)
 
     unit = retrieval_unit or ("chunks" if return_chunks else None)
     if unit == "facts":
@@ -2000,6 +2026,8 @@ async def search_memories_with_focus(
     else:
         blended_scores = await _expand_chunks_to_parents(blended_scores, session)
 
+    if trace is not None:
+        trace.record_order(blended_scores, max_results)
     top_nodes = [node for node, _ in blended_scores[:max_results]]
     if not top_nodes:
         return FocusedSearchResult(

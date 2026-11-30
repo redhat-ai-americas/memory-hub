@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from memoryhub_core.models.schemas import MemoryNodeStub
 from memoryhub_core.services.memory import _build_search_filters
+from memoryhub_core.services.search import SearchOutcome
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import Access, Principal, get_access
@@ -187,49 +189,51 @@ def test_graph_connected_sort_still_uses_human_visible_subquery(client):
     assert "tenant-a" in sql and "alice" in sql
 
 
+def _hit(memory, score):
+    return (MemoryNodeStub(id=memory.id, stub=memory.stub, scope=memory.scope, weight=memory.weight), score)
+
+
 def test_search_uses_human_grants_and_hides_foreign_hit_and_explanation(client):
     http, db, set_access = client
     set_access(access(agents={"agent-alice"}))
     own = node(owner_id="agent-alice")
-    foreign = node(owner_id="bob", content="foreign secret")
-    db.execute.side_effect = [query_result(items=[own, foreign])]
-    hits = [(SimpleNamespace(id=own.id), 0.7), (SimpleNamespace(id=foreign.id), 0.6)]
-    with patch("src.search_adapter.search_memories", new_callable=AsyncMock,
-               return_value=hits) as search:
+    foreign = node(owner_id="bob", content="foreign secret", stub="foreign secret")
+    db.execute.side_effect = [query_result(items=[own, foreign]), query_result(items=[])]
+    outcome = SearchOutcome(results=[_hit(own, 0.7), _hit(foreign, 0.6)], total_matching=2)
+    with patch("src.search_adapter.run_search", new_callable=AsyncMock, return_value=outcome) as search:
         response = http.post("/api/search", json={"query": "secret", "explain": [str(foreign.id)]})
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     payload = response.json()
     assert [hit["id"] for hit in payload["results"]] == [str(own.id)]
-    assert payload["returned"] == payload["candidates"] == 1
-    assert payload["explain"] == [{"id": str(foreign.id), "found": False,
-                                   "stage": "missing",
-                                   "detail": "Not returned in this authorized result set"}]
+    assert payload["returned"] == 1
+    assert payload["explain"] == [{"id": str(foreign.id), "found": False, "stage": "missing",
+                                   "detail": "Not among the candidates you can read for this query"}]
     assert "foreign secret" not in response.text
-    assert search.await_args.kwargs["authorized_scopes"]["user"] == ["agent-alice", "alice"]
+    grants = search.await_args.args[3]
+    assert grants.authorized_scopes["user"] == ["agent-alice", "alice"]
+    assert search.await_args.kwargs["keyword_fallback"] is True
     assert http.post("/api/search", json={"query": "x", "identity": "bob"}).status_code == 404
 
 
 def test_search_admin_cannot_read_personal_even_with_core_hit(client):
     http, db, set_access = client
     set_access(access("admin"))
-    personal = node(owner_id="bob", content="foreign secret")
+    personal = node(owner_id="bob", content="foreign secret", stub="foreign secret")
     shared = node(scope="organizational", content="shared allowed")
     db.execute.side_effect = [query_result(items=[personal, shared])]
-    hits = [(SimpleNamespace(id=personal.id), 0.9), (SimpleNamespace(id=shared.id), 0.8)]
-    with patch("src.search_adapter.search_memories", new_callable=AsyncMock,
-               return_value=hits) as search:
+    outcome = SearchOutcome(results=[_hit(personal, 0.9), _hit(shared, 0.8)], total_matching=2)
+    with patch("src.search_adapter.run_search", new_callable=AsyncMock, return_value=outcome) as search:
         response = http.post("/api/search", json={"query": "shared", "explain": [str(personal.id)]})
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert [item["id"] for item in response.json()["results"]] == [str(shared.id)]
     assert "foreign secret" not in response.text
-    assert search.await_args.kwargs["authorized_scopes"] == {"organizational": None,
-                                                               "project": ["p"]}
+    assert search.await_args.args[3].authorized_scopes == {"organizational": None, "project": ["p"]}
 
 
 def test_search_project_filter_and_explain_cannot_expand_scope(client):
     http, db, set_access = client
     set_access(access(human_projects=set()))
-    with patch("src.search_adapter.search_memories", new_callable=AsyncMock) as search:
+    with patch("src.search_adapter.run_search", new_callable=AsyncMock) as search:
         assert http.post("/api/search", json={"query": "q", "project": "p"}).status_code == 404
         search.assert_not_awaited()
     db.execute.assert_not_awaited()

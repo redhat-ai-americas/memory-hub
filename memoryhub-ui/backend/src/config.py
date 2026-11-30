@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     db_user: str = "memoryhub"
     db_password: str = ""
     embedding_url: str = ""
+    # Cross-encoder reranker shared with the MCP server (MEMORYHUB_RERANKER_URL).
+    # Empty: search ranks by cosine and keyword signals and says so.
+    reranker_url: str = ""
     valkey_url: str = ""
     mcp_server_url: str = "http://memory-hub-mcp:8080/mcp/"
     auth_service_url: str = "http://auth-server.memoryhub-auth.svc:8081"
