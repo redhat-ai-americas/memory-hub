@@ -1,0 +1,215 @@
+"""Saved retrieval checks and operational privacy against PostgreSQL."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from memoryhub_core.models.agent_owner import AgentOwner
+from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.retrieval_ops import BackgroundJob, RetrievalCheckRun, SavedRetrievalQuery, SearchRunSample
+from sqlalchemy import func, select
+
+from tests.test_admin_privacy_pg import database  # noqa: F401 - required by sp
+from tests.test_search_pg import sp  # noqa: F401 - shared PostgreSQL fixture
+
+TENANT = "tenant-search"
+
+
+@pytest.fixture
+async def ops(sp):  # noqa: F811
+    async with sp["sessions"]() as db:
+        for model in (RetrievalCheckRun, BackgroundJob, SavedRetrievalQuery, SearchRunSample):
+            await db.execute(model.__table__.delete().where(model.tenant_id == TENANT))
+        await db.commit()
+    return sp
+
+
+async def _save(ops, *, expected=None, visibility="private", project=None, scope=None):
+    body = {
+        "name": "Beacon check",
+        "request": {"query": "lighthouse beacon", "max_results": 20, **({"scope": scope} if scope else {})},
+        "expected": expected or [],
+        "visibility": visibility,
+        "project": project,
+    }
+    response = await ops["http"].post("/api/saved-queries", json=body)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def test_saved_check_uses_shared_search_and_runs_can_be_compared(ops):
+    memory = await ops["seed"]("lighthouse beacon calibration for kite")
+    check_id = await _save(ops, expected=[str(memory.id)])
+    first = await ops["http"].post("/api/checks/run", params={"ids": check_id})
+    assert first.status_code == 200, first.text
+    assert first.json()["summary"]["recall"] == 1
+    assert str(memory.id) in first.json()["results"][0]["returned"]
+
+    changed = await ops["http"].patch(
+        f"/api/saved-queries/{check_id}",
+        json={
+            "request": {"query": "lighthouse beacon", "scope": "organizational", "max_results": 20},
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    second = await ops["http"].post("/api/checks/run", params={"ids": check_id})
+    assert second.status_code == 200, second.text
+    assert second.json()["summary"]["recall"] == 0
+    overview = (await ops["http"].get("/api/checks")).json()
+    assert [run["id"] for run in overview["runs"]] == [second.json()["id"], first.json()["id"]]
+    earlier = (await ops["http"].get(f"/api/checks/runs/{first.json()['id']}")).json()
+    assert earlier["summary"]["recall"] == 1
+    jobs = (await ops["http"].get("/api/operations")).json()
+    assert len(jobs["items"]) == 2
+    assert all(job["status"] == "ok" for job in jobs["items"])
+    same_run = (
+        await ops["http"].get("/api/operations", params={"correlation_id": jobs["items"][0]["correlation_id"]})
+    ).json()
+    assert [job["id"] for job in same_run["items"]] == [jobs["items"][0]["id"]]
+
+
+async def test_personal_checks_and_search_health_are_invisible_to_another_person_and_admin(ops):
+    memory = await ops["seed"]("lighthouse beacon calibration", scope="user")
+    check_id = await _save(ops, expected=[str(memory.id)])
+    await ops["search"](query="lighthouse beacon")
+    own_health = (await ops["http"].get("/api/search/health", params={"days": 7})).json()
+    assert own_health["runs"] == 1
+    assert own_health["stages"]
+
+    for principal in ("bob", "root"):
+        ops["act_as"](principal)
+        checks = (await ops["http"].get("/api/checks")).json()
+        assert checks["checks"] == []
+        assert (await ops["http"].get(f"/api/checks/runs/{uuid.uuid4()}")).status_code == 404
+        health = (await ops["http"].get("/api/search/health", params={"days": 7})).json()
+        assert health["runs"] == 0
+        assert check_id not in str(checks)
+
+
+async def test_admin_health_counts_only_service_samples_and_own_runs(ops):
+    await ops["seed"]("lighthouse beacon calibration")
+    await ops["search"](query="lighthouse beacon")
+    async with ops["sessions"]() as db:
+        db.add(
+            SearchRunSample(
+                tenant_id=TENANT,
+                owner_id="indexer-service",
+                actor_kind="service",
+                source="mcp",
+                status="ok",
+                retrieval="vector",
+                rerank="on",
+                total_ms=20,
+                stages_ms={"retrieval": 15, "recheck": 5},
+                cuts={"limit": 2},
+                matched=4,
+                returned=2,
+                tokens=100,
+            )
+        )
+        db.add(
+            SearchRunSample(
+                tenant_id="another-tenant",
+                owner_id="indexer-service",
+                actor_kind="service",
+                source="mcp",
+                status="ok",
+                retrieval="vector",
+                rerank="on",
+                total_ms=1000,
+                stages_ms={"retrieval": 1000},
+                cuts={"limit": 100},
+                matched=100,
+                returned=0,
+                tokens=0,
+            )
+        )
+        await db.commit()
+    ops["act_as"]("root")
+    health = (await ops["http"].get("/api/search/health", params={"days": 7})).json()
+    assert health["runs"] == 1
+    assert health["latency"]["p50"] == 20
+    assert health["cut"]["limit"] == 0.5
+    assert health["stages"][0]["p50"] in (5, 15)
+
+
+async def test_agent_telemetry_separates_person_bound_from_unbound_service(ops):
+    from memoryhub_core.services.retrieval_ops import record_agent_search_sample
+    from memoryhub_core.services.search_trace import SearchTrace
+
+    outcome = SimpleNamespace(retrieval="vector", used_reranker=False, total_matching=1, results=[])
+    async with ops["sessions"]() as db:
+        db.add(AgentOwner(tenant_id=TENANT, client_id="bound-agent", owner="alice"))
+        await db.commit()
+        for actor in ("bound-agent", "unbound-service"):
+            await record_agent_search_sample(
+                db,
+                tenant_id=TENANT,
+                actor_id=actor,
+                identity_type="service",
+                trace=SearchTrace(),
+                outcome=outcome,
+                returned=1,
+                total_ms=12,
+                tokens=9,
+            )
+    ops["act_as"]("root")
+    admin = (await ops["http"].get("/api/search/health", params={"days": 7})).json()
+    assert admin["runs"] == 1
+    ops["act_as"]("alice")
+    person = (await ops["http"].get("/api/search/health", params={"days": 7})).json()
+    assert person["runs"] == 1
+    async with ops["sessions"]() as db:
+        await db.delete(await db.get(AgentOwner, (TENANT, "bound-agent")))
+        await db.commit()
+
+
+async def test_audit_failure_rolls_back_saved_check(ops):
+    from memoryhub_core.services import retrieval_ops
+
+    def broken_audit(db, **kwargs):
+        db.add(
+            AuditLog(
+                event_type=None,
+                actor_id="alice",
+                driver_id="alice",
+                scope="session",
+                owner_id="alice",
+                decision="allowed",
+                tenant_id=TENANT,
+            )
+        )
+
+    with patch.object(retrieval_ops, "stage_event", side_effect=broken_audit):
+        with pytest.raises(Exception, match="not-null|NotNullViolation|NOT NULL"):
+            await _save(ops)
+    async with ops["sessions"]() as db:
+        count = (
+            await db.execute(
+                select(func.count()).select_from(SavedRetrievalQuery).where(SavedRetrievalQuery.tenant_id == TENANT)
+            )
+        ).scalar_one()
+        assert count == 0
+
+
+async def test_failed_job_keeps_a_sanitized_error_and_can_retry(ops):
+    from memoryhub_core.services import retrieval_ops
+
+    memory = await ops["seed"]("lighthouse beacon calibration")
+    check_id = await _save(ops, expected=[str(memory.id)])
+    with patch.object(retrieval_ops, "run_search", side_effect=RuntimeError("private query text")):
+        with pytest.raises(RuntimeError, match="private query text"):
+            await ops["http"].post("/api/checks/run", params={"ids": check_id})
+    failed = (await ops["http"].get("/api/operations", params={"status": "failed"})).json()
+    assert len(failed["items"]) == 1
+    job = failed["items"][0]
+    assert job["error"] == "RuntimeError"
+    assert "private query text" not in str(job)
+    assert (await ops["http"].post(f"/api/operations/{job['id']}/retry")).status_code == 200
+    all_jobs = (await ops["http"].get("/api/operations")).json()["items"]
+    assert len(all_jobs) == 2
+    assert all_jobs[0]["retry_of"] == job["id"]
+    assert all_jobs[0]["correlation_id"] == job["correlation_id"]

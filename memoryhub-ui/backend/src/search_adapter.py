@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.exceptions import (
     EmbeddingContentTooLargeError,
     EmbeddingServiceError,
@@ -26,8 +26,10 @@ from memoryhub_core.exceptions import (
     ProjectNotFoundError,
 )
 from memoryhub_core.models.schemas import MemoryNodeRead
+from memoryhub_core.queries import retrieval_ops as retrieval_queries
 from memoryhub_core.queries import search as search_queries
 from memoryhub_core.services import user_prefs
+from memoryhub_core.services import retrieval_ops
 from memoryhub_core.services.rerank import HttpRerankerService
 from memoryhub_core.services.search import (
     MAX_RESULTS,
@@ -287,7 +289,7 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
     explain = await _explain(db, access, body, trace, returned, allowed, top, nested)
     next_offset = body.offset + len(page)
     has_more = bool(page) and next_offset < MAX_RESULTS and next_offset < len(top)
-    return {
+    response = {
         "run_as": access.principal.username,
         "retrieval": "vector" if outcome.retrieval == "vector" else "text",
         "fallback_reason": outcome.fallback_reason,
@@ -317,6 +319,13 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
         "funnel": funnel, "explain": explain,
         "snippet": search_snippets(body.query, _snippet_options(body, options)),
     }
+    await retrieval_ops.record_search_sample(
+        db, access, trace=trace, outcome=outcome, source="playground",
+        returned=len(results), total_ms=response["total_ms"], rerank=response["rerank"],
+        cuts={step["key"]: int(step.get("dropped", 0)) for step in funnel},
+        tokens=used_tokens, recheck_ms=recheck_ms,
+    )
+    return response
 
 
 async def _explain(db, access, body, trace: SearchTrace, returned, allowed, top, nested) -> list[dict]:
@@ -384,8 +393,11 @@ async def _probe(call) -> dict:
 
 @router.get("/api/search/health")
 async def search_health(access: AccessDep, settings: SettingsDep, embedding: SearchEmbeddingDep,
-                        reranker: SearchRerankerDep):
-    """Embedding and reranker availability, and what search does without them."""
+                        reranker: SearchRerankerDep, db: DbDep,
+                        days: int | None = Query(default=None, ge=1, le=30)):
+    """Embedding/reranker probe or historical metrics for the authorized principal."""
+    if days is not None:
+        return await retrieval_queries.search_health(db, access, days=days)
     del access  # Authentication only; the probe reveals no memory data.
     key = (settings.embedding_url, settings.reranker_url)
     cached = _health_cache.get(key)

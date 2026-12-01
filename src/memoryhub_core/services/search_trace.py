@@ -29,6 +29,7 @@ class SearchTrace:
     scores: dict[uuid.UUID, float] = field(default_factory=dict)
     order: list[uuid.UUID] = field(default_factory=list)
     limit: int = 0
+    stage_ms: dict[str, float] = field(default_factory=dict)
 
     def record_ranks(self, nodes, signals: dict[str, dict[uuid.UUID, int]], miss_rank: int) -> None:
         self.ranks = {
