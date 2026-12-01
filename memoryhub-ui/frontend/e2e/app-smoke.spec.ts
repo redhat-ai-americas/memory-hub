@@ -12,6 +12,7 @@ const SCREENS: Record<Role, [string, string, string][]> = {
     ['Search playground', 'search', 'Search playground'],
     ['Entities', 'entities', 'Entities'],
     ['Projects', 'projects', 'Projects'],
+    ['My requests', 'review', 'My requests'],
     ['My agents & API keys', 'identities', 'My agents & API keys'],
     ['My curation rules', 'curation', 'My curation rules'],
   ],

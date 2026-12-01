@@ -416,6 +416,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   may see them, owner binding by an Admin, linking an agent by its API key,
   and named API keys that are issued once and revoked one by one. An Admin
   never sees a user agent's activity or any owner's name (#721, #726).
+- My requests page on the requests API: a person submits promotions,
+  shared-knowledge submissions, project access (Contributor, Viewer, Project
+  manager) and restores, follows each request by state and type, opens one by
+  link, and withdraws it while it is open. A duplicate open request links to
+  the one already open (#719).
 
 
 - BFF walker, dashboard views, memory inspector.
