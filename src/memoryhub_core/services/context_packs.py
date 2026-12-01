@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.knowledge import ContextPack
 from memoryhub_core.queries import knowledge as knowledge_queries
+from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.memory import search_memories
@@ -87,7 +88,7 @@ async def create_pack(db: AsyncSession, access: Access, fields: dict) -> Context
     values = _validate(fields, access)
     if values.get("visibility") == "project" and not values.get("project_id"):
         raise ValueError("A project pack needs a project")
-    if values.get("visibility") == "project" and not await knowledge_queries.writable_project(
+    if values.get("visibility") == "project" and not await project_queries.writable_human_project(
         db, access, values["project_id"],
     ):
         raise PermissionError("Project write access is required")
@@ -138,7 +139,7 @@ async def update_pack(db: AsyncSession, access: Access, pack_id: uuid.UUID, fiel
         raise ValueError("A project pack needs a project")
     if pack.visibility == "project" and pack.project_id not in access.human_projects:
         raise LookupError("Project not found")
-    if pack.visibility == "project" and not await knowledge_queries.writable_project(db, access, pack.project_id):
+    if pack.visibility == "project" and not await project_queries.writable_human_project(db, access, pack.project_id):
         raise PermissionError("Project write access is required")
     await _validate_pins(db, access, pack)
     pack.updated_at = datetime.now(UTC)

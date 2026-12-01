@@ -10,6 +10,7 @@ from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.knowledge import DocumentRevision, KnowledgeDocument
 from memoryhub_core.models.schemas import MemoryNodeCreate
 from memoryhub_core.queries import knowledge as knowledge_queries
+from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.memories import memory_rows
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import EmbeddingService
@@ -61,7 +62,7 @@ async def create_document(db: AsyncSession, access: Access, *, title: str, body:
     if access.principal.role != "user":
         raise PermissionError("Documents are available to people only")
     _validate_document(title, body, mime)
-    if project and not await knowledge_queries.writable_project(db, access, project):
+    if project and not await project_queries.writable_human_project(db, access, project):
         raise PermissionError("Project write access is required")
     doc = KnowledgeDocument(
         id=uuid.uuid4(), tenant_id=access.principal.tenant_id,
@@ -86,7 +87,7 @@ async def update_document(db: AsyncSession, access: Access, document_id: uuid.UU
         raise LookupError("Document not found")
     if doc.owner_id != access.principal.username:
         raise PermissionError("Only the document owner may change it")
-    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+    if doc.project_id and not await project_queries.writable_human_project(db, access, doc.project_id):
         raise PermissionError("Project write access is required")
     next_title = title if title is not None else doc.title
     next_body = body if body is not None else doc.body
@@ -113,7 +114,7 @@ async def delete_document(db: AsyncSession, access: Access, document_id: uuid.UU
         raise LookupError("Document not found")
     if doc.owner_id != access.principal.username:
         raise PermissionError("Only the document owner may delete it")
-    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+    if doc.project_id and not await project_queries.writable_human_project(db, access, doc.project_id):
         raise PermissionError("Project write access is required")
     doc.deleted_at = datetime.now(UTC)
     stage_event(db, actor_id=access.principal.username, tenant_id=doc.tenant_id,
@@ -166,7 +167,7 @@ async def extract_memories(db: AsyncSession, access: Access, document_id: uuid.U
         doc.project_id is not None and (scope != "project" or scope_id != doc.project_id)
     ):
         raise ValueError("Memory scope must match the document scope")
-    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+    if doc.project_id and not await project_queries.writable_human_project(db, access, doc.project_id):
         raise PermissionError("Project write access is required")
     if not 0 <= weight <= 1:
         raise ValueError("Weight must be between zero and one")
