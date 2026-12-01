@@ -7,43 +7,6 @@ export interface UserRow {
   last_active: string | null;
 }
 
-export interface IdentityRow {
-  id: string;
-  name: string;
-  type: 'user' | 'user agent' | 'service';
-  scopes: string[];
-  client: boolean;
-  active: boolean;
-  public: boolean;
-  created_at: string | null;
-  bound_to: string | null;
-  /** The person this agent belongs to (explicit owner or driver binding). */
-  owner?: string | null;
-  roles: string[];
-  memory_count: number;
-  last_active: string | null;
-  active_now: boolean;
-  /** Optional, newer servers. */
-  client_id?: string | null;
-  suspended_incident?: string | null;
-}
-
-export interface IdentitiesResponse {
-  items: IdentityRow[];
-  auth_available: boolean;
-  /** memories / agents: optional, newer servers. */
-  roles: { name: string; members: number; memories?: number; agents?: number }[];
-  counts: { all: number; users: number; user_agents: number; service_agents: number; roles: number };
-}
-
-export interface IdentityDetail extends IdentityRow {
-  grant: string | null;
-  scope_matrix: { tier: string; read: boolean; write: string }[] | null;
-  activity_24h: { searches: number; writes: number; denied: number; total: number };
-  hourly: { hour: string; count: number }[];
-  agents: { id: string; name: string }[];
-}
-
 export interface ClientResponse {
   client_id: string;
   client_name: string;
@@ -56,6 +19,10 @@ export interface ClientResponse {
   updated_at: string;
   /** This person owns the client (bound owner); only owners rotate credentials. */
   owned?: boolean;
+  /** Newer servers: bound to a person, and last use and status where the viewer may see them. */
+  bound?: boolean | null;
+  last_used_at?: string | null;
+  status?: 'new' | 'active' | 'stale' | 'revoked' | null;
 }
 
 export interface CredentialRow extends ClientResponse {
@@ -139,4 +106,80 @@ export interface VerifyList {
   categories: { id: string; label: string }[];
   host_command: string | null;
   results: VerifyResult[];
+}
+
+/**
+ * Agents, identities and API keys (memoryhub-ui/backend identities_adapter.py).
+ *
+ * The owner's name stays in the auth service: a view says only whether the
+ * identity is bound to a person and whether that person is the viewer. Last
+ * use, status and activity of a user agent are its owner's activity, so an
+ * Admin gets them as null; a revoked identity is always "revoked".
+ */
+
+export type IdentityStatus = 'new' | 'active' | 'stale' | 'revoked';
+export type IdentityType = 'user' | 'service';
+
+export interface IdentityView {
+  client_id: string;
+  name: string | null;
+  identity_type: IdentityType;
+  scopes: string[];
+  active: boolean;
+  created_at: string | null;
+  /** Bound to a person (an owner binding exists). */
+  bound: boolean;
+  /** The viewer is that person. */
+  owned: boolean;
+  /** Null when never used or not visible to this viewer. */
+  last_used_at: string | null;
+  /** Null when not visible to this viewer (never null for a revoked identity). */
+  status: IdentityStatus | null;
+}
+
+export interface IdentitiesResponse {
+  items: IdentityView[];
+  stale_after_days: number;
+}
+
+export interface IdentityActivity {
+  hours: number;
+  searches: number;
+  writes: number;
+  denied: number;
+  total: number;
+  hourly: { hour: string; count: number }[];
+}
+
+export interface IdentityDetail extends IdentityView {
+  /** Null when the viewer may not see this identity's activity. */
+  activity_24h: IdentityActivity | null;
+}
+
+export interface ApiKey {
+  id: string;
+  client_id: string;
+  prefix: string;
+  label: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string | null;
+  /** Null when never used or not visible to this viewer. */
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  /** Plaintext, returned once. */
+  api_key: string;
+}
+
+export interface ApiKeysResponse {
+  items: ApiKey[];
+}
+
+export interface NewApiKey {
+  label: string;
+  expires_in_days?: number;
 }
