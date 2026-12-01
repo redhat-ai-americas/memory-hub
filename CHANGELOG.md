@@ -372,6 +372,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 - Knowledge Labs pages now show living memory summaries, source documents,
   context packs and shared published memories through the Core-backed API
   (#715).
+- Dreaming Labs now shows personal run history, insight decisions and schedule
+  controls. Consolidated summaries are written once through the Core review
+  operation, with editable text and source provenance (#716).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
