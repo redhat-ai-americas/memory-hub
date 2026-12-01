@@ -10,7 +10,8 @@ from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
 from memoryhub_core.services.dream_insights import run_due
 from memoryhub_core.services.embeddings import MockEmbeddingService
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401
 
@@ -86,6 +87,36 @@ async def test_fading_decision_versions_memory_and_audit_together(dreams_env):
             AuditLog.tenant_id == TENANT, AuditLog.event_type == "dream.insight_decided",
         ))).scalars().all()
         assert len(events) == 1
+
+
+async def test_failed_decision_audit_rolls_back_fading_and_status(dreams_env):
+    http = dreams_env["http"]
+    note = await dreams_env["seed"]("Aging calibration note", scope="user", owner="alice", actor="alice",
+                                    weight=0.9)
+    async with dreams_env["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == note.id)
+                         .values(updated_at=datetime.now(UTC) - timedelta(days=120)))
+        await db.commit()
+    created = (await http.post("/api/dreams/run")).json()
+    fading = next(item for item in created["insights"] if item["kind"] == "fading")
+
+    def reject_audit(session, _flush_context, _instances):
+        if any(isinstance(row, AuditLog) and row.event_type == "memory.update"
+               for row in session.new):
+            raise RuntimeError("audit failed")
+
+    event.listen(AsyncSession.sync_session_class, "before_flush", reject_audit)
+    try:
+        with pytest.raises(RuntimeError, match="audit failed"):
+            await http.post(f'/api/dreams/{created["id"]}/insights/{fading["id"]}',
+                            json={"decision": "accept"})
+    finally:
+        event.remove(AsyncSession.sync_session_class, "before_flush", reject_audit)
+    async with dreams_env["sessions"]() as db:
+        rows = (await db.execute(select(MemoryNode).where(MemoryNode.logical_id == note.logical_id))).scalars().all()
+        assert len(rows) == 1 and rows[0].is_current and rows[0].weight == note.weight
+        run = (await db.execute(select(DreamRun).where(DreamRun.id == created["id"]))).scalar_one()
+        assert next(item for item in run.insights if item["id"] == fading["id"])["status"] == "proposed"
 
 
 async def test_theme_acceptance_uses_normal_curation_and_keeps_provenance(dreams_env):
