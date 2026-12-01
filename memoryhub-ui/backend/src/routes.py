@@ -16,6 +16,7 @@ from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
 from memoryhub_core.services import memory_views, user_prefs
+from memoryhub_core.services.curation.preview import preview_content_rule
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
@@ -54,11 +55,13 @@ from src.schemas import (
     NavCountsResponse,
     PublicConfigResponse,
     RecentActivity,
+    RuleTestResult,
     RuleVersionEntry,
     ScopeCount,
     SearchMatch,
     SecretRotatedResponse,
     StatsResponse,
+    TestRuleRequest,
     UpdateClientRequest,
     UpdateContradictionRequest,
     UpdateRuleRequest,
@@ -857,6 +860,18 @@ async def create_rule(body: CreateRuleRequest, db: DbDep, settings: SettingsDep,
     values["owner_id"] = access.principal.username if body.layer == "user" else None
     rule = await insert_rule(db, values, tenant_id=access.principal.tenant_id, edited_by=access.principal.username)
     return _rule_to_response(rule, access)
+
+
+@router.post("/api/rules/test", response_model=RuleTestResult)
+async def test_rule(body: TestRuleRequest, access: AccessDep):
+    """Preview a draft with the shared write-time scanner; persist nothing."""
+    try:
+        return preview_content_rule(
+            sample=body.sample, tier=body.tier, action=body.action,
+            pattern=body.pattern, pattern_set=body.pattern_set,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/api/rules/{rule_id}", response_model=CurationRuleResponse)
