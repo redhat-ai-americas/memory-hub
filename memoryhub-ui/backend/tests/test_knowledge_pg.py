@@ -6,6 +6,7 @@ import uuid
 import pytest
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.knowledge import KnowledgeDocument
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import ProjectMembership
 from sqlalchemy import select, update
 
@@ -148,6 +149,34 @@ async def test_document_audit_failure_rolls_back_creation(env, monkeypatch):
         rows = (await db.execute(select(KnowledgeDocument).where(
             KnowledgeDocument.tenant_id == TENANT,
             KnowledgeDocument.title == "Will fail",
+        ))).scalars().all()
+        assert rows == []
+
+
+async def test_extraction_audit_failure_rolls_back_memory(env, monkeypatch):
+    from memoryhub_core.services import knowledge_documents
+
+    created = await env["http"].post("/api/documents", json={
+        "title": "Extraction rollback", "body": "Sensor calibration procedure",
+    })
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+
+    def broken_audit(*args, **kwargs):
+        if kwargs.get("event_type") == "knowledge.memory_extracted":
+            raise RuntimeError("audit failed")
+        return None
+
+    monkeypatch.setattr(knowledge_documents, "stage_event", broken_audit)
+    with pytest.raises(RuntimeError, match="audit failed"):
+        await env["http"].post(f"/api/documents/{document_id}/memories", json={
+            "version": 1, "spans": [{"start": 0, "end": 28}],
+            "scope": "user", "weight": 0.7,
+        })
+    async with env["sessions"]() as db:
+        rows = (await db.execute(select(MemoryNode).where(
+            MemoryNode.tenant_id == TENANT,
+            MemoryNode.metadata_["document_id"].astext == document_id,
         ))).scalars().all()
         assert rows == []
 
