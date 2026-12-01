@@ -401,6 +401,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   filters, ranking and response options with pagination, per-result ranking
   signals, cut-off explain and the equivalent MCP/SDK call;
   `GET /api/search/health` reports embedding and reranker availability (#714).
+- Search playground page on the shared search API: search_memory filters,
+  ranking options and response modes, pagination, per-result ranking signals,
+  a cut-off funnel and explain, token budget stubs, embedding and reranker
+  health, the keyword fallback notice and the equivalent MCP and SDK calls
+  from the BFF (#714).
 
 
 - BFF walker, dashboard views, memory inspector.

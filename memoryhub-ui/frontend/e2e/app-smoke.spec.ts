@@ -85,7 +85,8 @@ for (const role of ['user', 'admin'] as const) {
       await page.goto('/#/search');
       await page.getByLabel('Query', { exact: true }).fill('torque');
       await page.getByRole('button', { name: 'Run search' }).click();
-      await expect(page.locator('.res')).toHaveCount(2);
+      // The search mock answers one page of max_results (10) memories.
+      await expect(page.locator('.res')).toHaveCount(10);
       expect(bff.calls).toContain('POST /api/search');
       await expect(page.getByText('Saved queries')).toHaveCount(0);
       expectClean(bff, errors);
@@ -209,7 +210,7 @@ test('admin: direct search excludes the individual owner filter', async ({ page 
   const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/search'));
   await page.getByRole('button', { name: 'Run search' }).click();
   expect((await request).postDataJSON()).not.toHaveProperty('identity');
-  await expect(page.locator('.res')).toHaveCount(2);
+  await expect(page.locator('.res')).toHaveCount(10);
   expect(bff.calls).not.toContain('GET /api/users');
 });
 
