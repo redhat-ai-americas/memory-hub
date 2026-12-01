@@ -420,6 +420,11 @@ def _at_path(values: dict, path: str) -> Any:
 
 async def tenant_values(db: AsyncSession, tenant_id: str) -> tuple[dict, TenantSettings | None]:
     row = await db.get(TenantSettings, tenant_id)
+    # Keep the policy reader safe for lightweight adapter test doubles. A real
+    # AsyncSession returns either TenantSettings or None; an unconfigured mock
+    # may return another object that must not be treated as persisted policy.
+    if not isinstance(row, TenantSettings):
+        row = None
     return _merge(BUILTIN_TENANT, row.values if row else {}), row
 
 
