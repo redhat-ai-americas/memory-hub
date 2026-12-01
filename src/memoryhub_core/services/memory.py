@@ -83,6 +83,8 @@ async def create_memory(
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
     commit: bool = True,
+    before_commit: Callable[[AsyncSession, MemoryNode], None] | None = None,
+    commit_seed: bool = True,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -155,6 +157,7 @@ async def create_memory(
             session=session,
             tenant_id=tenant_id,
             force=force,
+            commit_seed=commit_seed,
         )
         if curation_result["blocked"]:
             await record_denied_rule_hits(
@@ -242,6 +245,8 @@ async def create_memory(
         owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
     )
     session.add(node)
+    if before_commit is not None:
+        before_commit(session, node)
     if commit:
         await session.commit()
     else:

@@ -57,6 +57,8 @@ DOMAIN_LABELS = {
     "connection": "Connection checks",
     "settings": "Settings",
     "curation": "Curation",
+    "knowledge": "Knowledge",
+    "dream": "Dreaming",
 }
 
 _EVENTS = (
@@ -65,6 +67,17 @@ _EVENTS = (
     EventType("curation.scan_started", ACTOR, "Curation scan started"),
     EventType("curation.scan_completed", ACTOR, "Curation scan completed"),
     EventType("curation.scan_failed", ACTOR, "Curation scan failed"),
+    EventType("knowledge.document_created", ACTOR, "Document created"),
+    EventType("knowledge.document_updated", ACTOR, "Document updated"),
+    EventType("knowledge.document_deleted", ACTOR, "Document deleted"),
+    EventType("knowledge.memory_extracted", MEMORY_OWNER, "Memory extracted from document"),
+    EventType("knowledge.pack_created", ACTOR, "Context pack created"),
+    EventType("knowledge.pack_updated", ACTOR, "Context pack updated"),
+    EventType("knowledge.pack_deleted", ACTOR, "Context pack deleted"),
+    EventType("dream.run_created", ACTOR, "Dreaming run created"),
+    EventType("dream.settings_changed", ACTOR, "Dreaming settings changed"),
+    EventType("dream.insight_decided", ACTOR, "Dreaming insight decided"),
+    EventType("dream.memory_consolidated", MEMORY_OWNER, "Consolidated memory written"),
     # Memories (MCP tools, dashboard, lifecycle)
     EventType("memory.write", MEMORY_OWNER, "Write"),
     EventType("memory.update", MEMORY_OWNER, "Update"),

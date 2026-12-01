@@ -2,6 +2,7 @@
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -17,10 +18,13 @@ from src.audit_adapter import router as audit_router
 from src.config import get_settings
 from src.connection_adapter import router as connection_router
 from src.csrf import CrossSiteRequestGuard
+from src.dream_adapter import router as dream_router
+from src.dream_worker import dream_scheduler
 from src.export_adapter import router as export_router
 from src.graph_adapters import router as graph_router
 from src.human_adapters import router as human_router
 from src.identities_adapter import router as identities_router
+from src.knowledge_adapter import router as knowledge_router
 from src.memory_context import router as context_router
 from src.overview_adapter import router as overview_router
 from src.prefs_adapter import router as prefs_router
@@ -65,10 +69,19 @@ def create_app() -> FastAPI:
     if not cors_origins:
         cors_origins = ["*"]
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await dream_scheduler.start()
+        try:
+            yield
+        finally:
+            await dream_scheduler.stop()
+
     app = FastAPI(
         title="MemoryHub UI BFF",
         description="BFF API for the MemoryHub dashboard",
         version="0.1.0",
+        lifespan=lifespan,
     )
 
     @app.exception_handler(QueryValidationError)
@@ -108,6 +121,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_audit_router)
     app.include_router(overview_router)
     app.include_router(prefs_router)
+    app.include_router(knowledge_router)
+    app.include_router(dream_router)
 
     # Serve the compiled frontend if dist/ exists (single-container deployment)
     if FRONTEND_DIST.is_dir():
