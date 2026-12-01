@@ -8,7 +8,7 @@ export const curationApi = {
   updateRule: (id: string, payload: RulePayload) => patch<CurationRule>(`/rules/${enc(id)}`, payload),
   deleteRule: (id: string) => del<void>(`/rules/${enc(id)}`),
   testRule: (sample: { tier: string; sample: string; pattern?: string; pattern_set?: string;
-    reference?: string; threshold?: number; action: string }) => post<RuleTestResult>('/rules/test', sample),
+    scope?: string; threshold?: number; action: string }) => post<RuleTestResult>('/rules/test', sample),
   ruleMatches: () => get<{ days: number | null; available: boolean; counts: Record<string, number>; scanned?: number; skipped?: number }>('/rules/matches'),
   policy: () => get<SettingsResponse>('/admin/settings'),
   savePolicy: (curation: CurationPolicy) => patch<SettingsResponse>('/admin/settings', { curation }),

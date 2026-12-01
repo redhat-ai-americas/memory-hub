@@ -12,6 +12,17 @@ test('personal rule hits and draft preview use the shared curation API', async (
   expect(bff.unknown).toEqual([]);
 });
 
+test('embedding draft compares with stored memories in the selected scope', async ({ page }) => {
+  const bff = await mockBff(page, 'user');
+  await page.goto('/#/curation?rule=new');
+  await page.getByLabel('Type').selectOption('embedding');
+  await expect(page.getByText('Similarity is checked against existing memories')).toBeVisible();
+  await page.getByRole('button', { name: 'Test on sample' }).click();
+  await page.getByPlaceholder('Paste text an agent might write…').fill('Calibration torque');
+  await expect(page.getByText('cosine 0.96')).toBeVisible();
+  expect(bff.unknown).toEqual([]);
+});
+
 test('administrator can scan and edit the live compaction policy', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   await page.goto('/#/curation');

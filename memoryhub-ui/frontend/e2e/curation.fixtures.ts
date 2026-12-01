@@ -18,7 +18,13 @@ export default function curationFixture(role: Role): BffFixture {
         ? { days: 7, available: true, counts: { pii_scan: 3, torque: 2 } }
         : { days: null, available: scan, counts: scan ? { pii_scan: 4 } : {} };
       if (path === '/api/rules/test') {
-        const draft = body as { sample: string; pattern?: string; action: string };
+        const draft = body as { sample: string; pattern?: string; tier: string;
+          scope?: string; threshold?: number; action: string; reference?: string };
+        if (draft.tier === 'embedding') {
+          if (draft.reference || !draft.scope) return { matched: false, action: draft.action, matches: [] };
+          return { matched: true, action: draft.action, matches: [{ name: 'similar_memory' }],
+            score: 0.96, threshold: draft.threshold };
+        }
         return { matched: Boolean(draft.pattern && draft.sample.includes(draft.pattern)),
           action: draft.action, matches: draft.pattern && draft.sample.includes(draft.pattern)
             ? [{ text: draft.pattern, name: draft.pattern }] : [] };
