@@ -164,3 +164,105 @@ export const HardDeleteRequestModal: React.FC<{
     </ConfirmModal>
   );
 };
+
+const requestError = (err: unknown, duplicate: string) => {
+  if (err instanceof ApiError && err.status === 409) return new Error(duplicate);
+  return err;
+};
+
+/**
+ * The author of a removed memory asks for it back. A moderator of its scope
+ * decides in the review queue; the request shows in My requests.
+ */
+export const RestoreRequestModal: React.FC<{
+  memory: { id: string; lifecycle: MemoryLifecycle };
+  onClose: () => void;
+  onDone: (message: string) => void;
+}> = ({ memory, onClose, onDone }) => {
+  const [reason, setReason] = useState('');
+  return (
+    <ConfirmModal
+      title="Ask to restore this memory?"
+      confirmLabel="Send request"
+      onClose={onClose}
+      onConfirm={async () => {
+        try {
+          await memoriesApi.requestRestore(memory.id, reason.trim());
+        } catch (err) {
+          throw requestError(err, 'You have already asked to restore this memory.');
+        }
+        onDone('Request sent — a moderator decides; follow it in My requests.');
+      }}
+    >
+      {memory.lifecycle === 'deleted'
+        ? 'It was deleted. If a moderator approves, it comes back with every version and branch deleted with it.'
+        : 'A moderator quarantined it. If a moderator approves, agents receive it again.'}
+      <div className="f" style={{ marginTop: 12 }}>
+        <label htmlFor="restore-reason">Why it should come back</label>
+        <textarea id="restore-reason" className="in" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional" />
+      </div>
+    </ConfirmModal>
+  );
+};
+
+const TARGET_LABEL: Record<string, string> = { project: 'A project', organizational: 'The organization' };
+
+/** Ask reviewers to share a memory more widely; the targets come from the memory's capabilities. */
+export const PromoteRequestModal: React.FC<{
+  memory: { id: string };
+  targets: string[];
+  projects: string[];
+  onClose: () => void;
+  onDone: (message: string) => void;
+}> = ({ memory, targets, projects, onClose, onDone }) => {
+  const [target, setTarget] = useState(targets[0] ?? '');
+  const [project, setProject] = useState(projects[0] ?? '');
+  const [reason, setReason] = useState('');
+  const needsProject = target === 'project';
+  return (
+    <ConfirmModal
+      title="Propose a promotion?"
+      confirmLabel="Send request"
+      confirmDisabled={!target || (needsProject && !project)}
+      onClose={onClose}
+      onConfirm={async () => {
+        try {
+          await memoriesApi.requestPromotion(memory.id, { target_scope: target, project: needsProject ? project : undefined, reason: reason.trim() || undefined });
+        } catch (err) {
+          throw requestError(err, 'You have already proposed this promotion.');
+        }
+        onDone('Promotion proposed — reviewers decide; follow it in My requests.');
+      }}
+    >
+      Reviewers of the target decide. Until then nothing changes, and agents keep receiving this memory where they do today.
+      <div className="f" style={{ marginTop: 12 }}>
+        <label htmlFor="promote-target">Share with</label>
+        <select id="promote-target" className="in" value={target} onChange={(e) => setTarget(e.target.value)}>
+          {targets.map((t) => (
+            <option key={t} value={t}>
+              {TARGET_LABEL[t] ?? t}
+            </option>
+          ))}
+        </select>
+      </div>
+      {needsProject && (
+        <div className="f">
+          <label htmlFor="promote-project">Project</label>
+          {projects.length ? (
+            <select id="promote-project" className="in" value={project} onChange={(e) => setProject(e.target.value)}>
+              {projects.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="sm muted">You are not a member of a project yet.</span>
+          )}
+        </div>
+      )}
+      <div className="f">
+        <label htmlFor="promote-reason">Why</label>
+        <textarea id="promote-reason" className="in" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional" />
+      </div>
+    </ConfirmModal>
+  );
+};
