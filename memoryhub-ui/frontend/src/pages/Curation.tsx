@@ -9,11 +9,11 @@ import { errorMessage, fmtInt, fmtRelative, SCOPE_ORDER, truncate } from '@/util
 import { ConfirmModal } from './common';
 import { LockIcon } from './MemoryGraph';
 
-const ACTIONS = ['quarantine', 'flag', 'block', 'reject_with_pointer', 'decay_weight', 'merge'];
+const ACTIONS = ['quarantine', 'flag', 'block', 'reject_with_pointer'];
 const ACTION_LABEL: Record<string, string> = {
   block: 'Block',
   quarantine: 'Quarantine',
-  reject_with_pointer: 'Route to project',
+  reject_with_pointer: 'Suggest updating the existing memory',
   flag: 'Flag for review',
   decay_weight: 'Decay weight',
   merge: 'Suggest merge',
@@ -49,7 +49,6 @@ interface Draft {
   tier: 'regex' | 'embedding';
   pattern: string;
   pattern_set: string;
-  reference: string;
   threshold: number;
   action: string;
   scope_filter: string;
@@ -69,7 +68,6 @@ const toDraft = (r?: CurationRule): Draft => {
     tier: r?.tier === 'embedding' ? 'embedding' : 'regex',
     pattern: typeof c.pattern === 'string' ? c.pattern : '',
     pattern_set: typeof c.pattern_set === 'string' ? c.pattern_set : '',
-    reference: typeof c.reference === 'string' ? c.reference : '',
     threshold: typeof c.threshold === 'number' ? c.threshold : 0.92,
     action: r?.action ?? 'flag',
     scope_filter: r?.scope_filter ?? '',
@@ -348,8 +346,8 @@ const RuleEditor: React.FC<{
           sample,
           pattern: d.pattern || undefined,
           pattern_set: d.pattern_set || undefined,
-          reference: d.reference || undefined,
           threshold: d.threshold,
+          scope: d.scope_filter || (isUser ? 'user' : 'organizational'),
           action: d.action,
         })
         .then((r) => {
@@ -362,7 +360,7 @@ const RuleEditor: React.FC<{
         });
     }, 300);
     return () => window.clearTimeout(t);
-  }, [sample, d.tier, d.pattern, d.pattern_set, d.reference, d.threshold, d.action]);
+  }, [sample, d.tier, d.pattern, d.pattern_set, d.scope_filter, d.threshold, d.action, isUser]);
 
   const save = async () => {
     setBusy(true);
@@ -379,7 +377,7 @@ const RuleEditor: React.FC<{
       delete config.pattern;
       delete config.pattern_set;
       config.threshold = d.threshold;
-      if (d.reference) config.reference = d.reference;
+      delete config.reference;
     }
     const payload = {
       name: d.name.trim(),
@@ -504,8 +502,7 @@ const RuleEditor: React.FC<{
         </div>
         {d.tier === 'embedding' && (
           <div className="f" style={{ gridColumn: '1 / -1' }}>
-            <label htmlFor="ref">Reference text</label>
-            <textarea id="ref" className="in" style={{ minHeight: 56 }} value={d.reference} onChange={(e) => set('reference', e.target.value)} placeholder="weekly sync notes" />
+            <p className="hint">Similarity is checked against existing memories in the selected scope and the current owner's write path.</p>
           </div>
         )}
         <div className="f" style={{ gridColumn: '1 / -1' }}>
