@@ -211,7 +211,20 @@ const context = (role: Role) => ({
   memory: {
     ...brief(memoryId, 'Gripper torque limit is 11.5 N·m'),
     redacted: false,
-    capabilities: { write: true, moderate: role === 'admin' },
+    // Core memory views (#772): every action the page offers comes from here.
+    capabilities: {
+      write: true,
+      moderate: role === 'admin',
+      delete: true,
+      quarantine: role === 'admin',
+      unquarantine: false,
+      report_contradiction: true,
+      request_restore: false,
+      request_hard_delete: role === 'admin',
+      promote: role === 'user' ? ['organizational'] : [],
+    },
+    lifecycle: 'active',
+    pending_requests: [],
     can_delete: true,
     content: 'Gripper torque limit is 11.5 N·m. Full text.',
     logical_id: null,

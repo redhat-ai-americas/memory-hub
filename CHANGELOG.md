@@ -351,6 +351,14 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   audit-retention policy through shared backend adapters (#734).
 - Retrieval check and operations APIs expose saved expectations, run history,
   actual search stage timings and privacy-scoped job status (#733).
+- Memory detail (#713): every action on the memory page comes from the
+  memory's capabilities: contradiction reports, editing, promotion requests
+  (to a project or the organization), quarantine and release, delete, and a
+  moderator's request to remove it for good. The author of a deleted or
+  quarantined memory sees it without its content and asks a moderator to
+  restore it. Versions show weight and writer, the newest 100 load with the
+  page and older ones on demand (`GET /api/memory/{id}/versions`); linked
+  entities, lifecycle state and open requests are shown.
 - Memory browser (#712): a Timeline view counts the table's tab, search and
   filters per day, week or month (`GET /api/memories/timeline`), and a bar
   narrows the table to its period. Rows show their lifecycle state and open

@@ -287,3 +287,157 @@ export default (role: Role): BffFixture => ({
   routes: ROUTES,
   respond: (r, method, path, url, body) => defaults(r ?? role, method, path, url, body),
 });
+
+/* ------------------------------------------------------------------ */
+/* Memory page (#713)                                                  */
+/* ------------------------------------------------------------------ */
+
+export const PAGE_ID = '13131313-1313-4131-8131-131313131313';
+export const ENTITY = '33333333-3333-4333-8333-333333333333';
+
+type PageKind = 'live' | 'removed' | 'quarantined';
+
+export interface MemoryPageFixture extends BffFixture {
+  calls: string[];
+  /** Request bodies by "METHOD /path". */
+  bodies: Record<string, unknown>;
+  pending: Pending[];
+  lifecycle: Lifecycle;
+}
+
+const versionEntry = (n: number, role: Role) => ({
+  id: n === 120 ? PAGE_ID : `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+  version: n,
+  is_current: n === 120,
+  stub: `Torque limit revision ${n}`,
+  content: `Torque limit revision ${n}.`,
+  weight: n === 120 ? 0.9 : 0.6,
+  owner_id: role === 'admin' ? null : 'mchen',
+  actor_id: role === 'admin' ? null : n % 2 ? 'claude-code-mchen' : 'mchen',
+  driver_id: role === 'admin' ? null : 'mchen',
+  status: 'active',
+  created_at: new Date(NOW - (120 - n) * 3_600_000).toISOString(),
+  deleted_at: null,
+  redacted: false,
+});
+
+/**
+ * One memory as GET /api/memory/{id}/context returns it (#772): 120 versions,
+ * the newest 100 in the context and the rest from /versions; lifecycle,
+ * pending requests and capabilities change with the requests the page sends.
+ */
+export function memoryPage(role: Role, kind: PageKind): MemoryPageFixture {
+  const admin = role === 'admin';
+  const fixture: MemoryPageFixture = {
+    calls: [],
+    bodies: {},
+    pending: [],
+    lifecycle: kind === 'live' ? 'active' : kind === 'removed' ? 'deleted' : 'quarantined',
+    routes: [
+      ['GET', /^\/api\/memory\/[^/]+\/context$/],
+      ['GET', /^\/api\/memory\/[^/]+\/versions$/],
+      ['POST', /^\/api\/memories\/bulk$/],
+      ['POST', /^\/api\/memory\/[^/]+\/hard-delete-request$/],
+      ['POST', /^\/api\/me\/requests$/],
+    ],
+    respond: (_r, method, path, url, body) => {
+      const key = `${method} ${path}`;
+      fixture.calls.push(`${key}${url.search}`);
+      if (body !== undefined) fixture.bodies[key] = body;
+      const removed = fixture.lifecycle !== 'active';
+      // The author of a removed memory sees it without its content; so does an Admin once it is deleted.
+      const redacted = (!admin && removed) || fixture.lifecycle === 'deleted';
+      if (path.endsWith('/context')) {
+        const kinds = new Set(fixture.pending.map((p) => p.kind));
+        const write = !admin && !removed;
+        const versions = Array.from({ length: 100 }, (_, i) => versionEntry(120 - i, role)).map((v) =>
+          redacted ? { ...v, stub: 'Content hidden', content: '', redacted: true } : v,
+        );
+        return {
+          memory: {
+            id: PAGE_ID,
+            stub: redacted ? 'Content hidden' : 'Torque limit revision 120',
+            scope: 'project',
+            scope_id: 'atlas-planner',
+            owner_id: admin ? null : 'mchen',
+            weight: 0.9,
+            version: 120,
+            is_current: fixture.lifecycle !== 'deleted',
+            status: fixture.lifecycle === 'quarantined' ? 'quarantined' : 'active',
+            lifecycle: fixture.lifecycle,
+            created_at: daysAgo(5),
+            updated_at: daysAgo(0),
+            redacted,
+            capabilities: {
+              write,
+              moderate: admin && !removed,
+              delete: write,
+              quarantine: admin && fixture.lifecycle === 'active',
+              unquarantine: admin && fixture.lifecycle === 'quarantined',
+              report_contradiction: write,
+              request_restore: !admin && removed && !kinds.has('restore'),
+              request_hard_delete: admin && !kinds.has('hard_delete'),
+              promote: write ? ['project', 'organizational'] : [],
+            },
+            pending_requests: fixture.pending,
+            can_delete: write,
+            content: redacted ? '' : 'Torque limit revision 120.',
+            logical_id: PAGE_ID,
+            parent_id: null,
+            branch_type: null,
+            actor_id: admin ? null : 'claude-code-mchen',
+            driver_id: admin ? null : 'mchen',
+            tenant_id: 'lumen-eng',
+            domains: redacted ? [] : ['robotics'],
+            content_type: 'text',
+            source: 'agent',
+            metadata: null,
+            upstream_trust_level: 'trusted',
+            relevant_until: null,
+            deleted_at: fixture.lifecycle === 'deleted' ? daysAgo(1) : null,
+            expires_at: null,
+            embedding_dims: redacted ? null : 384,
+            injection: 'full',
+            full_content_threshold: 0.8,
+            entities: redacted ? [] : [{ id: ENTITY, name: 'Atlas arm', type: 'object' }],
+          },
+          versions,
+          total_versions: 120,
+          branches: [],
+          relationships: [],
+          relationships_omitted: 0,
+          contradictions: [],
+          contradiction_threshold: 5,
+          similar: [],
+          access_count: 3,
+        };
+      }
+      if (path.endsWith('/versions')) {
+        const offset = Number(url.searchParams.get('offset') || 0);
+        const limit = Number(url.searchParams.get('limit') || 20);
+        const all = Array.from({ length: 120 }, (_, i) => versionEntry(120 - i, role));
+        return { versions: all.slice(offset, offset + limit), total_versions: 120, has_more: offset + limit < 120, offset };
+      }
+      if (path === '/api/memories/bulk') {
+        const { action } = body as { action: string };
+        fixture.lifecycle = action === 'quarantine' ? 'quarantined' : 'active';
+        return { done: [PAGE_ID], errors: [] };
+      }
+      if (path.endsWith('/hard-delete-request')) {
+        if (fixture.pending.some((p) => p.kind === 'hard_delete')) return reply(409, { detail: { message: 'open', request_id: null } });
+        fixture.pending = [...fixture.pending, { kind: 'hard_delete', mine: true }];
+        return { id: '99999999-9999-4999-8999-999999999999', kind: 'hard_delete', state: 'open' };
+      }
+      if (path === '/api/me/requests') {
+        const { kind } = body as { kind: string };
+        if (kind === 'restore') {
+          if (fixture.pending.some((p) => p.kind === 'restore')) return reply(409, { detail: 'already open' });
+          fixture.pending = [...fixture.pending, { kind: 'restore', mine: true }];
+        }
+        return { id: '98989898-9898-4989-8989-989898989898', state: 'open' };
+      }
+      return reply(404, { detail: 'Not Found' });
+    },
+  };
+  return fixture;
+}

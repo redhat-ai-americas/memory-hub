@@ -32,6 +32,12 @@ export const memoriesApi = {
   /** A moderator asks a second moderator to remove a memory for good (409 when one is already open). */
   requestHardDelete: (id: string, reason: string) =>
     post<{ id: string; kind: 'hard_delete'; state: string }>(`/memory/${enc(id)}/hard-delete-request`, { reason }),
+  /** The author asks a moderator to bring back a quarantined or deleted memory (My requests; 409 when already asked). */
+  requestRestore: (id: string, reason?: string) =>
+    post<{ id: string; state: string }>('/me/requests', { kind: 'restore', memory_id: id, reason: reason || undefined }),
+  /** Ask reviewers to promote a memory: a personal one into a project, a project one to the organization. */
+  requestPromotion: (id: string, body: { target_scope: string; project?: string; reason?: string }) =>
+    post<{ id: string; state: string }>('/me/requests', { kind: 'promotion', memory_id: id, ...body }),
   memory: (id: string) => get<MemoryRecord>(`/memory/${enc(id)}`),
   memoryHistory: (id: string) => get<MemoryVersion[]>(`/memory/${enc(id)}/history`),
   /** Memory page: record, versions, branches, links, reports and similar memories, each checked for access. */
