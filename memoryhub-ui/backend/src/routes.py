@@ -16,6 +16,7 @@ from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
 from memoryhub_core.services import memory_views
+from memoryhub_core.services import user_prefs
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
@@ -661,8 +662,11 @@ async def update_client(
 
 
 @router.post("/api/clients/{client_id}/rotate-secret", response_model=SecretRotatedResponse)
-async def rotate_client_secret(client_id: str, settings: SettingsDep, access: AccessDep):
+async def rotate_client_secret(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
+    policy = await user_prefs.tenant_policy(db, access.principal.tenant_id)
+    if policy["quotas"]["connection_methods"] == "keys":
+        raise HTTPException(status_code=403, detail="OAuth client credentials are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
     if access.principal.role == "admin" and client_id not in access.agents:
         raise HTTPException(status_code=403, detail="Another agent's credentials are protected")
@@ -675,8 +679,11 @@ async def rotate_client_secret(client_id: str, settings: SettingsDep, access: Ac
 
 
 @router.post("/api/clients/{client_id}/rotate-api-key", response_model=ApiKeyRotatedResponse)
-async def rotate_api_key(client_id: str, settings: SettingsDep, access: AccessDep):
+async def rotate_api_key(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
+    policy = await user_prefs.tenant_policy(db, access.principal.tenant_id)
+    if policy["quotas"]["connection_methods"] == "oauth":
+        raise HTTPException(status_code=403, detail="API keys are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
     if access.principal.role == "admin" and client_id not in access.agents:
         raise HTTPException(status_code=403, detail="Another agent's credentials are protected")

@@ -27,12 +27,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.agent_owner import AgentOwner
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.curation.scanner import scan_content
@@ -72,7 +73,35 @@ DEFAULT_FADE_AFTER_DAYS = 30
 BUILTIN_TENANT = {
     "organization": {"name": "", "contact_email": None, "time_zone": "UTC"},
     "user_defaults": BUILTIN_USER_DEFAULTS,
-    "governance": {"notify_review_reads": True},
+    "retrieval": {
+        "max_results": 10, "max_response_tokens": 4000, "session_focus_weight": 0.4,
+        "full_content_threshold": 0.8, "rerank": True,
+        "cache_optimized_ordering": True, "realtime_push": True,
+    },
+    "governance": {
+        "project_isolation": True, "role_isolation": True,
+        "contradiction_threshold": 5, "enterprise_approvers": 1,
+        "hard_delete_two_person": True, "notify_review_reads": True,
+    },
+    "curation": {
+        "dreaming_schedule": "Daily 06:00", "age_trigger_days": 90,
+        "size_trigger_records": 5000, "auto_quarantine_score": 0.9,
+        "compaction": "suggest", "compaction_preview": True,
+        "keep_provenance": "always", "org_compaction_approval": True,
+    },
+    "audit": {
+        "read_detail": "summary", "full_retention_days": 90, "mcp_profile": "compact",
+        "retention": {
+            "admin_full_days": 90, "admin_summary_days": 365, "summary_days": 365,
+            "denied_full_days": 30, "denied_summary_days": 90,
+            "conversation_days": 90, "purge_schedule": "daily",
+        },
+    },
+    "quotas": {
+        "tenant_memory_quota": None, "default_project_quota": None,
+        "connection_methods": "oauth_keys", "key_lifetime_days": 90,
+        "key_lifetime_max_days": 365, "revoke_stale_days": 30,
+    },
 }
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -83,6 +112,10 @@ class PreferenceError(ValueError):
 
 class SettingsForbiddenError(PermissionError):
     """The viewer may not read or change these settings."""
+
+
+class TenantQuotaExceededError(ValueError):
+    """A tenant or project quota would be exceeded by a write."""
 
 
 @dataclass
@@ -135,6 +168,18 @@ def _flag(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
         raise PreferenceError(f"{name} must be true or false")
     return value
+
+
+def _integer(value: Any, name: str, *, minimum: int = 0, maximum: int = 1_000_000) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+        raise PreferenceError(f"{name} must be an integer from {minimum} to {maximum}")
+    return value
+
+
+def _optional_integer(value: Any, name: str, *, maximum: int = 1_000_000) -> int | None:
+    if value is None:
+        return None
+    return _integer(value, name, maximum=maximum)
 
 
 def _subset(value: Any, allowed: tuple, name: str) -> list[str]:
@@ -200,7 +245,33 @@ _TENANT_SHAPE = {
     "organization": {"name": None, "contact_email": None, "time_zone": None},
     "user_defaults": {"write": {"default_scope": None, "default_weight": None}, "behavior_template": None,
                       "dreaming_enabled": None},
-    "governance": {"notify_review_reads": None},
+    "retrieval": {
+        "max_results": None, "max_response_tokens": None, "session_focus_weight": None,
+        "full_content_threshold": None, "rerank": None, "cache_optimized_ordering": None,
+        "realtime_push": None,
+    },
+    "governance": {
+        "project_isolation": None, "role_isolation": None, "contradiction_threshold": None,
+        "enterprise_approvers": None, "hard_delete_two_person": None, "notify_review_reads": None,
+    },
+    "curation": {
+        "dreaming_schedule": None, "age_trigger_days": None, "size_trigger_records": None,
+        "auto_quarantine_score": None, "compaction": None, "compaction_preview": None,
+        "keep_provenance": None, "org_compaction_approval": None,
+    },
+    "audit": {
+        "read_detail": None, "full_retention_days": None, "mcp_profile": None,
+        "retention": {
+            "admin_full_days": None, "admin_summary_days": None, "summary_days": None,
+            "denied_full_days": None, "denied_summary_days": None, "conversation_days": None,
+            "purge_schedule": None,
+        },
+    },
+    "quotas": {
+        "tenant_memory_quota": None, "default_project_quota": None,
+        "connection_methods": None, "key_lifetime_days": None,
+        "key_lifetime_max_days": None, "revoke_stale_days": None,
+    },
 }
 
 
@@ -218,6 +289,11 @@ def validate_tenant(doc: dict) -> dict:
     zone = org["time_zone"]
     if not isinstance(zone, str) or zone not in zoneinfo.available_timezones() and zone != "UTC":
         raise PreferenceError("organization.time_zone must be an IANA time zone")
+    retrieval, governance = doc["retrieval"], doc["governance"]
+    curation, audit, retention = doc["curation"], doc["audit"], doc["audit"]["retention"]
+    quotas = doc["quotas"]
+    max_key_days = _integer(quotas["key_lifetime_max_days"], "quotas.key_lifetime_max_days", minimum=1, maximum=3650)
+    key_days = _integer(quotas["key_lifetime_days"], "quotas.key_lifetime_days", minimum=1, maximum=max_key_days)
     return {
         "organization": {"name": name.strip(), "contact_email": email, "time_zone": zone},
         "user_defaults": {
@@ -227,8 +303,85 @@ def validate_tenant(doc: dict) -> dict:
             "behavior_template": _choice(d["behavior_template"], tuple(TEMPLATES), "user_defaults.behavior_template"),
             "dreaming_enabled": _flag(d["dreaming_enabled"], "user_defaults.dreaming_enabled"),
         },
-        "governance": {"notify_review_reads": _flag(doc["governance"]["notify_review_reads"],
-                                                    "governance.notify_review_reads")},
+        "retrieval": {
+            "max_results": _integer(retrieval["max_results"], "retrieval.max_results", minimum=1, maximum=200),
+            "max_response_tokens": _integer(retrieval["max_response_tokens"], "retrieval.max_response_tokens",
+                                             minimum=100, maximum=200_000),
+            "session_focus_weight": _weight(retrieval["session_focus_weight"], "retrieval.session_focus_weight"),
+            "full_content_threshold": _weight(retrieval["full_content_threshold"], "retrieval.full_content_threshold"),
+            "rerank": _flag(retrieval["rerank"], "retrieval.rerank"),
+            "cache_optimized_ordering": _flag(retrieval["cache_optimized_ordering"],
+                                               "retrieval.cache_optimized_ordering"),
+            "realtime_push": _flag(retrieval["realtime_push"], "retrieval.realtime_push"),
+        },
+        "governance": {
+            "project_isolation": _flag(governance["project_isolation"], "governance.project_isolation"),
+            "role_isolation": _flag(governance["role_isolation"], "governance.role_isolation"),
+            "contradiction_threshold": _integer(governance["contradiction_threshold"],
+                                                  "governance.contradiction_threshold", minimum=1, maximum=100),
+            "enterprise_approvers": _integer(governance["enterprise_approvers"],
+                                              "governance.enterprise_approvers", minimum=1, maximum=10),
+            "hard_delete_two_person": _flag(governance["hard_delete_two_person"],
+                                             "governance.hard_delete_two_person"),
+            "notify_review_reads": _flag(governance["notify_review_reads"], "governance.notify_review_reads"),
+        },
+        "curation": {
+            "dreaming_schedule": _choice(curation["dreaming_schedule"], ("Daily 06:00", "Weekly 06:00", "Manual"),
+                                          "curation.dreaming_schedule"),
+            "age_trigger_days": _integer(
+                curation["age_trigger_days"], "curation.age_trigger_days", minimum=1, maximum=3650,
+            ),
+            "size_trigger_records": _integer(
+                curation["size_trigger_records"], "curation.size_trigger_records", minimum=1,
+            ),
+            "auto_quarantine_score": _weight(curation["auto_quarantine_score"], "curation.auto_quarantine_score"),
+            "compaction": _choice(curation["compaction"], ("off", "suggest", "auto"), "curation.compaction"),
+            "compaction_preview": _flag(curation["compaction_preview"], "curation.compaction_preview"),
+            "keep_provenance": _choice(curation["keep_provenance"], ("always", "90d", "never"),
+                                        "curation.keep_provenance"),
+            "org_compaction_approval": _flag(curation["org_compaction_approval"],
+                                              "curation.org_compaction_approval"),
+        },
+        "audit": {
+            "read_detail": _choice(audit["read_detail"], ("full", "summary", "sample"), "audit.read_detail"),
+            "full_retention_days": _integer(
+                audit["full_retention_days"], "audit.full_retention_days", minimum=1, maximum=3650,
+            ),
+            "mcp_profile": _choice(audit["mcp_profile"], ("compact", "full"), "audit.mcp_profile"),
+            "retention": {
+                "admin_full_days": _integer(
+                    retention["admin_full_days"], "audit.retention.admin_full_days", minimum=1, maximum=3650,
+                ),
+                "admin_summary_days": _integer(
+                    retention["admin_summary_days"], "audit.retention.admin_summary_days", minimum=1, maximum=3650,
+                ),
+                "summary_days": _integer(
+                    retention["summary_days"], "audit.retention.summary_days", minimum=1, maximum=3650,
+                ),
+                "denied_full_days": _integer(
+                    retention["denied_full_days"], "audit.retention.denied_full_days", minimum=1, maximum=3650,
+                ),
+                "denied_summary_days": _integer(
+                    retention["denied_summary_days"], "audit.retention.denied_summary_days", minimum=1, maximum=3650,
+                ),
+                "conversation_days": _integer(
+                    retention["conversation_days"], "audit.retention.conversation_days", minimum=1, maximum=3650,
+                ),
+                "purge_schedule": _choice(retention["purge_schedule"], ("daily", "weekly", "manual"),
+                                           "audit.retention.purge_schedule"),
+            },
+        },
+        "quotas": {
+            "tenant_memory_quota": _optional_integer(quotas["tenant_memory_quota"], "quotas.tenant_memory_quota"),
+            "default_project_quota": _optional_integer(quotas["default_project_quota"], "quotas.default_project_quota"),
+            "connection_methods": _choice(quotas["connection_methods"], ("oauth_keys", "oauth", "keys"),
+                                            "quotas.connection_methods"),
+            "key_lifetime_days": key_days,
+            "key_lifetime_max_days": max_key_days,
+            "revoke_stale_days": _integer(
+                quotas["revoke_stale_days"], "quotas.revoke_stale_days", minimum=1, maximum=3650,
+            ),
+        },
     }
 
 
@@ -268,6 +421,46 @@ def _at_path(values: dict, path: str) -> Any:
 async def tenant_values(db: AsyncSession, tenant_id: str) -> tuple[dict, TenantSettings | None]:
     row = await db.get(TenantSettings, tenant_id)
     return _merge(BUILTIN_TENANT, row.values if row else {}), row
+
+
+async def tenant_policy(db: AsyncSession, tenant_id: str) -> dict:
+    """Return the validated effective policy used by Core operations.
+
+    This is the single read path for tenant-controlled retrieval, quota,
+    curation, governance and retention settings. Transport adapters should
+    pass the policy through rather than reconstructing individual defaults.
+    """
+    values, _ = await tenant_values(db, tenant_id)
+    return validate_tenant(values)
+
+
+async def enforce_memory_quota(
+    db: AsyncSession,
+    *,
+    tenant_id: str,
+    scope: str,
+    scope_id: str | None,
+) -> None:
+    """Reject a root memory write when its tenant or project quota is full."""
+    policy = await tenant_policy(db, tenant_id)
+    quota = policy["quotas"]
+    limit = quota["tenant_memory_quota"]
+    if scope == "project" and quota["default_project_quota"] is not None:
+        limit = quota["default_project_quota"]
+    if limit is None or (scope == "project" and not scope_id):
+        return
+    stmt = select(func.count()).select_from(MemoryNode).where(
+        MemoryNode.tenant_id == tenant_id,
+        MemoryNode.deleted_at.is_(None),
+        MemoryNode.is_current.is_(True),
+        MemoryNode.parent_id.is_(None),
+    )
+    if scope == "project":
+        stmt = stmt.where(MemoryNode.scope == "project", MemoryNode.scope_id == scope_id)
+    used = (await db.execute(stmt)).scalar_one()
+    if used >= limit:
+        kind = "project" if scope == "project" else "tenant"
+        raise TenantQuotaExceededError(f"The {kind} memory quota of {limit} records has been reached")
 
 
 def _require_admin(access: Access) -> None:

@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from memoryhub_core.queries.memories import memory_rows
+from memoryhub_core.services import user_prefs
 from memoryhub_core.services.memory import search_memories, search_memories_with_focus
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,10 +30,10 @@ class SearchBody(BaseModel):
     identity: str | None = Field(default=None, max_length=255)
     project: str | None = Field(default=None, max_length=255)
     mode: Literal["full", "index", "full_only"] = "full"
-    max_results: int = Field(default=20, ge=1, le=100)
-    session_focus_weight: float = Field(default=0.4, ge=0, le=1)
-    weight_threshold: float = Field(default=0.8, ge=0, le=1)
-    max_response_tokens: int = Field(default=4096, ge=1, le=100000)
+    max_results: int | None = Field(default=None, ge=1, le=100)
+    session_focus_weight: float | None = Field(default=None, ge=0, le=1)
+    weight_threshold: float | None = Field(default=None, ge=0, le=1)
+    max_response_tokens: int | None = Field(default=None, ge=1, le=100000)
     current_only: bool = True
     include_branches: bool = False
     rerank: bool = False
@@ -53,6 +54,14 @@ def _token_estimate(value: str) -> int:
 async def human_search(body: SearchBody, db: DbDep, access: AccessDep,
                        embedding: EmbeddingDep):
     """Search only human-readable nodes and reauthorize every returned hit."""
+    retrieval = (await user_prefs.tenant_policy(db, access.principal.tenant_id))["retrieval"]
+    max_results = body.max_results if body.max_results is not None else retrieval["max_results"]
+    session_focus_weight = (body.session_focus_weight if body.session_focus_weight is not None
+                            else retrieval["session_focus_weight"])
+    weight_threshold = (body.weight_threshold if body.weight_threshold is not None
+                        else retrieval["full_content_threshold"])
+    max_response_tokens = (body.max_response_tokens if body.max_response_tokens is not None
+                           else retrieval["max_response_tokens"])
     scopes, projects, roles, campaigns = _authorized_scopes(access)
     if body.project:
         if body.project not in projects:
@@ -67,8 +76,8 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep,
         kwargs = dict(
             tenant_id=access.principal.tenant_id,
             owner_id=body.identity,
-            weight_threshold=body.weight_threshold,
-            max_results=min(100, body.max_results * 4),
+            weight_threshold=weight_threshold,
+            max_results=min(100, max_results * 4),
             current_only=body.current_only,
             authorized_scopes=scopes,
             campaign_ids=campaigns,
@@ -76,10 +85,10 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep,
             role_names=roles,
             temporal_status=body.temporal_status,
         )
-        if body.focus and body.session_focus_weight > 0:
+        if body.focus and session_focus_weight > 0:
             focused = await search_memories_with_focus(
                 body.query, db, embedding, focus_string=body.focus,
-                session_focus_weight=body.session_focus_weight, **kwargs,
+                session_focus_weight=session_focus_weight, **kwargs,
             )
             hits = focused.results
         else:
@@ -102,13 +111,13 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep,
             continue
         if not body.include_branches and node.parent_id is not None:
             continue
-        if body.mode == "full_only" and node.weight < body.weight_threshold:
+        if body.mode == "full_only" and node.weight < weight_threshold:
             continue
-        full = body.mode != "index" and node.weight >= body.weight_threshold
+        full = body.mode != "index" and node.weight >= weight_threshold
         content = node.content if full else None
         delivered = content if full else node.stub
         tokens = _token_estimate(delivered)
-        if used_tokens + tokens > body.max_response_tokens:
+        if used_tokens + tokens > max_response_tokens:
             continue
         used_tokens += tokens
         context.append(delivered)
@@ -124,7 +133,7 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep,
                        "rrf": float(score), "rerank": None, "weight": node.weight},
             "tokens": tokens,
         })
-        if len(results) >= body.max_results:
+        if len(results) >= max_results:
             break
     by_id = {result["id"]: result for result in results}
     explain = [{

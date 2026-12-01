@@ -4,6 +4,9 @@ Storage, locking, tenant isolation and the HTTP routes are covered against
 PostgreSQL in memoryhub-ui/backend/tests/test_preferences_pg.py.
 """
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from memoryhub_core.services import user_prefs
@@ -40,6 +43,47 @@ def test_lists_are_normalized():
     behavior = validate_prefs(_prefs(include=["facts", "preferences"], custom_exclude=["  my  salary ", "MY SALARY"]))
     assert behavior["behavior"]["include"] == ["preferences", "facts"]
     assert behavior["behavior"]["custom_exclude"] == ["my salary"]
+
+
+def test_tenant_policy_contains_the_shared_capability_defaults():
+    policy = user_prefs.validate_tenant(user_prefs._merge({}, user_prefs.BUILTIN_TENANT))
+    assert policy["retrieval"] == {
+        "max_results": 10,
+        "max_response_tokens": 4000,
+        "session_focus_weight": 0.4,
+        "full_content_threshold": 0.8,
+        "rerank": True,
+        "cache_optimized_ordering": True,
+        "realtime_push": True,
+    }
+    assert policy["quotas"]["connection_methods"] == "oauth_keys"
+    assert policy["audit"]["retention"]["conversation_days"] == 90
+
+
+@pytest.mark.parametrize("patch", [
+    {"retrieval": {"max_results": 0}},
+    {"retrieval": {"max_response_tokens": 99}},
+    {"curation": {"compaction": "always"}},
+    {"quotas": {"key_lifetime_days": 400}},
+    {"audit": {"retention": {"purge_schedule": "hourly"}}},
+])
+def test_tenant_capability_settings_are_validated(patch):
+    with pytest.raises(PreferenceError):
+        user_prefs.validate_tenant(user_prefs._merge(user_prefs.BUILTIN_TENANT, patch))
+
+
+@pytest.mark.asyncio
+async def test_memory_quota_is_checked_in_core():
+    db = AsyncMock()
+    db.get.return_value = SimpleNamespace(values={"quotas": {"tenant_memory_quota": 3}})
+    result = MagicMock()
+    result.scalar_one.return_value = 3
+    db.execute.return_value = result
+
+    with pytest.raises(user_prefs.TenantQuotaExceededError, match="tenant memory quota"):
+        await user_prefs.enforce_memory_quota(
+            db, tenant_id="tenant-a", scope="user", scope_id=None,
+        )
 
 
 @pytest.mark.parametrize("change", [

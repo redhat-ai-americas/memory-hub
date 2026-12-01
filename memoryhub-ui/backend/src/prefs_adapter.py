@@ -158,9 +158,26 @@ def _settings_body(values: dict, row, settings: Settings, tenant_id: str) -> dic
         # Set by the deployment; shown, not edited here.
         "platform": {"tenant_id": tenant_id, "mcp_public_url": settings.public_mcp_url,
                      "auth_url": settings.public_auth_url},
+        # Deployment-owned endpoints and model URLs are intentionally read-only.
+        # The tenant document contains only policies; secrets and infrastructure
+        # configuration stay outside the Core settings store.
+        "models": {
+            "embedding": {"url": settings.embedding_url or None},
+            "reranker": {"url": None},
+        },
+        "mcp": {
+            "public_url": settings.public_mcp_url,
+            "internal_url": settings.mcp_server_url,
+        },
+        "tenant": {
+            "tenant_id": tenant_id,
+            "auth_url": settings.public_auth_url,
+            "cluster_domain": None,
+        },
     }
 
 
+@router.get("/api/settings")
 @router.get("/api/admin/settings")
 async def get_tenant_settings(db: DbDep, access: AccessDep, settings: SettingsDep):
     try:
@@ -170,6 +187,7 @@ async def get_tenant_settings(db: DbDep, access: AccessDep, settings: SettingsDe
     return _settings_body(values, row, settings, access.principal.tenant_id)
 
 
+@router.patch("/api/settings")
 @router.patch("/api/admin/settings")
 async def patch_tenant_settings(db: DbDep, access: AccessDep, settings: SettingsDep, patch: Patch):
     try:

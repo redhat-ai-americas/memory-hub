@@ -50,6 +50,7 @@ from memoryhub_core.services.rerank import (
     RerankerService,
     batched_rerank,
 )
+from memoryhub_core.services.user_prefs import enforce_memory_quota
 from memoryhub_core.storage.chunker import semantic_chunk
 from memoryhub_core.storage.s3 import S3StorageAdapter
 
@@ -121,6 +122,12 @@ async def create_memory(
     Storage is independent: content exceeding ``s3_threshold_bytes`` goes to
     S3 (if configured), otherwise stays inline in PostgreSQL.
     """
+    # Enforce capacity at the shared Core mutation boundary so HTTP and MCP
+    # cannot drift into different tenant/project quota behavior.
+    if data.parent_id is None:
+        await enforce_memory_quota(
+            session, tenant_id=tenant_id, scope=data.scope, scope_id=data.scope_id,
+        )
     app_settings = AppSettings()
     content_bytes = len(data.content.encode("utf-8"))
     embedding_max_chars = embedding_service.max_tokens * 4
