@@ -165,13 +165,13 @@ test('admin: individual activity controls stay hidden', async ({ page }) => {
   await expect(page.getByRole('columnheader', { name: 'Owner', exact: true })).toHaveCount(0);
 });
 
-test('user: entity page renames only', async ({ page }) => {
+test('user: entity page offers detail editing', async ({ page }) => {
   const bff = await mockBff(page, 'user');
   const errors = watch(page);
   await page.goto(`/#/entity/${entityId}`);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Atlas gripper');
-  await page.getByRole('button', { name: 'Rename', exact: true }).click();
-  await expect(page.getByLabel('Aliases')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit details' }).click();
+  await expect(page.getByLabel('Aliases')).toBeVisible();
   expectClean(bff, errors);
 });
 
