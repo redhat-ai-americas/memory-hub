@@ -1,9 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, AUTHORIZATION_CHANGED_EVENT } from '@/api/client';
-import type { Me, Role } from '@/types';
+import { preferencesApi } from '@/api/preferences';
+import type { Me, NotificationsResponse, Role } from '@/types';
 import { buildHash, navigate } from '@/hooks/useHashRoute';
 import type { MenuSection } from '@/nav';
 import { Dropdown, Icon } from './ui';
+import { fmtRelative } from '@/utils/format';
 
 /* ------------------------------------------------------------------ */
 /* App-wide context: who is viewing, tenant, memory presence           */
@@ -215,6 +217,7 @@ export const Shell: React.FC<{ activePath: string; menu: MenuSection[]; children
               <Icon.Search />
             </a>
           )}
+          {role !== 'operator' && <Notifications />}
           <Dropdown
             align="right"
             toggle={(p) => (
@@ -232,6 +235,7 @@ export const Shell: React.FC<{ activePath: string; menu: MenuSection[]; children
                   <br />
                   <span className="muted sm">{ROLE_LABEL[role]}</span>
                 </div>
+                {role === 'user' && <a href={buildHash('/preferences')}>Preferences &amp; privacy</a>}
                 {me && (
                   <button type="button" onClick={onLogout}>
                     Log out
@@ -413,3 +417,94 @@ export function Tabs<T extends string>({
 /* ------------------------------------------------------------------ */
 /* Notifications (the bell)                                            */
 /* ------------------------------------------------------------------ */
+
+const POLL_NOTIFICATIONS_MS = 60000;
+
+/**
+ * The bell (#723): what others did that concerns the viewer, read from audit
+ * events by the BFF (#763). Opening it marks the feed read up to the newest item
+ * shown, so an event that arrives meanwhile stays unread.
+ */
+const Notifications: React.FC = () => {
+  const { role, me } = useApp();
+  const [data, setData] = useState<NotificationsResponse | null>(null);
+  const load = useCallback(() => {
+    preferencesApi
+      .notifications()
+      .then(setData)
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, POLL_NOTIFICATIONS_MS);
+    return () => window.clearInterval(id);
+  }, [load, me?.username, role]);
+  const unread = data?.unread ?? 0;
+  const markRead = () => {
+    if (!data?.unread) return;
+    preferencesApi
+      .markNotificationsRead(data.items[0]?.at)
+      .then((r) => setData((d) => (d ? { ...d, unread: r.unread } : d)))
+      .catch(() => undefined);
+  };
+  return (
+    <Dropdown
+      align="right"
+      toggle={(p) => (
+        <button
+          type="button"
+          className="icb"
+          aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'}
+          {...p}
+          onClick={() => {
+            p.onClick();
+            markRead();
+          }}
+        >
+          <Icon.Bell />
+          {unread > 0 && <span className="dot">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+      )}
+    >
+      {(close) => (
+        <div className="notif">
+          <div className="notif-h">
+            <b>Notifications</b>
+            {role === 'admin' && (
+              <a className="sm" href={buildHash('/review')} onClick={close}>
+                Review queue
+              </a>
+            )}
+          </div>
+          {!data ? (
+            <div style={{ padding: 16 }} className="sm muted">
+              Loading…
+            </div>
+          ) : data.items.length === 0 ? (
+            <div style={{ padding: 16 }} className="sm muted">
+              Nothing new. Decisions on your requests, contradictions and incident actions on your memories, and Admin changes to your agents show up here.
+            </div>
+          ) : (
+            data.items.map((n) => (
+              <a key={n.id} href={`#${n.href}`} className={`notif-i ${n.unread ? 'unread' : ''}`} onClick={close}>
+                <span className={`ndot ${n.severity}`} aria-hidden="true" />
+                <span style={{ minWidth: 0 }}>
+                  <span className="sm b6" style={{ display: 'block' }}>
+                    {n.title}
+                    {n.unread && <span className="vh"> (new)</span>}
+                  </span>
+                  {n.body && (
+                    <span className="hint ellipsis" style={{ display: 'block' }}>
+                      {n.body}
+                    </span>
+                  )}
+                  <span className="hint">{fmtRelative(n.at)}</span>
+                </span>
+              </a>
+            ))
+          )}
+        </div>
+      )}
+    </Dropdown>
+  );
+};
