@@ -17,6 +17,38 @@ function errorResult(message: string): AgentToolResult {
   };
 }
 
+
+const PROJECT_SCOPE_REQUIRED =
+  "project_id is required when scope is 'project'. " +
+  "Pass project_id, set defaults.projectId in the plugin config, " +
+  "or write with scope='user' if this memory is personal.";
+
+function resolveWriteContext(
+  requestedScope: string | undefined,
+  requestedProjectId: string | undefined,
+  defaults: { scope: string; projectId?: string },
+): { scope: string; projectId?: string; error?: string } {
+  const scope = requestedScope ?? defaults.scope;
+  const trimmed =
+    typeof requestedProjectId === "string" ? requestedProjectId.trim() : "";
+  const projectId = trimmed || defaults.projectId?.trim() || undefined;
+  if (scope === "project" && !projectId) {
+    return { scope, projectId, error: PROJECT_SCOPE_REQUIRED };
+  }
+  return { scope, projectId };
+}
+
+function withApplied(
+  result: unknown,
+  applied: { scope: string; project_id: string | null },
+): unknown {
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    const record = result as Record<string, unknown>;
+    return { ...record, applied: record.applied ?? applied };
+  }
+  return { result, applied };
+}
+
 export function createTools(
   mcpClient: MemoryHubMcpClient,
   config: MemoryHubConfig,
@@ -185,6 +217,11 @@ export function createTools(
             "Scope: user (default), project, campaign, role, organizational, enterprise",
         }),
       ),
+      project_id: Type.Optional(
+        Type.String({
+          description: "Project identifier; required when scope is project",
+        }),
+      ),
       weight: Type.Optional(
         Type.Number({
           description: "Importance 0.0-1.0 (default: 0.7)",
@@ -219,8 +256,14 @@ export function createTools(
     }),
     async execute(_toolCallId, params) {
       try {
-        const scope =
-          (params.scope as string | undefined) ?? config.defaults.scope;
+        const { scope, projectId, error } = resolveWriteContext(
+          params.scope as string | undefined,
+          params.project_id as string | undefined,
+          config.defaults,
+        );
+        if (error) {
+          return errorResult(error);
+        }
 
         const options: Record<string, unknown> = {};
         if (params.weight !== undefined) options.weight = params.weight;
@@ -237,12 +280,14 @@ export function createTools(
           scope,
           options,
         };
-        if (config.defaults.projectId) {
-          callParams.project_id = config.defaults.projectId;
+        if (projectId) {
+          callParams.project_id = projectId;
         }
 
         const result = await mcpClient.callMemory("write", callParams);
-        return textResult(result);
+        return textResult(
+          withApplied(result, { scope, project_id: projectId ?? null }),
+        );
       } catch (e) {
         return errorResult(
           e instanceof Error ? e.message : "Write failed",

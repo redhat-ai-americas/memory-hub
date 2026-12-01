@@ -205,6 +205,9 @@ async def memory(
     Write actions:
       write(content, [scope, project_id, options: weight, parent_id, branch_type, ...])
         Create memory node or branch. scope defaults to "user" if omitted.
+        scope="project" requires project_id; a missing project_id is an error,
+        not a silent fallback to user scope. The response includes applied
+        scope and project_id.
       update(memory_id, [content, options: weight, metadata, domains])
         New version with a **new UUID**; old version preserved with is_current=false.
         Graph edges are automatically re-pointed to the new version.
@@ -454,9 +457,19 @@ async def _dispatch_reconstruct(scope, project_id, opts, ctx):
 
 # ── Write-path dispatchers ─────────────────────────────────────────────────
 
+def _missing_project_id(project_id: object) -> bool:
+    return not isinstance(project_id, str) or not project_id.strip()
+
+
 async def _dispatch_write(content, scope, project_id, opts, ctx):
     from src.tools.write_memory import write_memory
     _require("write", "content", content)
+    if scope == "project" and _missing_project_id(project_id):
+        raise ToolError(
+            "project_id is required when scope is 'project'. "
+            "Set it to your project identifier from your agent configuration, "
+            "or write with scope='user' if this memory is personal."
+        )
     # scope defaults to "user" if not provided (most agent writes are user-scoped)
     scope = scope or "user"
     return await write_memory(
