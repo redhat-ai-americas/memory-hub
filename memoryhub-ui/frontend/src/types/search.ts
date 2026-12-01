@@ -250,7 +250,7 @@ export interface ChecksOverview {
 
 export interface SearchHealth {
   days: number;
-  scope: 'own' | 'tenant';
+  scope: 'own' | 'service_and_own';
   runs: number;
   sources?: Record<string, number>;
   vector_share?: number;

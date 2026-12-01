@@ -21,5 +21,5 @@ export interface OperationsResponse {
   items: JobRow[];
   kinds: { kind: string; label: string; ok: number; failed: number; running: number; avg_ms?: number; p95_ms?: number }[];
   days: number;
-  scope: 'own' | 'tenant';
+  scope: 'own' | 'service_and_own';
 }
