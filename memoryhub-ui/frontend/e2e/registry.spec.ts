@@ -14,7 +14,7 @@ test('user menu follows the design layout', async ({ page }) => {
   await mockBff(page, 'user');
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Overview');
-  const userBase = ['Overview', 'Memory browser', 'Search playground', 'Entities', 'Projects', 'My agents & API keys', 'My curation rules'];
+  const userBase = ['Overview', 'Memory browser', 'Search playground', 'Entities', 'Projects', 'Retrieval checks', 'My agents & API keys', 'My curation rules'];
   expect(inOrder(await menu(page), userBase)).toEqual(userBase);
 });
 
@@ -22,7 +22,7 @@ test('admin menu follows the design layout', async ({ page }) => {
   await mockBff(page, 'admin');
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Tenant overview');
-  const adminBase = ['Tenant overview', 'Agents & identities', 'OAuth clients & keys', 'Projects', 'Content moderation', 'Curation rules'];
+  const adminBase = ['Tenant overview', 'Agents & identities', 'OAuth clients & keys', 'Projects', 'Content moderation', 'Curation rules', 'Retrieval health & operations'];
   expect(inOrder(await menu(page), adminBase)).toEqual(adminBase);
 });
 

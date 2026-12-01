@@ -929,3 +929,16 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 .id-key-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .id-key-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid #f0f0f0; font-size: 13px; }
 .id-key-list li:first-child { border-top: 0; }
+/* Retrieval checks and operations */
+.retrieval-ops { display: grid; gap: 18px; }
+.retrieval-ops .retrieval-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.retrieval-ops .retrieval-actions label, .retrieval-ops .retrieval-form label { display: grid; gap: 5px; font-size: 13px; }
+.retrieval-ops .retrieval-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+.retrieval-ops input, .retrieval-ops select, .retrieval-ops textarea { border: 1px solid var(--border, #d2d2d2); border-radius: 6px; padding: 8px; font: inherit; background: var(--surface, #fff); color: inherit; }
+.retrieval-ops .retrieval-form textarea { min-height: 72px; }
+.retrieval-ops .retrieval-stats { margin: 16px 0; }
+.retrieval-ops .retrieval-stats b { font-size: 22px; }
+.retrieval-ops .retrieval-result { padding: 12px 0; border-top: 1px solid #ddd; }
+.retrieval-ops .retrieval-stage { display: grid; grid-template-columns: minmax(90px, 150px) minmax(60px, 1fr) 70px; align-items: center; gap: 12px; margin: 12px 0; font-size: 13px; }
+.retrieval-ops .retrieval-track { height: 9px; background: #eee; border-radius: 8px; overflow: hidden; }
+.retrieval-ops .retrieval-track i { display: block; height: 100%; background: #0066cc; border-radius: inherit; }
