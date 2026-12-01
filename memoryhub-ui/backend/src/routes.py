@@ -17,7 +17,7 @@ from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
 from memoryhub_core.services import memory_views, user_prefs
 from memoryhub_core.services.curation.batch import queue_scan, run_queued_scan
-from memoryhub_core.services.curation.preview import preview_content_rule
+from memoryhub_core.services.curation.preview import preview_content_rule, preview_embedding_rule
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
@@ -36,7 +36,7 @@ from src.authorization import AccessDep, Principal, get_principal
 from src.config import Settings, get_settings
 from src.database import get_db
 from src.deletion import prepare_human_delete
-from src.human_adapters import _record_human_audit
+from src.human_adapters import _cached_embedding_service, _record_human_audit
 from src.identity_views import identity_view
 from src.schemas import (
     ApiKeyRotatedResponse,
@@ -864,9 +864,26 @@ async def create_rule(body: CreateRuleRequest, db: DbDep, settings: SettingsDep,
 
 
 @router.post("/api/rules/test", response_model=RuleTestResult)
-async def test_rule(body: TestRuleRequest, access: AccessDep):
+async def test_rule(body: TestRuleRequest, access: AccessDep, db: DbDep, settings: SettingsDep):
     """Preview a draft with the shared write-time scanner; persist nothing."""
     try:
+        if body.tier == "embedding":
+            if body.reference:
+                raise ValueError("The write pipeline compares with stored memories, not reference text")
+            scope = body.scope or ("organizational" if access.principal.role == "admin" else "user")
+            if access.principal.role == "admin" and scope != "organizational":
+                raise HTTPException(status_code=403, detail="Administrator preview is limited to organization memories")
+            if scope not in {"user", "project", "campaign", "role", "organizational", "enterprise"}:
+                raise ValueError("Unknown memory scope")
+            if not settings.embedding_url:
+                raise HTTPException(status_code=503, detail="Embedding service is not configured")
+            return await preview_embedding_rule(
+                sample=body.sample, action=body.action, threshold=body.threshold or 0.8,
+                owner_id=access.principal.username,
+                scope=scope,
+                tenant_id=access.principal.tenant_id, session=db,
+                embedding=_cached_embedding_service(settings.embedding_url),
+            )
         return preview_content_rule(
             sample=body.sample, tier=body.tier, action=body.action,
             pattern=body.pattern, pattern_set=body.pattern_set,
