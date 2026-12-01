@@ -14,6 +14,7 @@ class CreateClientRequest(BaseModel):
     # Internal admin API only: BFF derives this from its verified principal.
     # Auth persists the binding in the same transaction as the client.
     owner: str | None = Field(default=None, min_length=1, max_length=255)
+    api_key_lifetime_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class UpdateClientRequest(BaseModel):
@@ -43,17 +44,20 @@ class ClientResponse(BaseModel):
 class ClientCreatedResponse(ClientResponse):
     client_secret: str  # plaintext, shown once
     api_key: str  # plaintext, shown once
+    api_key_expires_at: datetime | None = None
 
 
 class SecretRotatedResponse(BaseModel):
     client_id: str
     client_secret: str  # plaintext, shown once
     api_key: str  # also regenerated, shown once
+    api_key_expires_at: datetime | None = None
 
 
 class ApiKeyRotatedResponse(BaseModel):
     client_id: str
     api_key: str
+    api_key_expires_at: datetime | None = None
 
 
 class ValidateApiKeyRequest(BaseModel):
