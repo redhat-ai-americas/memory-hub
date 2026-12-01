@@ -1,5 +1,34 @@
 import type { Scope } from './session';
 
+/**
+ * Audit types shared by My activity (#718) and Audit & forensics (#732).
+ * The event catalogue is the one in memoryhub_core.models.audit_events (#758),
+ * served by `GET /api/audit/event-types`.
+ */
+export interface AuditEventType {
+  name: string;
+  domain: string;
+  domain_label: string;
+  label: string;
+  /** Whose activity the event is: the memory owner, the actor, the requester… */
+  owner: string;
+}
+
+export interface AuditCatalogue {
+  items: AuditEventType[];
+}
+
+export type AuditDecision = 'allowed' | 'denied';
+
+/** `GET /api/audit`: the viewer's own activity (users only). */
+export interface MyActivityParams {
+  days?: number;
+  event_type?: string[];
+  decision?: AuditDecision;
+  page?: number;
+  per_page?: number;
+}
+
 export interface AuditEvent {
   id: number | string;
   timestamp: string;
@@ -9,7 +38,8 @@ export interface AuditEvent {
   driver_id: string | null;
   actor_type: string | null;
   scope: string;
-  owner_id: string;
+  /** Null where the viewer may not learn who owns it (a person, for an Admin). */
+  owner_id: string | null;
   memory_id: string | null;
   memory_stub: string | null;
   memory_version: number | null;

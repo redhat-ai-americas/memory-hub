@@ -439,6 +439,12 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   Deployment values (tenant ID, MCP and auth endpoints, models) are locked and
   say so; settings no component reads yet are marked "Not applied yet". A save
   sends only the changed values (#734).
+- My activity page on the audit API: people see what they and their agents did
+  and what others did on their requests and memories, filtered on the server by
+  period, event type from the audit catalogue and decision, with blocked writes
+  and the rule that stopped each one, event details, and who read their
+  memories. Shared audit filters and event cells live in `components/audit.tsx`
+  for Audit & forensics too (#718).
 
 
 - BFF walker, dashboard views, memory inspector.
