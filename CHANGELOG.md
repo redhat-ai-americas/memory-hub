@@ -421,6 +421,12 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   manager) and restores, follows each request by state and type, opens one by
   link, and withdraws it while it is open. A duplicate open request links to
   the one already open (#719).
+- Review queue page on the review API: platform admins take, hand back and
+  decide promotions, shared-knowledge submissions, restores and hard deletes,
+  with the reviewer's reason sent to the requester; contradiction reports
+  move to a tab of the same page. A person who manages a project decides who
+  joins it under My requests › To review. Nobody decides their own request,
+  and opening a request is recorded as a read (#730).
 
 
 - BFF walker, dashboard views, memory inspector.
