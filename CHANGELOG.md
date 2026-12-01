@@ -427,6 +427,12 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   move to a tab of the same page. A person who manages a project decides who
   joins it under My requests › To review. Nobody decides their own request,
   and opening a request is recorded as a read (#730).
+- Preferences & privacy page and the notification bell on the preferences API:
+  people set write defaults, the memory-behavior profile (templates, never-store
+  categories and topics, with what MemoryHub applies to their agents marked),
+  the Dreaming opt-out, and download their personal memories. The bell shows
+  unread notifications for both roles and marks them read up to the newest one
+  shown (#723).
 
 
 - BFF walker, dashboard views, memory inspector.
