@@ -195,6 +195,9 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   writes. The Core batch scanner reuses the write pipeline and records an
   aggregate result for shared rules and administrator-moderated memories
   (#722, #731).
+- Knowledge documents, context packs, living pages and personal Dreaming runs
+  share Core visibility and write services. Scheduled Dreaming uses locked
+  database rows; accepted insights keep source provenance (#715, #716).
 - Added the shared tenant policy path for retrieval defaults, memory quotas,
   curation controls and audit retention, including tenant-scoped activity
   windows and quota enforcement (#734).
@@ -328,6 +331,8 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   linked agents, check current auth and grants, and keep per-person history in
   the audit log. Agent-host checks are reported as not run (#721).
 - Added shared Overview aggregates with memory and audit visibility applied before counting (#711, #724).
+- Added Knowledge and Dreaming dashboard routes. The Dreaming scheduler runs
+  due personal reviews while the dashboard is closed (#715, #716).
 - Curation rule drafts can be tested against sample text through the shared
   Core regex scanners without persisting the sample (#722, #731).
 - Rule matches and background scan status are available through the BFF;

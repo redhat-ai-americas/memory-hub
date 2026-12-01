@@ -1,0 +1,149 @@
+# ruff: noqa: F811 - shared fixtures are imported from test_admin_privacy_pg
+"""Dashboard Dreaming reviews only readable memories and commits decisions."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.knowledge import DreamRun, DreamSchedule
+from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
+from memoryhub_core.services.dream_insights import run_due
+from memoryhub_core.services.embeddings import MockEmbeddingService
+from sqlalchemy import delete, select, update
+
+from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401
+
+
+@pytest.fixture
+async def dreams_env(env):
+    async def clean():
+        async with env["sessions"]() as db:
+            for model in (DreamRun, DreamSchedule, TenantSettings, UserPreference):
+                await db.execute(delete(model).where(model.tenant_id == TENANT))
+            await db.commit()
+
+    await clean()
+    yield env
+    await clean()
+
+
+async def test_runs_are_private_and_respect_personal_opt_out(dreams_env):
+    http, act_as = dreams_env["http"], dreams_env["act_as"]
+    await dreams_env["seed"]("Alice prefers metric bolts", scope="user", owner="alice", actor="alice")
+    await dreams_env["seed"]("Atlas uses metric bolts", scope="project")
+    created = await http.post("/api/dreams/run")
+    assert created.status_code == 200, created.text
+    assert created.json()["reviewed"] == 2
+    assert (await http.get("/api/dreams")).json()["last"]["id"] == created.json()["id"]
+    act_as("carol")
+    assert (await http.get("/api/dreams")).json()["last"] is None
+    assert (await http.post("/api/dreams/run")).json()["reviewed"] == 1
+    act_as("admin", "admin")
+    assert (await http.get("/api/dreams")).status_code == 403
+    assert (await http.post("/api/dreams/run")).status_code == 403
+    act_as("alice")
+    disabled = await http.patch("/api/me/prefs", json={"dreaming": {"enabled": False}})
+    assert disabled.status_code == 200, disabled.text
+    assert (await http.post("/api/dreams/run")).status_code == 403
+
+
+async def test_schedule_and_tenant_policy_are_read_on_each_request(dreams_env):
+    http = dreams_env["http"]
+    saved = await http.put("/api/dreams/settings", json={"schedule": "nightly", "window": "07:30"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["schedule"] == "nightly"
+    async with dreams_env["sessions"]() as db:
+        db.add(TenantSettings(tenant_id=TENANT, values={"curation": {"dreaming_schedule": "Weekly 06:00"}}))
+        await db.commit()
+    assert (await http.get("/api/dreams")).json()["settings"]["schedule"] == "weekly"
+    assert (await http.put("/api/dreams/settings", json={"schedule": "nightly"})).status_code == 422
+
+
+async def test_fading_decision_versions_memory_and_audit_together(dreams_env):
+    http = dreams_env["http"]
+    note = await dreams_env["seed"]("Old maintenance policy", scope="user", owner="alice", actor="alice",
+                                    weight=0.9)
+    async with dreams_env["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == note.id)
+                         .values(updated_at=datetime.now(UTC) - timedelta(days=120)))
+        await db.commit()
+    created = await http.post("/api/dreams/run")
+    assert created.status_code == 200, created.text
+    fading = next(item for item in created.json()["insights"] if item["kind"] == "fading")
+    decided = await http.post(f'/api/dreams/{created.json()["id"]}/insights/{fading["id"]}',
+                              json={"decision": "accept"})
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == "accepted"
+    async with dreams_env["sessions"]() as db:
+        rows = (await db.execute(select(MemoryNode).where(
+            MemoryNode.logical_id == note.logical_id, MemoryNode.is_current.is_(True),
+        ))).scalars().all()
+        assert len(rows) == 1 and rows[0].weight < note.weight
+        run = (await db.execute(select(DreamRun).where(DreamRun.id == created.json()["id"]))).scalar_one()
+        assert next(item for item in run.insights if item["id"] == fading["id"])["status"] == "accepted"
+        events = (await db.execute(select(AuditLog).where(
+            AuditLog.tenant_id == TENANT, AuditLog.event_type == "dream.insight_decided",
+        ))).scalars().all()
+        assert len(events) == 1
+
+
+async def test_theme_acceptance_uses_normal_curation_and_keeps_provenance(dreams_env):
+    http = dreams_env["http"]
+    async with dreams_env["sessions"]() as db:
+        db.add(TenantSettings(tenant_id=TENANT, values={"curation": {"size_trigger_records": 3}}))
+        await db.commit()
+    for text in ("Atlas motor is calibrated", "Atlas sensor is stable", "Atlas torque is limited"):
+        note = await dreams_env["seed"](text, scope="project")
+        async with dreams_env["sessions"]() as db:
+            await db.execute(update(MemoryNode).where(MemoryNode.id == note.id).values(domains=["Atlas"]))
+            await db.commit()
+    created = await http.post("/api/dreams/run")
+    assert created.status_code == 200, created.text
+    theme = next(item for item in created.json()["insights"] if item["kind"] == "themes")
+    decided = await http.post(f'/api/dreams/{created.json()["id"]}/insights/{theme["id"]}',
+                              json={"decision": "accept"})
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == "accepted" and decided.json()["result"]
+    async with dreams_env["sessions"]() as db:
+        node = (await db.execute(select(MemoryNode).where(
+            MemoryNode.id == decided.json()["result"],
+        ))).scalar_one()
+        assert node.scope == "user" and node.source == "dreaming"
+        assert len(node.metadata_["source_memory_ids"]) == 3
+
+
+async def test_due_schedule_runs_once_and_reschedules_under_database_lock(dreams_env):
+    http = dreams_env["http"]
+    response = await http.put("/api/dreams/settings", json={"schedule": "nightly", "window": "06:00"})
+    assert response.status_code == 200, response.text
+    async with dreams_env["sessions"]() as db:
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        due = row.next_due_at
+        assert due is not None
+    at = due + timedelta(seconds=1)
+    async with dreams_env["sessions"]() as db:
+        first = await run_due(db, allowed_users={"alice"}, embedding=MockEmbeddingService(), now=at)
+    assert len(first) == 1 and first[0]["trigger"] == "scheduled"
+    async with dreams_env["sessions"]() as db:
+        second = await run_due(db, allowed_users={"alice"}, embedding=MockEmbeddingService(), now=at)
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        assert row.last_run_at is not None and row.next_due_at > row.last_run_at
+    assert second == []
+
+
+async def test_due_schedule_respects_personal_opt_out(dreams_env):
+    http = dreams_env["http"]
+    assert (await http.put("/api/dreams/settings", json={"schedule": "nightly"})).status_code == 200
+    assert (await http.patch("/api/me/prefs", json={"dreaming": {"enabled": False}})).status_code == 200
+    async with dreams_env["sessions"]() as db:
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        at = row.next_due_at + timedelta(seconds=1)
+    async with dreams_env["sessions"]() as db:
+        assert await run_due(db, allowed_users={"alice"}, embedding=MockEmbeddingService(), now=at) == []
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        assert row.next_due_at > at
