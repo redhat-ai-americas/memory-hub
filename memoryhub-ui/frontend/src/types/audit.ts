@@ -106,30 +106,76 @@ export interface AuditResponse {
   retention_days: number;
 }
 
+/**
+ * Audit & forensics (#732), shaped like memoryhub-ui/backend/src/admin_audit_adapter.py:
+ * only shared scopes the Admin moderates and only what service identities (or the
+ * Admin) did. People, their personal memories and their own agents never appear.
+ */
+export interface AdminAuditEvent {
+  id: number;
+  timestamp: string;
+  event_type: string;
+  operation: string;
+  actor_id: string;
+  driver_id: string;
+  scope: string;
+  /** Null when the owner is a person. */
+  owner_id: string | null;
+  memory_id: string | null;
+  decision: AuditDecision;
+  /** Identifiers and outcomes only; free text is never returned. */
+  metadata: Record<string, unknown>;
+}
+
+export interface AdminAuditParams {
+  days?: number;
+  event_type?: string[];
+  decision?: AuditDecision;
+  actor?: string;
+  scope?: string;
+  memory_id?: string;
+  sort?: 'newest' | 'oldest';
+  cursor?: string;
+  per_page?: number;
+}
+
+export interface AdminAuditResponse {
+  items: AdminAuditEvent[];
+  next_cursor: string | null;
+  /** Up to 10,000; `total_capped` says there are more. */
+  total: number;
+  total_capped: boolean;
+  days: number;
+  retention_days: number;
+  sort: 'newest' | 'oldest';
+  per_page: number;
+  /** The scopes this Admin moderates. */
+  scopes: string[];
+}
+
+export interface ForensicMemory {
+  id: string;
+  scope: Scope;
+  version: number;
+  /** Null when the Admin may not see the content. */
+  stub: string | null;
+  deleted: boolean;
+}
+
+export interface ForensicEvent extends AdminAuditEvent {
+  memory: ForensicMemory | null;
+}
+
 export interface ForensicsResponse {
   actor: string;
-  at: string;
-  window_minutes: number;
-  events: number;
-  last_search_at: string | null;
-  context: {
-    id: string;
-    current_id: string;
-    stub: string;
-    content: string;
-    scope: Scope;
-    version_then: number;
-    version_now: number;
-    changed_after: boolean;
-    changed_at: string | null;
-    changed_by: string | null;
-    deleted: boolean;
-    served_at: string;
-    delivery: 'full' | 'stub';
-    tokens: number;
-  }[];
-  tokens: number;
-  findings: (ForensicsResponse['context'][number] & { other_actors_exposed: number })[];
+  from: string;
+  to: string;
+  truncated: boolean;
+  sessions: { session_id: string | null; at: string }[];
+  /** One entry per search call, with the memories it was served in rank order. */
+  calls: { query_id: string; at: string; session_id: string | null; served: ForensicEvent[] }[];
+  reads: ForensicEvent[];
+  events: ForensicEvent[];
 }
 
 export interface MemoryUsage {

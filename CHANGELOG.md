@@ -445,6 +445,12 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   and the rule that stopped each one, event details, and who read their
   memories. Shared audit filters and event cells live in `components/audit.tsx`
   for Audit & forensics too (#718).
+- Audit & forensics page on the admin audit API: platform admins read the
+  tenant log as a timeline filtered on the server by period, event type, decision,
+  service identity, scope and memory, sorted either way and paged by cursor, open
+  an event with every field, list refusals, and reconstruct what a service
+  identity was served and read, by session and search call. People, their
+  personal memories and their own agents never appear (#732).
 
 
 - BFF walker, dashboard views, memory inspector.
