@@ -64,9 +64,9 @@ for (const role of ['user', 'admin'] as const) {
       const errors = watch(page);
       await page.goto('/#/memories');
       await expect(page.getByRole('link', { name: /Gripper torque limit/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Timeline' })).toHaveCount(0);
       await expect(page.getByRole('link', { name: /Export/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Timeline' })).toHaveCount(0);
+      // GET /api/memories/timeline exists (#772); memory-browser.spec.ts covers the view.
+      await expect(page.getByRole('button', { name: 'Timeline' })).toBeVisible();
       await page.getByRole('button', { name: 'Graph', exact: true }).click();
       await expect(page).toHaveURL(/view=graph/);
       await expect(page.locator('svg circle').first()).toBeVisible();
