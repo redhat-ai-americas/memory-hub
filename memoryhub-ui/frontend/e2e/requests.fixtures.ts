@@ -4,10 +4,24 @@
  * applies the rules the page depends on: users only, promotion targets,
  * duplicate open requests (409 with the open request's id), restore only for a
  * deleted or quarantined memory of one's own, withdraw only while open.
+ *
+ * The review queue (#730, review_adapter.py from #749) shares the mock: an
+ * Admin decides promotions, restores and hard deletes; a person who manages
+ * atlas-planner decides who joins it. Nobody decides their own request, and
+ * restore and hard-delete decisions answer 501 when the server has no memory
+ * lifecycle (#750), which a spec turns on with `{ lifecycle: false }`.
  */
 import { memoryId, otherMemoryId, reply, type BffFixture, type Role } from './fixtures';
 
 export const deletedMemoryId = '66666666-6666-4666-8666-666666666666';
+export const reviewIds = {
+  promotion: 'b0000000-0000-4000-8000-000000000001',
+  restore: 'b0000000-0000-4000-8000-000000000002',
+  hardDelete: 'b0000000-0000-4000-8000-000000000003',
+  ownHardDelete: 'b0000000-0000-4000-8000-000000000004',
+  decided: 'b0000000-0000-4000-8000-000000000005',
+  access: 'b0000000-0000-4000-8000-000000000006',
+};
 export const requestIds = {
   openPromotion: 'a0000000-0000-4000-8000-000000000001',
   openAccess: 'a0000000-0000-4000-8000-000000000002',
@@ -66,7 +80,7 @@ const memoryRequest = (id: string, kind: Kind, memory: string, target: string, p
     ...extra,
   });
 
-export function createRequestsMock(role: Role) {
+export function createRequestsMock(role: Role, { lifecycle = true, moreReviews = 0 } = {}) {
   const rows: Row[] = [
     memoryRequest(requestIds.openPromotion, 'promotion', memoryId, 'organizational', null, { note: 'Every arm team needs this limit', submitted_at: at(2) }),
     base(requestIds.openAccess, 'project_access', { title: 'Join project orbit-p', project: 'orbit-p', project_role: 'viewer', waiting_for: 'project_owner', to_scope: 'project', to_label: 'orbit-p', submitted_at: at(1) }),
@@ -121,7 +135,96 @@ export function createRequestsMock(role: Role) {
     return reply(201, row);
   };
 
+  // Review queue: what the viewer may decide.
+  const viewer = role === 'admin' ? 'dosei' : 'mchen';
+  const reviewMemory = (id: string, stub: string, scope: string, scopeId: string | null, extra: Record<string, unknown> = {}) => ({
+    id, stub, content: `${stub}. Full text.`, scope, scope_id: scopeId, status: 'active', version: 1, is_current: true, deleted: false, redacted: false, ...extra,
+  });
+  type Review = Record<string, unknown> & { id: string; kind: string; state: string; requested_by: string; history: Record<string, unknown>[] };
+  const review = (id: string, kind: string, requestedBy: string, extra: Record<string, unknown>): Review => ({
+    kind, id, title: '', state: 'open', outcome: null, requested_by: requestedBy, requested_at: at(1), reason: null, memory_id: null,
+    memory_scope: null, memory_scope_id: null, target_scope: null, target_scope_id: null, project: null, project_role: null,
+    assigned_to: null, assigned_at: null, decided_by: null, decided_at: null, decision_reason: null, can_decide: true, memory: null,
+    history: [{ event_type: 'request.created', actor_id: requestedBy, timestamp: at(1), outcome: null, details: {} }],
+    ...extra,
+  });
+  const reviews: Review[] =
+    role === 'admin'
+      ? [
+          review(reviewIds.promotion, 'promotion', 'mchen', {
+            title: 'Gripper torque limit is 11.5 N·m', reason: 'Every arm team needs this limit', memory_id: memoryId, memory_scope: 'project',
+            memory_scope_id: 'atlas-planner', target_scope: 'organizational', memory: reviewMemory(memoryId, 'Gripper torque limit is 11.5 N·m', 'project', 'atlas-planner'),
+          }),
+          review(reviewIds.restore, 'restore', 'jlee', {
+            title: 'Old calibration notes', reason: 'Still used by the 2025 arm', memory_id: deletedMemoryId, memory_scope: 'project', memory_scope_id: 'atlas-planner',
+            memory: reviewMemory(deletedMemoryId, 'Old calibration notes', 'project', 'atlas-planner', { deleted: true }), requested_at: at(2),
+          }),
+          review(reviewIds.hardDelete, 'hard_delete', 'ops-lead', {
+            title: 'Leaked token in a note', reason: 'Contains a credential', memory_id: otherMemoryId, memory_scope: 'project', memory_scope_id: 'atlas-planner',
+            memory: reviewMemory(otherMemoryId, 'Leaked token in a note', 'project', 'atlas-planner'), requested_at: at(3),
+          }),
+          review(reviewIds.ownHardDelete, 'hard_delete', 'dosei', {
+            title: 'Duplicate import', memory_id: otherMemoryId, memory_scope: 'project', memory_scope_id: 'atlas-planner',
+            memory: reviewMemory(otherMemoryId, 'Duplicate import', 'project', 'atlas-planner'), requested_at: at(4),
+          }),
+          review(reviewIds.decided, 'promotion', 'jlee', {
+            title: 'Path planner budget is 40 ms', state: 'decided', outcome: 'rejected', decided_by: 'dosei', decided_at: at(5), decision_reason: 'Too team-specific',
+            can_decide: false, memory_scope: 'project', memory_scope_id: 'atlas-planner', target_scope: 'organizational',
+          }),
+        ]
+      : [review(reviewIds.access, 'project_access', 'jlee', { title: 'Join project atlas-planner', project: 'atlas-planner', project_role: 'viewer', reason: 'I review planner changes' })];
+  for (let i = 0; i < moreReviews; i += 1) {
+    reviews.push(review(`c0000000-0000-4000-8000-${String(i).padStart(12, '0')}`, 'promotion', 'jlee', { title: `Additional request ${i + 1}` }));
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const view = ({ history, ...r }: Review) => r;
+  const reviewCounts = () => {
+    const open = reviews.filter((r) => r.state === 'open');
+    const by = (k: string) => open.filter((r) => r.kind === k).length;
+    return { promotion: by('promotion'), shared_knowledge: by('shared_knowledge'), project_access: by('project_access'), restore: by('restore'), hard_delete: by('hard_delete'), contradiction: role === 'admin' ? 1 : 0 };
+  };
+  const event = (r: Review, type: string, extra: Record<string, unknown> = {}) => r.history.push({ event_type: type, actor_id: viewer, timestamp: at(0), outcome: null, details: {}, ...extra });
+
+  function reviewRespond(method: string, path: string, url: URL, raw: unknown): unknown {
+    if (path === '/api/review') {
+      const kinds = url.searchParams.getAll('kind');
+      const state = url.searchParams.get('state') ?? 'open';
+      const assigned = url.searchParams.get('assigned');
+      const items = reviews.filter(
+        (r) => (!kinds.length || kinds.includes(r.kind)) && (state === 'all' || r.state === state) && (assigned !== 'me' || r.assigned_to === viewer),
+      );
+      const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
+      const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? '50'));
+      return { items: items.slice((page - 1) * perPage, page * perPage).map(view), contradictions: [], total: items.length, page, per_page: perPage, counts: reviewCounts(), viewer };
+    }
+    const m = path.match(/^\/api\/review\/([^/]+)(\/assign|\/decision)?$/);
+    const r = m && reviews.find((x) => x.id === decodeURIComponent(m[1]));
+    if (!r) return fail(404, 'Request not found');
+    if (!m![2]) {
+      event(r, 'request.read');
+      log.push(`read ${r.id}`);
+      return { ...view(r), history: r.history };
+    }
+    if (r.state !== 'open') return fail(409, `Request ${r.id} is ${r.state}`);
+    const body = (raw ?? {}) as Record<string, unknown>;
+    if (m![2] === '/assign') {
+      r.assigned_to = body.take === false ? null : viewer;
+      r.assigned_at = body.take === false ? null : at(0);
+      event(r, body.take === false ? 'request.unassigned' : 'request.assigned');
+      log.push(`${body.take === false ? 'unassign' : 'assign'} ${r.id}`);
+      return view(r);
+    }
+    if (r.requested_by === viewer) return fail(409, 'You cannot decide your own request');
+    const approve = body.decision === 'approve';
+    if (approve && !lifecycle && (r.kind === 'restore' || r.kind === 'hard_delete')) return fail(501, 'Restore and hard delete decisions need the memory lifecycle');
+    Object.assign(r, { state: 'decided', outcome: approve ? 'approved' : 'rejected', decided_by: viewer, decided_at: at(0), decision_reason: (body.comment as string) ?? null, can_decide: false });
+    event(r, 'request.decided', { outcome: r.outcome });
+    log.push(`${approve ? 'approve' : 'reject'} ${r.id}${body.comment ? ` "${body.comment}"` : ''}`);
+    return { id: r.id, state: r.state, outcome: r.outcome };
+  }
+
   function respond(method: string, path: string, url: URL, raw: unknown): unknown {
+    if (path.startsWith('/api/review')) return reviewRespond(method, path, url, raw);
     if (role !== 'user') return fail(403, 'Requests are submitted by users');
     if (path === '/api/me/requests' && method === 'GET') {
       const state = url.searchParams.get('state');
@@ -143,15 +246,18 @@ export function createRequestsMock(role: Role) {
   return { respond, log };
 }
 
-/** Every My requests route of the BFF; a fresh stateful mock per page. */
-export default function requestsFixture(role: Role): BffFixture & { log: readonly string[] } {
-  const mock = createRequestsMock(role);
+/** Every My requests and review-queue route of the BFF; a fresh stateful mock per page. */
+export default function requestsFixture(role: Role, options: { lifecycle?: boolean; moreReviews?: number } = {}): BffFixture & { log: readonly string[] } {
+  const mock = createRequestsMock(role, options);
   return {
     routes: [
       ['GET', /^\/api\/me\/requests$/],
       ['POST', /^\/api\/me\/requests$/],
       ['GET', /^\/api\/me\/requests\/[^/]+$/],
       ['POST', /^\/api\/me\/requests\/[^/]+\/withdraw$/],
+      ['GET', /^\/api\/review$/],
+      ['GET', /^\/api\/review\/[^/]+$/],
+      ['POST', /^\/api\/review\/[^/]+\/(assign|decision)$/],
     ],
     log: mock.log,
     respond: (_role, method, path, url, body) => mock.respond(method, path, url, body),

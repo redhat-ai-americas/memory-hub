@@ -1,0 +1,160 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mockBff, type MockedBff } from './fixtures';
+import requestsFixture, { reviewIds } from './requests.fixtures';
+
+const watch = (page: Page) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.stack || e.message));
+  return errors;
+};
+
+const expectClean = (bff: MockedBff, errors: string[]) => {
+  expect(bff.unknown, `calls to endpoints the BFF does not serve:\n${bff.unknown.join('\n')}`).toEqual([]);
+  expect(errors, errors.join('\n')).toEqual([]);
+};
+
+const item = (page: Page, id: string) => page.locator(`button[data-review="${id}"]`);
+const detail = (page: Page) => page.getByRole('region', { name: 'Request under review' });
+const tabs = (page: Page) => page.getByRole('tablist', { name: 'Review queue' });
+
+test.describe('admin: Review queue', () => {
+  test('can reach requests beyond the first page', async ({ page }) => {
+    const queue = requestsFixture('admin', { moreReviews: 50 });
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto('/#/review');
+    await expect(page.getByRole('navigation', { name: 'Review pages' })).toContainText('Page 1 of 2');
+    await page.getByRole('navigation', { name: 'Review pages' }).getByRole('button', { name: 'Next' }).click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.getByRole('navigation', { name: 'Review pages' })).toContainText('Page 2 of 2');
+    await expect(page.locator('button[data-review]')).toHaveCount(4);
+    await expect(page.locator('button[data-review]').first()).toContainText('Additional request 47');
+    expectClean(bff, errors);
+  });
+
+  test('lists what the admin may decide, by type, and records each opening', async ({ page }) => {
+    const queue = requestsFixture('admin');
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto('/#/review');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Review queue');
+    await expect(tabs(page).getByRole('tab', { name: /Requests\s*4/ })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: /Contradictions\s*1/ })).toBeVisible();
+    await expect(page.locator('button[data-review]')).toHaveCount(4);
+    await expect(item(page, reviewIds.promotion)).toContainText('Promotion · mchen');
+    // Nothing opens on its own: opening is a read the requester sees.
+    await expect(detail(page)).toContainText('Pick a request');
+    expect(queue.log).toEqual([]);
+    await item(page, reviewIds.promotion).click();
+    await expect(detail(page)).toContainText('Every arm team needs this limit');
+    await expect(detail(page)).toContainText('Gripper torque limit is 11.5 N·m. Full text.');
+    await expect(detail(page).getByRole('region', { name: 'History' })).toContainText('Opened by a reviewer · dosei');
+
+    await page.getByRole('group', { name: 'Request type' }).getByRole('button', { name: 'Hard delete (2)' }).click();
+    await expect(page).toHaveURL(/kind=hard_delete/);
+    await expect(page.locator('button[data-review]')).toHaveCount(2);
+    await item(page, reviewIds.hardDelete).click();
+    await expect(detail(page).getByRole('heading')).toHaveText('Leaked token in a note');
+    // React's development StrictMode mounts twice; a production build opens each request once.
+    expect([...new Set(queue.log)]).toEqual([`read ${reviewIds.promotion}`, `read ${reviewIds.hardDelete}`]);
+    expectClean(bff, errors);
+  });
+
+  test('takes a request, approves it with a reason, and keeps it under Decided', async ({ page }) => {
+    const queue = requestsFixture('admin');
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto(`/#/review?id=${reviewIds.promotion}`);
+    await detail(page).getByRole('button', { name: 'Take', exact: true }).click();
+    await expect(detail(page)).toContainText('Taken by you');
+    await expect(item(page, reviewIds.promotion)).toContainText('taken by you');
+    await tabs(page).getByRole('tab', { name: 'Taken by me' }).click();
+    await expect(page.locator('button[data-review]')).toHaveCount(1);
+    await item(page, reviewIds.promotion).click();
+    await detail(page).getByLabel('Reason (the requester sees it)').fill('Applies to every arm');
+    const decision = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/review/${reviewIds.promotion}/decision`));
+    await detail(page).getByRole('button', { name: 'Approve and promote' }).click();
+    expect((await decision).postDataJSON()).toEqual({ decision: 'approve', comment: 'Applies to every arm' });
+    await expect(page.getByText('Nothing taken')).toBeVisible();
+    await tabs(page).getByRole('tab', { name: 'Decided' }).click();
+    await item(page, reviewIds.promotion).click();
+    await expect(detail(page)).toContainText('Approved');
+    await expect(detail(page)).toContainText('Applies to every arm');
+    await expect(detail(page).getByRole('button', { name: /Approve|Reject/ })).toHaveCount(0);
+    expect(queue.log).toContain(`approve ${reviewIds.promotion} "Applies to every arm"`);
+    expectClean(bff, errors);
+  });
+
+  test('refuses an own request and removes a memory for good only after confirmation', async ({ page }) => {
+    const queue = requestsFixture('admin');
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto(`/#/review?kind=hard_delete&id=${reviewIds.ownHardDelete}`);
+    await detail(page).getByRole('button', { name: 'Reject' }).click();
+    await expect(detail(page).getByRole('alert')).toContainText('You cannot decide your own request');
+
+    await item(page, reviewIds.hardDelete).click();
+    await detail(page).getByRole('button', { name: 'Remove for good' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Remove this memory for good?' });
+    await expect(confirm).toContainText('cannot be restored');
+    await confirm.getByRole('button', { name: 'Remove for good' }).click();
+    await expect(page.locator('button[data-review]')).toHaveCount(1);
+    expect(queue.log).toContain(`approve ${reviewIds.hardDelete}`);
+    expectClean(bff, errors);
+  });
+
+  test('says so when the server cannot apply restore decisions yet', async ({ page }) => {
+    const queue = requestsFixture('admin', { lifecycle: false });
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto(`/#/review?id=${reviewIds.restore}`);
+    await expect(detail(page)).toContainText('Deleted');
+    await detail(page).getByRole('button', { name: 'Approve and restore' }).click();
+    await expect(detail(page).getByRole('alert')).toContainText('This server cannot apply restore decisions yet.');
+    await expect(item(page, reviewIds.restore)).toBeVisible();
+    // Rejecting needs no lifecycle.
+    await detail(page).getByRole('button', { name: 'Reject' }).click();
+    await expect(item(page, reviewIds.restore)).toHaveCount(0);
+    expectClean(bff, errors);
+  });
+
+  test('contradiction reports are a tab of the queue', async ({ page }) => {
+    const bff = await mockBff(page, 'admin');
+    const errors = watch(page);
+    await page.goto('/#/review');
+    await tabs(page).getByRole('tab', { name: /Contradictions/ }).click();
+    await expect(page).toHaveURL(/tab=contradictions/);
+    await expect(page.getByRole('group', { name: 'Report state' })).toBeVisible();
+    expect(bff.calls).toContain('GET /api/contradictions');
+    expectClean(bff, errors);
+  });
+});
+
+test.describe('user: project managers review who joins', () => {
+  test('approves a request to join a managed project from My requests', async ({ page }) => {
+    const queue = requestsFixture('user');
+    const bff = await mockBff(page, 'user', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto('/#/review');
+    const reqTabs = page.getByRole('tablist', { name: 'Request state' });
+    await reqTabs.getByRole('tab', { name: /To review\s*1/ }).click();
+    await expect(page).toHaveURL(/tab=review/);
+    await item(page, reviewIds.access).click();
+    await expect(detail(page)).toContainText('I review planner changes');
+    await expect(detail(page)).toContainText('Viewer');
+    await detail(page).getByRole('button', { name: 'Approve and add member' }).click();
+    await expect(item(page, reviewIds.access)).toHaveCount(0);
+    expect([...new Set(queue.log)]).toEqual([`read ${reviewIds.access}`, `approve ${reviewIds.access}`]);
+    expectClean(bff, errors);
+  });
+
+  test('a person with nothing to review sees no such tab', async ({ page }) => {
+    const bff = await mockBff(page, 'user', (key, payload) =>
+      key === 'GET /api/review' ? { ...(payload as object), items: [], counts: { promotion: 0, shared_knowledge: 0, project_access: 0, restore: 0, hard_delete: 0, contradiction: 0 } } : payload,
+    );
+    const errors = watch(page);
+    await page.goto('/#/review');
+    await expect(page.getByRole('tablist', { name: 'Request state' }).getByRole('tab')).toHaveCount(3);
+    expectClean(bff, errors);
+  });
+});

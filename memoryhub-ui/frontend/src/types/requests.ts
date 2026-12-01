@@ -1,61 +1,103 @@
-import type { AuditEvent } from './audit';
 import type { Scope } from './session';
 
-export interface ReviewSummary {
-  kind: 'approval' | 'promotion' | 'contradiction' | 'quarantine' | 'hard_delete' | 'history';
+/** Kinds in the review queue (models.requests.REQUEST_KINDS, #749); contradiction reports are listed beside them. */
+export type ReviewKind = 'promotion' | 'shared_knowledge' | 'project_access' | 'restore' | 'hard_delete';
+export type ReviewListKind = ReviewKind | 'contradiction';
+
+/** The request's memory as the reviewer may see it; `redacted` hides stub and content (#667). */
+export interface ReviewMemory {
   id: string;
-  stub: string;
-  content: string;
+  stub: string | null;
+  content: string | null;
   scope: Scope;
-  owner_id: string;
-  actor_id: string | null;
-  created_at: string;
-  updated_at: string;
-  metadata: Record<string, unknown>;
-  sources?: number;
-  reports?: number;
+  scope_id: string | null;
+  status: string;
+  version: number;
+  is_current: boolean;
+  deleted: boolean;
+  redacted: boolean;
 }
 
-export interface ReviewQueue {
-  tab: string;
-  /** hard_delete: optional, newer servers with the two-person hard-delete workflow. */
-  counts: { approvals: number; promotions: number; contradictions: number; quarantine: number; hard_delete?: number };
-  items: (ReviewSummary | (AuditEvent & { kind: 'history' }))[];
-  also_waiting: ReviewSummary[];
-  approvers_required: number;
+/** One request in GET /api/review (review_adapter.py `_item`). */
+export interface ReviewRequestItem {
+  kind: ReviewKind;
+  id: string;
+  title: string;
+  state: 'open' | 'decided' | 'withdrawn';
+  outcome: 'approved' | 'rejected' | null;
+  requested_by: string;
+  requested_at: string;
+  /** The requester's reason. */
+  reason: string | null;
+  memory_id: string | null;
+  memory_scope: Scope | null;
+  memory_scope_id: string | null;
+  target_scope: string | null;
+  target_scope_id: string | null;
+  project: string | null;
+  project_role: string | null;
+  assigned_to: string | null;
+  assigned_at: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_reason: string | null;
+  can_decide: boolean;
+  memory: ReviewMemory | null;
+}
+
+/** An open contradiction report beside the requests; resolved through PATCH /api/contradictions/{id}. */
+export interface ReviewContradiction {
+  kind: 'contradiction';
+  id: string;
+  title: string;
+  state: 'open';
+  requested_by: null;
+  requested_at: string;
+  reason: string;
+  memory_id: string;
+  memory_scope: Scope;
+  memory_scope_id: string | null;
+  confidence: number;
+  decide_at: string;
+}
+
+export interface ReviewQueueResponse {
+  items: ReviewRequestItem[];
+  contradictions: ReviewContradiction[];
+  total: number;
+  page: number;
+  per_page: number;
+  /** Open items per kind that the viewer may decide, whatever the filters. */
+  counts: Record<ReviewListKind, number>;
   viewer: string;
 }
 
-export interface ReviewItem {
-  kind: string;
+export interface ReviewQueueParams {
+  kind?: ReviewListKind[];
+  state?: 'open' | 'decided' | 'withdrawn' | 'all';
+  assigned?: 'me' | 'unassigned' | 'others';
+  project?: string;
+  page?: number;
+  per_page?: number;
+}
+
+export interface ReviewHistoryEntry {
+  event_type: string;
+  actor_id: string;
+  timestamp: string;
+  outcome: string | null;
+  details: Record<string, unknown>;
+}
+
+/** GET /api/review/{id}: opening it is recorded as request.read. */
+export interface ReviewRequestDetail extends ReviewRequestItem {
+  history: ReviewHistoryEntry[];
+}
+
+export interface ReviewDecisionResult {
   id: string;
-  content: string;
-  stub: string;
-  scope: Scope;
-  scope_id: string | null;
-  owner_id: string;
-  status: string;
-  weight: number;
-  version: number;
-  requested_by: string;
-  requested_at: string;
-  reason: string | null;
-  injection: 'full' | 'stub';
-  branches: { id: string; branch_type: string | null; content: string }[];
-  sources: { id: string; stub: string; scope: Scope; owner_id: string }[];
-  checks: {
-    scan_clean: boolean;
-    scan_findings: string[];
-    similar: { id: string; stub: string; score: number } | null;
-    enterprise_this_month: number;
-    has_provenance: boolean;
-  };
-  contradictions: { id: string; observed_behavior: string; confidence: number; reporter: string; created_at: string }[];
-  contradiction_threshold: number;
-  history: { event_type: string; actor_id: string; timestamp: string; comment: string | null }[];
-  reach_agents: number;
-  approvers_required: number;
-  can_decide: boolean;
+  state: 'open' | 'decided' | 'withdrawn';
+  outcome: 'approved' | 'rejected' | null;
 }
 
 /** Kinds a person submits (memoryhub_core.services.requests.USER_KINDS, #748). */
