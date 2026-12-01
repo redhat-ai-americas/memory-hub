@@ -906,3 +906,9 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 .branches { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--mh-border); }
 .branch { font-size: 13px; }
 .pager-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+/* Projects & teams (#720, #728): team badge and quota bar thresholds */
+.lbl.pur { background: #f2eefb; border-color: #b6a6e9; color: #3c2c74; }
+.quota { display: inline-flex; flex-direction: column; gap: 2px; min-width: 110px; }
+.quota .bar { max-width: 110px; }
+.bar.thin span.warm { background: #f0ab00; }
+.bar.thin span.hot { background: #c9190b; }
