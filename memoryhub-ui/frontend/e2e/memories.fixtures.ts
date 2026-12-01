@@ -1,0 +1,237 @@
+/**
+ * Memory browser mock (#712), shaped like Core memory views behind
+ * memoryhub-ui/backend (#772): browse rows with `lifecycle`,
+ * `pending_requests` and the full `capabilities` set, the timeline over the
+ * same selection, the paged version chain, quarantine and release through
+ * the bulk route, and a moderator's hard-delete request.
+ *
+ * The default export answers only the routes the base mock lacks. A spec
+ * that needs state (rows that change, calls with their query) creates
+ * `memoryBrowser(role)` and passes it to mockBff.
+ */
+import { reply, type BffFixture, type Role } from './fixtures';
+
+export const ROUTES: [string, RegExp][] = [
+  ['GET', /^\/api\/memories\/timeline$/],
+  ['GET', /^\/api\/memory\/[^/]+\/versions$/],
+  ['POST', /^\/api\/memory\/[^/]+\/hard-delete-request$/],
+];
+
+export const LIVE = '11111111-1111-4111-8111-111111111111';
+export const HELD = '66666666-6666-4666-8666-666666666666';
+export const GONE = '77777777-7777-4777-8777-777777777777';
+export const READONLY = '88888888-8888-4888-8888-888888888888';
+
+type Lifecycle = 'active' | 'quarantined' | 'deleted';
+type Pending = { kind: 'restore' | 'hard_delete'; mine: boolean };
+export type Row = ReturnType<typeof makeRow>;
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 10, 18, 12);
+const daysAgo = (n: number) => new Date(NOW - n * DAY).toISOString();
+
+const makeRow = (id: string, stub: string, scope: string, lifecycle: Lifecycle, createdDaysAgo: number, moderated: boolean, role: Role) => {
+  const admin = role === 'admin';
+  const row = {
+    id,
+    stub,
+    content_preview: `${stub}. Full text.`,
+    scope,
+    scope_id: scope === 'project' ? 'atlas-planner' : null,
+    owner_id: admin ? null : 'mchen',
+    actor_id: admin ? null : 'claude-code-mchen',
+    driver_id: admin ? null : 'mchen',
+    domains: ['robotics'],
+    weight: 0.7,
+    version: 1,
+    is_current: true,
+    status: lifecycle === 'quarantined' ? 'quarantined' : 'active',
+    lifecycle,
+    pending_requests: [] as Pending[],
+    content_type: 'text',
+    branch_count: 0,
+    branch_summary: [],
+    open_contradictions: 0,
+    near_duplicate: null,
+    created_at: daysAgo(createdDaysAgo),
+    updated_at: daysAgo(createdDaysAgo),
+    deleted_at: lifecycle === 'deleted' ? daysAgo(1) : null,
+    relevant_until: null,
+    score: null,
+    entities: [],
+    entity_count: 0,
+    redacted: lifecycle === 'deleted' && admin,
+    capabilities: {} as Record<string, boolean | string[]>,
+    can_delete: false,
+  };
+  return { ...row, moderated };
+};
+
+/** Capabilities as Core computes them for this row and role. */
+const withCapabilities = (role: Role, r: Row): Row => {
+  const admin = role === 'admin';
+  const moderate = admin && r.moderated && r.lifecycle !== 'deleted';
+  const write = !admin && r.lifecycle === 'active' && r.id !== READONLY;
+  const pending = new Set(r.pending_requests.map((p) => p.kind));
+  const capabilities = {
+    write,
+    moderate,
+    delete: write,
+    quarantine: moderate && r.lifecycle === 'active',
+    unquarantine: moderate && r.lifecycle === 'quarantined',
+    report_contradiction: write,
+    request_restore: false,
+    request_hard_delete: admin && r.moderated && !pending.has('hard_delete'),
+    promote: write ? ['organizational'] : [],
+  };
+  return { ...r, status: r.lifecycle === 'quarantined' ? 'quarantined' : 'active', capabilities, can_delete: write };
+};
+
+export interface MemoryBrowserFixture extends BffFixture {
+  /** "METHOD /path?query" for every call this fixture answered. */
+  calls: string[];
+  rows: Row[];
+  /** Answer the next hard-delete request with 409, as a server with an open request does. */
+  conflictNext: boolean;
+}
+
+const strip = ({ moderated: _m, ...row }: Row) => row;
+
+export function memoryBrowser(role: Role): MemoryBrowserFixture {
+  const fixture: MemoryBrowserFixture = {
+    calls: [],
+    conflictNext: false,
+    rows: [
+      makeRow(LIVE, 'Gripper torque limit is 11.5 N·m', 'project', 'active', 0, true, role),
+      makeRow(READONLY, 'Organization travel policy', 'organizational', 'active', 9, false, role),
+      makeRow(HELD, 'Customer contract number for Atlas', 'project', 'quarantined', 3, true, role),
+      makeRow(GONE, 'Leaked staging credential', 'project', 'deleted', 3, true, role),
+    ],
+    routes: [
+      ...ROUTES,
+      ['GET', /^\/api\/memories\/browse$/],
+      ['POST', /^\/api\/memories\/bulk$/],
+    ],
+    respond: (r, method, path, url, body) => {
+      fixture.calls.push(`${method} ${path}${url.search}`);
+      const user = r === 'user';
+      const tab = url.searchParams.get('tab') || 'current';
+      const scopes = url.searchParams.getAll('scope');
+      const from = url.searchParams.get('created_from');
+      const to = url.searchParams.get('created_to');
+      const rows = fixture.rows.map((row) => withCapabilities(r, row));
+      const inTab = (row: Row) =>
+        tab === 'current' ? row.lifecycle === 'active' : tab === 'all' ? row.lifecycle !== 'deleted' : row.lifecycle === tab;
+      const selected = rows.filter(
+        (row) =>
+          (!user || row.lifecycle === 'active') &&
+          inTab(row) &&
+          (!scopes.length || scopes.includes(row.scope)) &&
+          (!from || row.created_at.slice(0, 10) >= from) &&
+          (!to || row.created_at.slice(0, 10) <= to),
+      );
+      if (path === '/api/memories/browse') {
+        if (user && (tab === 'quarantined' || tab === 'deleted')) return reply(403, { detail: 'Memory state forbidden' });
+        const visible = rows.filter((row) => !user || row.lifecycle === 'active');
+        return {
+          items: selected.map(strip),
+          total: selected.length,
+          page: 1,
+          per_page: 20,
+          search_mode: 'none',
+          metadata_only: !user,
+          hidden_scopes: user ? [] : ['user', 'enterprise'],
+          tab_counts: {
+            current: visible.filter((x) => x.lifecycle === 'active').length,
+            all: visible.filter((x) => x.lifecycle !== 'deleted').length,
+            quarantined: user ? 0 : visible.filter((x) => x.lifecycle === 'quarantined').length,
+            deleted: user ? 0 : visible.filter((x) => x.lifecycle === 'deleted').length,
+          },
+          facets: {
+            scopes: [...new Set(visible.map((x) => x.scope))].map((value) => ({ value, count: visible.filter((x) => x.scope === value).length })),
+            writers: user ? [{ value: 'claude-code-mchen', count: visible.length }] : [],
+            projects: [{ value: 'atlas-planner', count: 3 }],
+            domains: [{ value: 'robotics', count: visible.length }],
+            flags: { contradicted: 0, has_branches: 0, near_duplicate: null },
+          },
+        };
+      }
+      if (path === '/api/memories/timeline') {
+        const bucket = url.searchParams.get('bucket') || 'day';
+        const field = url.searchParams.get('field') || 'created';
+        const counts = new Map<string, number>();
+        selected.forEach((row) => {
+          const d = new Date(field === 'created' ? row.created_at : row.updated_at);
+          let start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+          if (bucket === 'week') start -= ((new Date(start).getUTCDay() + 6) % 7) * DAY;
+          if (bucket === 'month') start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+          const key = new Date(start).toISOString().slice(0, 10);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        });
+        const buckets = [...counts.entries()].sort().map(([start, count]) => ({ start, count }));
+        return { bucket, field, buckets, total: selected.length, truncated: false };
+      }
+      if (path === '/api/memories/bulk') {
+        const { action, ids } = body as { action: string; ids: string[] };
+        const want = action === 'quarantine' ? 'active' : 'quarantined';
+        const targets = fixture.rows.filter((row) => ids.includes(row.id));
+        if (targets.some((row) => !withCapabilities(r, row).capabilities[action === 'quarantine' ? 'quarantine' : 'unquarantine'])) {
+          return reply(404, { detail: 'Memory not found' });
+        }
+        targets.forEach((row) => {
+          if (row.lifecycle === want) row.lifecycle = action === 'quarantine' ? 'quarantined' : 'active';
+        });
+        return { done: ids, errors: [] };
+      }
+      const hardDelete = path.match(/^\/api\/memory\/([^/]+)\/hard-delete-request$/);
+      if (hardDelete) {
+        const row = fixture.rows.find((x) => x.id === hardDelete[1]);
+        if (!row || user) return reply(404, { detail: 'Memory not found' });
+        if (fixture.conflictNext || row.pending_requests.some((p) => p.kind === 'hard_delete')) {
+          fixture.conflictNext = false;
+          return reply(409, { detail: { message: 'This memory already has an open hard-delete request', request_id: null } });
+        }
+        if (!(body as { reason?: string }).reason?.trim()) return reply(422, { detail: 'reason is required' });
+        row.pending_requests = [...row.pending_requests, { kind: 'hard_delete', mine: true }];
+        return { id: '99999999-9999-4999-8999-999999999999', kind: 'hard_delete', state: 'open' };
+      }
+      return defaults(r, method, path, url, body);
+    },
+  };
+  return fixture;
+}
+
+function defaults(role: Role, method: string, path: string, url: URL, _body: unknown): unknown {
+  if (path === '/api/memories/timeline') {
+    return { bucket: url.searchParams.get('bucket') || 'day', field: url.searchParams.get('field') || 'created', buckets: [{ start: '2026-11-18', count: 2 }], total: 2, truncated: false };
+  }
+  if (/\/versions$/.test(path)) {
+    const admin = role === 'admin';
+    const versions = [2, 1].map((version) => ({
+      id: version === 2 ? LIVE : '12121212-1212-4121-8121-121212121212',
+      version,
+      is_current: version === 2,
+      stub: `Gripper torque limit v${version}`,
+      content: `Gripper torque limit v${version}. Full text.`,
+      weight: 0.8,
+      owner_id: admin ? null : 'mchen',
+      actor_id: admin ? null : 'claude-code-mchen',
+      driver_id: admin ? null : 'mchen',
+      status: 'active',
+      created_at: daysAgo(version === 2 ? 0 : 5),
+      deleted_at: null,
+      redacted: false,
+    }));
+    return { versions, total_versions: 2, has_more: false, offset: 0 };
+  }
+  if (method === 'POST' && /hard-delete-request$/.test(path)) {
+    return role === 'admin' ? { id: '99999999-9999-4999-8999-999999999999', kind: 'hard_delete', state: 'open' } : reply(404, { detail: 'Memory not found' });
+  }
+  return reply(404, { detail: 'Not Found' });
+}
+
+/** Only the routes the base mock lacks, so other pages keep the base browse rows. */
+export default (role: Role): BffFixture => ({
+  routes: ROUTES,
+  respond: (r, method, path, url, body) => defaults(r ?? role, method, path, url, body),
+});

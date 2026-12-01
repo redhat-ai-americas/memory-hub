@@ -1,0 +1,170 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mockBff, type MockedBff } from './fixtures';
+import { GONE, HELD, LIVE, memoryBrowser } from './memories.fixtures';
+
+const watch = (page: Page) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.stack || e.message));
+  return errors;
+};
+const expectClean = (bff: MockedBff, errors: string[]) => {
+  expect(bff.unknown, `calls to endpoints the BFF does not serve:\n${bff.unknown.join('\n')}`).toEqual([]);
+  expect(errors, errors.join('\n')).toEqual([]);
+};
+const row = (page: Page, text: string | RegExp) => page.locator('tbody tr').filter({ hasText: text });
+const rowMenu = async (page: Page, text: string | RegExp) => {
+  await row(page, text).getByRole('button', { name: 'Actions' }).click();
+  return page.locator('tbody tr').filter({ hasText: text });
+};
+const bars = (page: Page) => page.getByRole('list', { name: /Memories per/ }).getByRole('listitem');
+
+test('the timeline counts the table’s selection and narrows the table to a period', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?scope=project');
+  await expect(row(page, 'Gripper torque limit')).toBeVisible();
+  await page.getByRole('button', { name: 'Timeline' }).click();
+  await expect(page).toHaveURL(/view=timeline/);
+  await expect(page.getByRole('heading', { name: '1 memory by creation' })).toBeVisible();
+  // The timeline gets the table's filters, never its paging or sort.
+  const timeline = mock.calls.find((c) => c.startsWith('GET /api/memories/timeline'))!;
+  expect(timeline).toContain('scope=project');
+  expect(timeline).toContain('bucket=day');
+  expect(timeline).not.toMatch(/page=|per_page=|sort=/);
+  // The table's tab and the filters carried over stay visible.
+  await expect(page.getByRole('tab', { name: /Current/ })).toBeVisible();
+  await expect(page.getByText('Scope: Project')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Remove Scope: Project' }).click();
+  await expect(page.getByRole('heading', { name: '2 memories by creation' })).toBeVisible();
+  // Nine days between the two memories: every day is drawn, empty ones too.
+  await expect(bars(page)).toHaveCount(10);
+  await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'Week' }).click();
+  await expect(page).toHaveURL(/tbucket=week/);
+  await expect(bars(page)).toHaveCount(2);
+  await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'Day' }).click();
+
+  // The newest day, 2026-11-18 (labels follow the browser's locale).
+  const newest = bars(page).last().getByRole('button');
+  await expect(newest).toHaveAccessibleName(/2026: 1 memory\. Show them in the table/);
+  await newest.click();
+  await expect(page).not.toHaveURL(/view=timeline/);
+  await expect(page).toHaveURL(/from=2026-11-18/);
+  await expect(page).toHaveURL(/to=2026-11-18/);
+  await expect(page.getByText('Created from 2026-11-18')).toBeVisible();
+  await expect(row(page, 'Gripper torque limit')).toBeVisible();
+  await expect(row(page, 'Organization travel policy')).toHaveCount(0);
+  expect(mock.calls[mock.calls.length - 1]).toContain('created_from=2026-11-18');
+
+  // By last update the bars only show counts: the table filters creation dates.
+  await page.goto('/#/memories?view=timeline&tfield=updated');
+  await expect(page.getByRole('heading', { name: /by last update/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Show them in the table/ })).toHaveCount(0);
+  expect(mock.calls[mock.calls.length - 1]).toContain('field=updated');
+  expectClean(bff, errors);
+});
+
+test('a person is offered only what the capabilities allow', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories');
+  await expect(row(page, 'Gripper torque limit')).toBeVisible();
+  // People never see the moderation tabs or actions.
+  await expect(page.getByRole('tab', { name: /Quarantined/ })).toHaveCount(0);
+  const live = await rowMenu(page, 'Gripper torque limit');
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quarantine' })).toHaveCount(0);
+  await expect(live).toBeVisible();
+  await page.keyboard.press('Escape');
+  await rowMenu(page, 'Organization travel policy');
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await row(page, 'Gripper torque limit').getByRole('checkbox').check();
+  await row(page, 'Organization travel policy').getByRole('checkbox').check();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add relationship' })).toBeDisabled();
+  expect(mock.calls.some((c) => c.startsWith('POST'))).toBe(false);
+  expectClean(bff, errors);
+});
+
+test('a moderator quarantines and releases through the capabilities', async ({ page }) => {
+  const mock = memoryBrowser('admin');
+  const bff = await mockBff(page, 'admin', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories');
+  await expect(row(page, 'Gripper torque limit')).toBeVisible();
+
+  // Not moderated: no quarantine on the row, and the selection cannot be quarantined.
+  await rowMenu(page, 'Organization travel policy');
+  await expect(page.getByRole('button', { name: 'Quarantine' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await row(page, 'Organization travel policy').getByRole('checkbox').check();
+  await expect(page.getByRole('button', { name: 'Quarantine', exact: true })).toBeDisabled();
+  await row(page, 'Organization travel policy').getByRole('checkbox').uncheck();
+
+  await rowMenu(page, 'Gripper torque limit');
+  await page.getByRole('button', { name: 'Quarantine', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason').fill('Contains a contract number');
+  await dialog.getByRole('button', { name: 'Quarantine', exact: true }).click();
+  await expect(page.getByText('1 memory quarantined — agents stop receiving it.')).toBeVisible();
+  await expect(row(page, 'Gripper torque limit')).toHaveCount(0);
+  expect(mock.calls).toContain('POST /api/memories/bulk');
+
+  await page.getByRole('tab', { name: /Quarantined/ }).click();
+  await expect(row(page, 'Gripper torque limit')).toContainText('quarantined');
+  await row(page, 'Gripper torque limit').getByRole('checkbox').check();
+  await row(page, 'Customer contract number').getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Release', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Release', exact: true }).click();
+  await expect(page.getByText('2 memories released — agents get them again.')).toBeVisible();
+  await expect(page.getByText('Nothing quarantined')).toBeVisible();
+  expect(mock.rows.find((r) => r.id === HELD)!.lifecycle).toBe('active');
+  expect(mock.rows.find((r) => r.id === LIVE)!.lifecycle).toBe('active');
+  expectClean(bff, errors);
+});
+
+test('a moderator asks a second moderator to remove a deleted memory for good', async ({ page }) => {
+  const mock = memoryBrowser('admin');
+  const bff = await mockBff(page, 'admin', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?tab=deleted');
+  const gone = row(page, /Content hidden/);
+  await expect(gone).toContainText('deleted');
+  // A deleted memory is not quarantined, released or deleted again.
+  await expect(page.getByRole('button', { name: 'Quarantine', exact: true })).toHaveCount(0);
+  await rowMenu(page, /Content hidden/);
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ask to remove for good…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('A second moderator decides in the review queue');
+  await expect(dialog.getByRole('button', { name: 'Send request' })).toBeDisabled();
+  await dialog.getByLabel('Reason (required)').fill('Leaked credential');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(page.getByText('Request sent — a second moderator decides in the review queue.')).toBeVisible();
+  await expect(gone).toContainText('You asked to remove it for good');
+  await rowMenu(page, /Content hidden/);
+  await expect(page.getByRole('button', { name: 'Ask to remove for good…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  expect(mock.calls).toContain(`POST /api/memory/${GONE}/hard-delete-request`);
+  expectClean(bff, errors);
+});
+
+test('an open request elsewhere is reported, not shown as a raw error', async ({ page }) => {
+  const mock = memoryBrowser('admin');
+  mock.conflictNext = true;
+  const bff = await mockBff(page, 'admin', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?tab=deleted');
+  await rowMenu(page, /Content hidden/);
+  await page.getByRole('button', { name: 'Ask to remove for good…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason (required)').fill('Leaked credential');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(dialog).toContainText('A request to remove this memory for good is already open.');
+  await expect(dialog).not.toContainText('request_id');
+  expectClean(bff, errors);
+});

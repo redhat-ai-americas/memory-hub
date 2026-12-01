@@ -3,8 +3,40 @@ import type { GraphEdge } from './graph';
 import type { BreakGlassGrant } from './incident';
 import type { Scope } from './session';
 
+/** Where a memory is in its life: live, held by a moderator, or soft-deleted. */
+export type MemoryLifecycle = 'active' | 'quarantined' | 'deleted';
+
+/**
+ * What this person may do with one memory, decided by Core
+ * (memoryhub_core.services.memory_views.capabilities) with the same checks the
+ * mutations repeat. A page offers an action only when it is true.
+ */
+export interface MemoryCapabilities {
+  write: boolean;
+  moderate: boolean;
+  delete?: boolean;
+  quarantine?: boolean;
+  /** Release from quarantine (bulk action `restore`). */
+  unquarantine?: boolean;
+  report_contradiction?: boolean;
+  /** The author asks a moderator to bring a removed memory back. */
+  request_restore?: boolean;
+  /** A moderator asks a second moderator to remove the memory for good. */
+  request_hard_delete?: boolean;
+  /** Scopes a promotion request may target. */
+  promote?: string[];
+}
+
+/** An open restore or hard-delete request on a memory; never who raised it, only whether it was you. */
+export interface PendingRequest {
+  kind: 'restore' | 'hard_delete';
+  mine: boolean;
+}
+
 export interface MemoryRow {
-  capabilities: { write: boolean; moderate: boolean };
+  capabilities: MemoryCapabilities;
+  lifecycle?: MemoryLifecycle;
+  pending_requests?: PendingRequest[];
   /** #671: authors (and project admins) may delete this row; moderation alone is not enough for shared memories. */
   can_delete?: boolean;
   id: string;
@@ -100,11 +132,39 @@ export interface NodeBrief {
   updated_at: string;
   redacted?: boolean;
   capabilities?: { write: boolean; moderate: boolean };
+  lifecycle?: MemoryLifecycle;
+}
+
+/** One version of a memory, reauthorized with the memory's own rule. */
+export interface MemoryVersionEntry {
+  id: string;
+  version: number;
+  is_current: boolean;
+  stub?: string;
+  content: string;
+  weight: number;
+  actor_id: string | null;
+  driver_id: string | null;
+  owner_id: string | null;
+  status?: string;
+  created_at: string;
+  deleted_at: string | null;
+  redacted?: boolean;
+}
+
+/** GET /api/memory/{id}/versions. */
+export interface MemoryVersionsPage {
+  versions: MemoryVersionEntry[];
+  total_versions: number;
+  has_more: boolean;
+  offset: number;
 }
 
 export interface MemoryContext {
   memory: NodeBrief & {
-    capabilities: { write: boolean; moderate: boolean };
+    capabilities: MemoryCapabilities;
+    pending_requests?: PendingRequest[];
+    entities?: EntityRef[];
   /** #671: authors (and project admins) may delete this row; moderation alone is not enough for shared memories. */
   can_delete?: boolean;
     content: string;
@@ -129,19 +189,9 @@ export interface MemoryContext {
     injection: 'full' | 'stub';
     full_content_threshold: number;
   };
-  versions: {
-    id: string;
-    version: number;
-    is_current: boolean;
-    content: string;
-    weight: number;
-    actor_id: string | null;
-    driver_id: string | null;
-    owner_id: string | null;
-    created_at: string;
-    deleted_at: string | null;
-  }[];
-  branches: { id: string; branch_type: string | null; content: string; actor_id: string | null; created_at: string }[];
+  versions: MemoryVersionEntry[];
+  total_versions?: number;
+  branches: { id: string; branch_type: string | null; stub?: string; content: string; actor_id: string | null; created_at: string; redacted?: boolean }[];
   relationships: {
     id: string;
     type: string;
@@ -194,31 +244,26 @@ export interface MemoryVersion {
   created_at: string;
 }
 
-export interface TimelineItem {
-  id: string;
-  stub: string;
-  scope: Scope;
-  scope_id: string | null;
-  owner_id: string;
-  weight: number;
-  version: number;
-  domains: string[];
-  created_at: string;
-  updated_at: string;
-  at: string;
-  redacted?: boolean;
+export type TimelineBucket = 'day' | 'week' | 'month';
+export type TimelineField = 'created' | 'updated';
+
+/** GET /api/memories/timeline: the browser's selection counted per period (UTC). */
+export interface TimelineResponse {
+  bucket: TimelineBucket;
+  field: TimelineField;
+  buckets: { start: string; count: number }[];
+  total: number;
+  /** More periods than the server returns; the oldest are left out. */
+  truncated: boolean;
 }
 
-export interface TimelineResponse {
-  items: TimelineItem[];
-  total: number;
-  truncated: boolean;
-  by: 'created' | 'updated';
-  days: number;
-  first: string | null;
-  now: string;
-  metadata_only: boolean;
-}
+/** Browse filters plus the period; `from` and `to` bound the periods (dates, UTC). */
+export type TimelineParams = Omit<BrowseParams, 'sort' | 'order' | 'page' | 'per_page'> & {
+  bucket?: TimelineBucket;
+  field?: TimelineField;
+  from?: string;
+  to?: string;
+};
 
 export interface MemorySource {
   linked: boolean;

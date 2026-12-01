@@ -1,9 +1,26 @@
-import type { BrowseParams, BrowseResponse, MemoryContext, MemoryRecord, MemoryVersion } from '@/types';
+import type {
+  BrowseParams,
+  BrowseResponse,
+  MemoryContext,
+  MemoryRecord,
+  MemoryVersion,
+  MemoryVersionsPage,
+  TimelineParams,
+  TimelineResponse,
+} from '@/types';
 import { BASE, del, enc, get, post, qs } from './http';
 
 /** Memories. */
 export const memoriesApi = {
   browse: (params: BrowseParams) => get<BrowseResponse>(`/memories/browse${qs(params as Record<string, unknown>)}`),
+  /** The browse selection counted per day, week or month; same filters as browse. */
+  timeline: (params: TimelineParams) => get<TimelineResponse>(`/memories/timeline${qs(params as Record<string, unknown>)}`),
+  /** Paged version chain with weight and writer per version, newest first. */
+  memoryVersions: (id: string, page: { offset?: number; limit?: number } = {}) =>
+    get<MemoryVersionsPage>(`/memory/${enc(id)}/versions${qs(page)}`),
+  /** A moderator asks a second moderator to remove a memory for good (409 when one is already open). */
+  requestHardDelete: (id: string, reason: string) =>
+    post<{ id: string; kind: 'hard_delete'; state: string }>(`/memory/${enc(id)}/hard-delete-request`, { reason }),
   memory: (id: string) => get<MemoryRecord>(`/memory/${enc(id)}`),
   memoryHistory: (id: string) => get<MemoryVersion[]>(`/memory/${enc(id)}/history`),
   /** Memory page: record, versions, branches, links, reports and similar memories, each checked for access. */
