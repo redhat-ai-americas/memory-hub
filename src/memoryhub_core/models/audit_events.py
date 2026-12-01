@@ -76,6 +76,7 @@ _EVENTS = (
     EventType("admin.hard_delete", MEMORY_OWNER, "Memory hard-deleted by an Admin"),
     # Knowledge-graph entities (dashboard)
     EventType("entity.renamed", ENTITY_OWNER, "Entity renamed"),
+    EventType("entity.updated", ENTITY_OWNER, "Entity details updated"),
     EventType("entity.merged", ENTITY_OWNER, "Entity merged"),
     # Projects
     EventType("project.created", ACTOR, "Project created"),
