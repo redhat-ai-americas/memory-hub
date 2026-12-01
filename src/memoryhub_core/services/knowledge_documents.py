@@ -16,7 +16,7 @@ from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.memory import create_memory
 
 MAX_BODY = 2_000_000
-TEXT_MIME = {"text/plain", "text/markdown", "text/x-markdown"}
+TEXT_MIME = {"text/plain", "text/markdown", "text/x-markdown", "text/csv", "application/json", "text/html"}
 
 
 def _validate_document(title: str, body: str, mime: str) -> None:
@@ -25,7 +25,7 @@ def _validate_document(title: str, body: str, mime: str) -> None:
     if not body.strip() or len(body.encode("utf-8")) > MAX_BODY:
         raise ValueError("Document text is required and must fit in 2 MB")
     if mime not in TEXT_MIME:
-        raise ValueError("Only plain text and Markdown documents are supported")
+        raise ValueError("Only text, Markdown, CSV, JSON and HTML documents are supported")
 
 
 def passages(body: str) -> list[dict]:
@@ -61,8 +61,8 @@ async def create_document(db: AsyncSession, access: Access, *, title: str, body:
     if access.principal.role != "user":
         raise PermissionError("Documents are available to people only")
     _validate_document(title, body, mime)
-    if project and project not in access.human_projects:
-        raise LookupError("Project not found")
+    if project and not await knowledge_queries.writable_project(db, access, project):
+        raise PermissionError("Project write access is required")
     doc = KnowledgeDocument(
         id=uuid.uuid4(), tenant_id=access.principal.tenant_id,
         owner_id=access.principal.username, project_id=project,
@@ -121,10 +121,10 @@ async def delete_document(db: AsyncSession, access: Access, document_id: uuid.UU
 def _link_status(body: str, node) -> str:
     metadata = node.metadata_ or {}
     start, end = metadata.get("document_start"), metadata.get("document_end")
-    content = node.content
-    if isinstance(start, int) and isinstance(end, int) and body[start:end] == content:
+    excerpt = metadata.get("document_excerpt", node.content)
+    if isinstance(start, int) and isinstance(end, int) and body[start:end] == excerpt:
         return "ok"
-    return "moved" if content in body else "changed"
+    return "moved" if excerpt in body else "changed"
 
 
 async def get_document(db: AsyncSession, access: Access, document_id: uuid.UUID) -> dict:
@@ -149,33 +149,38 @@ async def get_document(db: AsyncSession, access: Access, document_id: uuid.UUID)
 
 async def extract_memories(db: AsyncSession, access: Access, document_id: uuid.UUID, *,
                            spans: list[dict], scope: str, scope_id: str | None,
-                           weight: float, domains: list[str] | None,
+                           weight: float, domains: list[str] | None, version: int | None = None,
                            embedding: EmbeddingService) -> dict:
-    doc = await knowledge_queries.document(db, access, document_id)
+    doc = await knowledge_queries.document(db, access, document_id, lock=True)
     if doc is None:
         raise LookupError("Document not found")
     if doc.owner_id != access.principal.username:
         raise PermissionError("Only the document owner may extract memories")
+    if version is not None and version != doc.version:
+        raise ValueError("The document changed; reload before extracting memories")
     if (doc.project_id is None and (scope != "user" or scope_id is not None)) or (
         doc.project_id is not None and (scope != "project" or scope_id != doc.project_id)
     ):
         raise ValueError("Memory scope must match the document scope")
+    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+        raise PermissionError("Project write access is required")
     if not 0 <= weight <= 1:
         raise ValueError("Weight must be between zero and one")
     if len(spans) > 50:
         raise ValueError("At most 50 passages can be extracted at once")
-    tenant, owner, version, body = doc.tenant_id, doc.owner_id, doc.version, doc.body
+    tenant, owner, expected_version, body = doc.tenant_id, doc.owner_id, doc.version, doc.body
     created, failed = [], []
     for span in spans:
+        current = await knowledge_queries.document(db, access, document_id, lock=True)
+        if current is None or current.version != expected_version:
+            raise ValueError("The document changed during extraction")
         start, end = span.get("start"), span.get("end")
         if not isinstance(start, int) or not isinstance(end, int) or not (0 <= start < end <= len(body)):
             failed.append({"start": start or 0, "detail": "Invalid passage range"})
             continue
-        content = body[start:end]
-        if span.get("content") is not None and span["content"] != content:
-            failed.append({"start": start, "detail": "Passage no longer matches the document"})
-            continue
-        if not content.strip():
+        excerpt = body[start:end]
+        content = span.get("content") if span.get("content") is not None else excerpt
+        if not isinstance(content, str) or not content.strip():
             failed.append({"start": start, "detail": "Empty passage"})
             continue
 
@@ -183,7 +188,7 @@ async def extract_memories(db: AsyncSession, access: Access, document_id: uuid.U
             stage_event(session, actor_id=owner, tenant_id=tenant,
                         event_type="knowledge.memory_extracted", scope=scope,
                         owner_id=owner, memory_id=node.id,
-                        metadata={"document_id": str(document_id), "version": version})
+                        metadata={"document_id": str(document_id), "version": expected_version})
             stage_event(session, actor_id=owner, tenant_id=tenant,
                         event_type="memory.write", scope=scope, owner_id=owner,
                         memory_id=node.id, metadata={"source": "import"})
@@ -194,9 +199,10 @@ async def extract_memories(db: AsyncSession, access: Access, document_id: uuid.U
                     content=content, scope=scope, scope_id=scope_id,
                     owner_id=owner, actor_id=owner, driver_id=owner, weight=weight,
                     source="import", content_type="knowledge", domains=domains,
-                    metadata={"document_id": str(document_id), "document_version": version,
-                              "document_start": start, "document_end": end},
-                ), db, embedding, tenant_id=tenant, before_commit=audit_write,
+                    metadata={"document_id": str(document_id), "document_version": expected_version,
+                              "document_start": start, "document_end": end,
+                              "document_excerpt": excerpt},
+                ), db, embedding, tenant_id=tenant, before_commit=audit_write, commit_seed=False,
             )
             if memory is None:
                 await db.rollback()

@@ -6,7 +6,8 @@ import uuid
 import pytest
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.knowledge import KnowledgeDocument
-from sqlalchemy import select
+from memoryhub_core.models.project import ProjectMembership
+from sqlalchemy import select, update
 
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401
 
@@ -94,6 +95,46 @@ async def test_living_pages_include_only_readable_memories(env):
     assert (await http.get("/api/knowledge")).status_code == 403
 
 
+async def test_shared_knowledge_filters_before_counting(env):
+    http, act_as = env["http"], env["act_as"]
+    shared = await env["seed"]("Atlas torque reference", scope="project")
+    await env["seed"]("Alice's private torque note", scope="user", owner="alice", actor="alice")
+    await env["seed"]("Organization torque policy", scope="organizational", owner="admin")
+    all_rows = (await http.get("/api/knowledge/shared", params={"audience": "all", "q": "torque"})).json()
+    assert all_rows["total"] == 2
+    assert str(shared.id) in {row["id"] for row in all_rows["items"]}
+    assert all(row["scope"] != "user" for row in all_rows["items"])
+    act_as("dana")
+    other = (await http.get("/api/knowledge/shared", params={"audience": "all", "q": "torque"})).json()
+    assert other["total"] == 1 and other["items"][0]["scope"] == "organizational"
+    act_as("admin", "admin")
+    assert (await http.get("/api/knowledge/shared")).status_code == 403
+
+
+async def test_document_extracts_edited_passage_and_rejects_stale_version(env):
+    http = env["http"]
+    created = await http.post("/api/documents", json={
+        "title": "Atlas checklist", "body": "# Calibration\nSet torque to 17 Nm", "mime": "text/markdown",
+    })
+    assert created.status_code == 201, created.text
+    doc_id = created.json()["id"]
+    detail = (await http.get(f"/api/documents/{doc_id}")).json()
+    passage = detail["passages"][1]
+    extracted = await http.post(f"/api/documents/{doc_id}/memories", json={
+        "version": 1, "spans": [{"start": passage["start"], "end": passage["end"],
+                                 "content": "Torque is 17 Nm"}],
+        "scope": "user", "weight": 0.7,
+    })
+    assert extracted.status_code == 200, extracted.text
+    memory_id = extracted.json()["created"][0]
+    assert (await http.get(f"/api/memory/{memory_id}/source")).json()["status"] == "ok"
+    assert (await http.put(f"/api/documents/{doc_id}", json={"body": "Set torque to 17 Nm"})).status_code == 200
+    stale = await http.post(f"/api/documents/{doc_id}/memories", json={
+        "version": 1, "spans": [{"start": 0, "end": 5}], "scope": "user", "weight": 0.7,
+    })
+    assert stale.status_code == 422
+
+
 async def test_document_audit_failure_rolls_back_creation(env, monkeypatch):
     from memoryhub_core.services import knowledge_documents
 
@@ -109,3 +150,20 @@ async def test_document_audit_failure_rolls_back_creation(env, monkeypatch):
             KnowledgeDocument.title == "Will fail",
         ))).scalars().all()
         assert rows == []
+
+
+async def test_project_viewer_cannot_publish_documents_or_packs(env):
+    async with env["sessions"]() as db:
+        await db.execute(update(ProjectMembership).where(
+            ProjectMembership.project_id == "atlas-p", ProjectMembership.user_id == "alice",
+        ).values(role="viewer"))
+        await db.commit()
+    http = env["http"]
+    created = await http.post("/api/documents", json={
+        "title": "No write", "body": "Not published", "project": "atlas-p",
+    })
+    assert created.status_code == 403
+    pack = await http.post("/api/context-packs", json={
+        "name": "No sharing", "visibility": "project", "project": "atlas-p",
+    })
+    assert pack.status_code == 403

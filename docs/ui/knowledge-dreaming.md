@@ -9,7 +9,9 @@ cannot read a person's Labs data.
 ## Knowledge
 
 - Documents store text or Markdown, versions, and passage offsets. Extraction
-  calls the ordinary Core memory write path, including curation and provenance.
+  also accepts CSV, JSON and HTML text. Extraction calls the ordinary Core
+  memory write path, including curation and provenance. An edited fact retains
+  the original passage excerpt for source-change detection.
 - Context packs store pinned memory IDs and saved search definitions. Rendering
   rechecks every result with the viewer's current grants, then applies the
   token budget. An agent attachment records the intended consumer; it does not
@@ -17,6 +19,8 @@ cannot read a person's Labs data.
 - Living pages are assembled from current, readable memories on each request.
   Their facts cite source memories. Changes to access take effect at the next
   read, without a separately maintained page index.
+- Shared knowledge is a filtered view over readable project, organizational
+  and campaign memories. Personal memories are excluded before counting.
 
 ## Dreaming
 
@@ -30,6 +34,7 @@ cannot read a person's Labs data.
 - Dismissal writes only the decision. Acceptance rechecks current visibility
   and write permission; links, versions and consolidated memories use the
   existing Core mutation services. The decision and audit event share the
-  mutation transaction. Consolidated memories pass through normal curation.
+  mutation transaction. Consolidated memories pass through normal curation;
+  an edited summary is submitted as part of the decision so it is written once.
 - The tenant's compaction policy limits automatic actions to explicitly enabled
   safe kinds. Contradiction resolution remains in its own review workflow.

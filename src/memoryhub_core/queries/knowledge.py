@@ -9,12 +9,25 @@ from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.knowledge import ContextPack, KnowledgeDocument
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.models.project import Project, ProjectMembership
 
 
 def _user(access: Access) -> str:
     if access.principal.role != "user":
         raise PermissionError("Knowledge is available to people only")
     return access.principal.username
+
+
+async def writable_project(db: AsyncSession, access: Access, project_id: str) -> bool:
+    _user(access)
+    if project_id not in access.human_projects:
+        return False
+    stmt = select(ProjectMembership.role).join(Project, Project.name == ProjectMembership.project_id).where(
+        Project.tenant_id == access.principal.tenant_id,
+        ProjectMembership.project_id == project_id,
+        ProjectMembership.user_id == access.principal.username,
+    ).with_for_update(of=Project)
+    return (await db.execute(stmt)).scalar_one_or_none() in {"owner", "admin", "member"}
 
 
 async def documents(db: AsyncSession, access: Access):
@@ -116,6 +129,29 @@ async def dream_memories(db: AsyncSession, access: Access, *, limit: int = 501):
         .limit(limit)
     )
     return (await db.execute(stmt)).scalars().all()
+
+
+async def shared_memories(db: AsyncSession, access: Access, *, text: str = "", scope: str = "",
+                          audience: str = "mine", sort: str = "updated"):
+    _user(access)
+    filters = [
+        access.clause(MemoryNode), MemoryNode.scope.in_(("project", "organizational", "campaign")),
+        MemoryNode.is_current.is_(True), MemoryNode.deleted_at.is_(None),
+        MemoryNode.parent_id.is_(None),
+    ]
+    if scope:
+        filters.append(MemoryNode.scope == scope)
+    if audience == "mine":
+        filters.append(MemoryNode.owner_id.in_(access.identities))
+    if text:
+        filters.append(or_(MemoryNode.stub.ilike(f"%{text}%"), MemoryNode.content.ilike(f"%{text}%")))
+    stmt = select(MemoryNode, func.count().over()).where(*filters)
+    if sort == "title":
+        stmt = stmt.order_by(MemoryNode.stub, MemoryNode.id)
+    else:
+        stmt = stmt.order_by(MemoryNode.updated_at.desc(), MemoryNode.id)
+    rows = (await db.execute(stmt.limit(200))).all()
+    return [node for node, _total in rows], rows[0][1] if rows else 0
 
 
 async def open_questions(db: AsyncSession, access: Access, ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:

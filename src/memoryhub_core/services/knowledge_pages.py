@@ -72,3 +72,28 @@ async def index(db: AsyncSession, access: Access) -> list[dict]:
             "sections": [section["title"] for section in data["sections"]],
         })
     return result
+
+
+async def shared(db: AsyncSession, access: Access, *, q: str = "", scope: str = "",
+                 audience: str = "mine", sort: str = "updated") -> dict:
+    if scope not in ("", "project", "organizational", "campaign"):
+        raise ValueError("Unsupported shared scope")
+    if audience not in ("mine", "all") or sort not in ("updated", "title"):
+        raise ValueError("Invalid shared knowledge filter")
+    rows, total = await knowledge_queries.shared_memories(
+        db, access, text=q, scope=scope, audience=audience, sort=sort,
+    )
+    return {"total": total, "items": [
+        {
+            "id": str(node.id), "memory_id": str(node.id), "title": node.stub,
+            "subtitle": None, "scope": node.scope, "scope_id": node.scope_id,
+            "scope_label": node.scope_id if node.scope in ("project", "campaign") else "Organization",
+            "source": node.source or "unknown", "version": node.version,
+            "audience": (f"Project {node.scope_id}" if node.scope == "project"
+                         else "Organization" if node.scope == "organizational"
+                         else f"Campaign {node.scope_id or node.owner_id}"),
+            "relevant_until": node.relevant_until.isoformat() if node.relevant_until else None,
+            "updated_at": node.updated_at.isoformat(),
+        }
+        for node in rows
+    ]}

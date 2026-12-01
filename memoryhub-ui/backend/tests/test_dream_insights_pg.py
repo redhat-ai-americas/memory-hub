@@ -102,7 +102,7 @@ async def test_theme_acceptance_uses_normal_curation_and_keeps_provenance(dreams
     assert created.status_code == 200, created.text
     theme = next(item for item in created.json()["insights"] if item["kind"] == "themes")
     decided = await http.post(f'/api/dreams/{created.json()["id"]}/insights/{theme["id"]}',
-                              json={"decision": "accept"})
+                              json={"decision": "accept", "content": "Atlas calibration summary"})
     assert decided.status_code == 200, decided.text
     assert decided.json()["status"] == "accepted" and decided.json()["result"]
     async with dreams_env["sessions"]() as db:
@@ -110,6 +110,7 @@ async def test_theme_acceptance_uses_normal_curation_and_keeps_provenance(dreams
             MemoryNode.id == decided.json()["result"],
         ))).scalar_one()
         assert node.scope == "user" and node.source == "dreaming"
+        assert node.content == "Atlas calibration summary"
         assert len(node.metadata_["source_memory_ids"]) == 3
 
 
