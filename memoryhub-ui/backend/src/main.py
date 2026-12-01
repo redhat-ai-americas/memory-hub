@@ -24,6 +24,7 @@ from src.memory_context import router as context_router
 from src.projects_teams_adapter import router as projects_teams_router
 from src.requests_adapter import router as requests_router
 from src.review_adapter import router as review_router
+from src.prefs_adapter import router as prefs_router
 from src.routes import router
 from src.search_adapter import router as search_router
 
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(accounts_router)
     app.include_router(audit_router)
     app.include_router(connection_router)
+    app.include_router(prefs_router)
 
     # Serve the compiled frontend if dist/ exists (single-container deployment)
     if FRONTEND_DIST.is_dir():

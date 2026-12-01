@@ -11,6 +11,7 @@ import yaml
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.app import mcp
 from src.core.authz import (
     PROJECT_ISOLATION_ENABLED,
@@ -48,6 +49,7 @@ from memoryhub_core.services.memory import read_memory as read_memory_service
 from memoryhub_core.services.project import ensure_project_membership
 from memoryhub_core.services.push_broadcast import build_uri_only_notification
 from memoryhub_core.services.role import get_roles_for_user
+from memoryhub_core.services.user_prefs import BUILTIN_TENANT, defaults_for, never_store_hit, prefs_for_identity
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +161,13 @@ async def _get_cache_impact(tenant_id: str, owner_id: str) -> dict:
         return {"compiled_count": None, "will_recompile": True}
 
 
+async def _person_prefs(session, tenant_id: str, identity: str) -> tuple[str, dict]:
+    """``(person, preferences)`` for the identity writing; built-in defaults without a database."""
+    if not isinstance(session, AsyncSession):  # lightweight test and dry-run doubles
+        return identity, defaults_for(BUILTIN_TENANT)
+    return await prefs_for_identity(session, tenant_id, identity)
+
+
 @mcp.tool(
     annotations={
         "readOnlyHint": False,
@@ -172,17 +181,17 @@ async def write_memory(
         Field(description="The memory text. Should be clear and self-contained."),
     ],
     scope: Annotated[
-        str,
+        str | None,
         Field(
-            default="user",
             description=(
                 "One of: user, project, campaign, role, organizational, enterprise. "
-                "Defaults to 'user' -- most agent-created memories are user-scoped. "
+                "Omit to use the person's default scope (user unless changed in "
+                "Preferences & privacy). "
                 "For campaign scope, set owner_id to the campaign UUID and "
                 "provide project_id for enrollment verification."
             ),
         ),
-    ] = "user",
+    ] = None,
     owner_id: Annotated[
         str | None,
         Field(
@@ -194,14 +203,16 @@ async def write_memory(
         ),
     ] = None,
     weight: Annotated[
-        float,
+        float | None,
         Field(
             description=(
                 "Injection priority from 0.0 to 1.0. High-weight (0.8-1.0) "
-                "memories get full content injected. Default 0.7."
+                "memories get full content injected. Omit to use the default "
+                "weight of the person the agent acts for (0.7 unless they or "
+                "their tenant set another)."
             ),
         ),
-    ] = 0.7,
+    ] = None,
     parent_id: Annotated[
         str | None,
         Field(
@@ -395,6 +406,18 @@ async def write_memory(
     actor_id = claims["sub"]
     resolved_driver = resolve_driver_id(driver_id, claims)
 
+    # Resolve an omitted scope before any project, campaign or branch checks.
+    # An explicit scope always wins. Reuse this preference snapshot for the
+    # default weight and never-store policy later in the write.
+    early_prefs = None
+    if scope is None:
+        prefs_session, prefs_gen = await get_db_session()
+        try:
+            early_prefs = await _person_prefs(prefs_session, write_tenant_id, actor_id)
+        finally:
+            await release_db_session(prefs_gen)
+        scope = early_prefs[1]["write"]["default_scope"]
+
     # A branch inherits the parent object's security boundary. Check it
     # before project auto-enrollment or any other write-side effect.
     if parent_id is not None and branch_type is not None:
@@ -506,6 +529,21 @@ async def write_memory(
         finally:
             await release_db_session(gen_for_roles)
 
+    # Validate branch_type / parent_id pairing in both directions:
+    # - parent_id without branch_type: branch with no kind label
+    # - branch_type without parent_id: orphan branch with no parent to attach to
+    if parent_id is not None and branch_type is None:
+        raise ToolError(
+            "branch_type is required when parent_id is set. "
+            "Common types: rationale, provenance, description, evidence."
+        )
+    if branch_type is not None and parent_id is None:
+        raise ToolError(
+            "parent_id is required when branch_type is set. "
+            "A branch must attach to a parent memory; omit branch_type "
+            "to create a root-level memory instead."
+        )
+
     # Acquire DB session early so it's available for audit events
     session = None
     gen = None
@@ -534,6 +572,30 @@ async def write_memory(
                 f"Not authorized to write {scope}-scope memory for owner '{owner_id}'."
             )
 
+        # The preferences of the person this agent acts for (dashboard
+        # Preferences & privacy): their default weight, and what they asked
+        # never to be stored. A refusal is audited as a denied write.
+        _, prefs = early_prefs or await _person_prefs(session, write_tenant_id, actor_id)
+        if weight is None:
+            weight = float(prefs["write"]["default_weight"])
+        if never_store_hit(content, prefs) is not None:
+            await record_audit_event(
+                event_type="memory.write",
+                actor_id=actor_id,
+                driver_id=resolved_driver,
+                scope=scope,
+                owner_id=owner_id,
+                memory_id=None,
+                decision="denied",
+                tenant_id=write_tenant_id,
+                session=session,
+                metadata={"blocked_by": "user_preferences", "rule": "never_store"},
+            )
+            raise ToolError(
+                "Not stored: this content matches an exclusion in the owner's "
+                "Preferences & privacy settings."
+            )
+
         await record_audit_event(
             event_type="memory.write",
             actor_id=actor_id,
@@ -545,21 +607,6 @@ async def write_memory(
             tenant_id=write_tenant_id,
             session=session,
         )
-
-        # Validate branch_type / parent_id pairing in both directions:
-        # - parent_id without branch_type: branch with no kind label
-        # - branch_type without parent_id: orphan branch with no parent to attach to
-        if parent_id is not None and branch_type is None:
-            raise ToolError(
-                "branch_type is required when parent_id is set. "
-                "Common types: rationale, provenance, description, evidence."
-            )
-        if branch_type is not None and parent_id is None:
-            raise ToolError(
-                "parent_id is required when branch_type is set. "
-                "A branch must attach to a parent memory; omit branch_type "
-                "to create a root-level memory instead."
-            )
 
         # Parse parent_id to UUID if provided
         parsed_parent_id: uuid.UUID | None = None

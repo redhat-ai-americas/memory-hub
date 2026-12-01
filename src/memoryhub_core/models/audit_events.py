@@ -55,6 +55,7 @@ DOMAIN_LABELS = {
     "retrieval": "Retrieval checks",
     "access": "Dashboard access",
     "connection": "Connection checks",
+    "settings": "Settings",
 }
 
 _EVENTS = (
@@ -142,6 +143,9 @@ _EVENTS = (
     EventType("retrieval.check_updated", ACTOR, "Retrieval check updated"),
     EventType("retrieval.check_deleted", ACTOR, "Retrieval check deleted"),
     EventType("retrieval.check_run", ACTOR, "Retrieval checks run"),
+    # Preferences and tenant settings (dashboard)
+    EventType("settings.preferences_changed", ACTOR, "Preferences changed"),
+    EventType("settings.tenant_changed", ACTOR, "Tenant settings changed"),
 )
 
 EVENT_TYPES: dict[str, EventType] = {event.name: event for event in _EVENTS}
