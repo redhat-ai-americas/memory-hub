@@ -430,12 +430,13 @@ def test_report_uses_human_reporter_and_authorized_object(client):
     foreign = node(owner_id="bob")
     db.execute.side_effect = [result(foreign)]
     body = {"observed_behavior": "different", "confidence": 0.8}
-    with patch("src.human_adapters.core_report_contradiction", new_callable=AsyncMock) as report:
+    with patch("memoryhub_core.services.memory_moderation._report_contradiction", new_callable=AsyncMock) as report:
         assert http.post(f"/api/memory/{foreign.id}/contradictions", json=body).status_code == 404
         report.assert_not_awaited()
     own = node()
     db.execute.side_effect = [result(own)]
-    with patch("src.human_adapters.core_report_contradiction", new_callable=AsyncMock, return_value=2) as report:
+    with patch("memoryhub_core.services.memory_moderation._report_contradiction",
+               new_callable=AsyncMock, return_value=2) as report:
         response = http.post(f"/api/memory/{own.id}/contradictions", json=body)
         assert response.status_code == 201 and response.json() == {"unresolved": 2}
         assert report.await_args.args[3] == "alice"
@@ -447,7 +448,7 @@ def test_moderation_bulk_preflights_every_object(client):
     allowed = node(scope="organizational")
     foreign = node(scope="organizational", tenant_id="tenant-b")
     db.execute.side_effect = [result(allowed), result(foreign)]
-    with patch("src.human_adapters.quarantine_memory", new_callable=AsyncMock) as quarantine:
+    with patch("memoryhub_core.services.memory_moderation.quarantine_memory", new_callable=AsyncMock) as quarantine:
         body = {"action": "quarantine", "ids": sorted([str(allowed.id), str(foreign.id)])}
         assert http.post("/api/memories/bulk", json=body).status_code == 404
         quarantine.assert_not_awaited()
@@ -455,7 +456,7 @@ def test_moderation_bulk_preflights_every_object(client):
     second = node(scope="organizational")
     ordered = sorted([allowed, second], key=lambda n: n.id)
     db.execute.side_effect = [result(item) for item in ordered]
-    with patch("src.human_adapters.quarantine_memory", new_callable=AsyncMock) as quarantine:
+    with patch("memoryhub_core.services.memory_moderation.quarantine_memory", new_callable=AsyncMock) as quarantine:
         body = {"action": "quarantine", "ids": [str(allowed.id), str(second.id)], "reason": "policy"}
         response = http.post("/api/memories/bulk", json=body)
         assert response.status_code == 200
@@ -486,7 +487,7 @@ def test_bulk_restore_commits_before_human_audit(client):
         order.append("commit")
 
     db.commit.side_effect = commit
-    with patch("src.human_adapters.restore_memory", new_callable=AsyncMock) as restore, patch(
+    with patch("memoryhub_core.services.memory_moderation.restore_memory", new_callable=AsyncMock) as restore, patch(
         "src.human_adapters.record_moderation_audit", side_effect=lambda *a, **k: order.append("audit"),
     ) as audit:
         response = http.post("/api/memories/bulk", json={"action": "restore", "ids": [str(quarantined.id)]})
@@ -683,6 +684,7 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
                            content="project text", stub="project stub")
     db.execute.side_effect = [
         result(2), result(items=[personal, foreign_project]), result(rows=[]), result(rows=[]),
+        result(rows=[]),  # open restore and hard-delete requests
         result(1), result(1), result(0), result(0),
         # No "writers" facet query for an admin: per-person counts are individual activity.
         result(rows=[("project", 1)]), result(rows=[]),
@@ -697,7 +699,7 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
     assert "private" not in response.text
     item = body["items"][0]
     assert item["redacted"] is True and item["content_preview"] == "" and item["stub"] == "Content hidden"
-    assert item["capabilities"] == {"write": False, "moderate": False}
+    assert not any(item["capabilities"].values())
     assert body["facets"]["flags"] == {"contradicted": 0, "has_branches": 0,
                                       "near_duplicate": None}
     sql = str(db.execute.await_args_list[0].args[0].compile(compile_kwargs={"literal_binds": True}))

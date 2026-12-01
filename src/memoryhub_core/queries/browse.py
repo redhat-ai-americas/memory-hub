@@ -180,7 +180,9 @@ async def browse_facets(db: AsyncSession, access: Access):
             .select_from(MemoryNode)
             .where(
                 *base,
-                MemoryNode.deleted_at.is_(None),
+                # The same content predicate as the "contradicted" filter, so
+                # the facet count equals the filtered total.
+                access.live_content_clause(),
                 has_contradictions(tenant),
             )
         )
