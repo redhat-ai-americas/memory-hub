@@ -23,7 +23,7 @@ const SCREENS: Record<Role, [string, string, string][]> = {
     ['Projects', 'projects', 'Projects'],
     ['Content moderation', 'memories', 'Content moderation'],
     ['Review queue', 'review', 'Review queue'],
-    ['Curation rules', 'curation', 'Curation rules'],
+    ['Curation rules', 'curation', 'Curation & compaction'],
   ],
 };
 
@@ -99,7 +99,7 @@ for (const role of ['user', 'admin'] as const) {
       await page.goto('/#/curation?rule=rule-org');
       await expect(page.getByText(/earlier version kept for audit/)).toBeVisible();
       await expect(page.getByText('Version history')).toHaveCount(0);
-      await expect(page.getByText('Test on sample')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Test on sample' })).toBeVisible();
       expect(bff.calls.some((c) => c.endsWith('/history'))).toBe(false);
       expectClean(bff, errors);
     });

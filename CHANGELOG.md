@@ -366,6 +366,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   moderator's request to remove a memory for good are offered from each
   row's capabilities. Lifecycle state, request badges, capability checks and
   the moderation dialogs live in `components/memory.tsx` for the memory page.
+- My curation rules shows seven-day hit counts and tests regex drafts on
+  samples. Admin curation runs a background batch scan and edits the live
+  tenant Dreaming and compaction policy (#722, #731).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
