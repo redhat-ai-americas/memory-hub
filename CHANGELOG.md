@@ -406,6 +406,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   a cut-off funnel and explain, token budget stubs, embedding and reranker
   health, the keyword fallback notice and the equivalent MCP and SDK calls
   from the BFF (#714).
+- Projects & teams pages on the project, team and campaign API: owner,
+  project manager, contributor and viewer roles, quota and memory policy,
+  per-project stats counting only your own writes, archive, unarchive and
+  confirmed delete, campaign enrollment, team links, and teams with leads;
+  people join and leave open projects and teams (#720, #728).
 
 
 - BFF walker, dashboard views, memory inspector.

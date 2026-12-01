@@ -43,11 +43,6 @@ export const BFF_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/memory\/[^/]+\/versions$/],
   ['GET', /^\/api\/nav-counts$/],
   ['GET', /^\/api\/nav-features$/],
-  ['GET', /^\/api\/projects$/],
-  ['POST', /^\/api\/projects$/],
-  ['GET', /^\/api\/projects\/[^/]+$/],
-  ['POST', /^\/api\/projects\/[^/]+\/members$/],
-  ['DELETE', /^\/api\/projects\/[^/]+\/members\/[^/]+$/],
   ['GET', /^\/api\/public-config$/],
   ['POST', /^\/api\/relationships$/],
   ['GET', /^\/api\/rules$/],
@@ -196,20 +191,6 @@ const rule = (id: string, layer: string, owner: string | null) => ({
   created_at: now,
   updated_at: now,
 });
-
-const projectRow = {
-  name: 'atlas-planner',
-  description: 'Motion planning for the Atlas arm',
-  invite_only: true,
-  created_at: now,
-  created_by: 'dosei',
-  memories: 640,
-  last_write: now,
-  members: 3,
-  campaigns: [],
-  my_role: 'admin',
-  owner: 'dosei',
-};
 
 const brief = (id: string, stub: string) => ({
   id,
@@ -417,23 +398,6 @@ function respond(role: Role, method: string, path: string, url: URL, body: unkno
       memories: [{ id: memoryId, stub: 'Gripper torque limit is 11.5 N·m', scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', weight: 0.8, version: 2, created_at: now, updated_at: now }],
     };
   }
-  if (path === '/api/projects' && method === 'GET') return { items: [projectRow], total: 1, viewer: me(role).username, can_create: !user, can_delete: false };
-  if (path === '/api/projects' && method === 'POST') return { name: (body as { name: string }).name };
-  if (/\/api\/projects\/[^/]+\/members/.test(path)) return method === 'DELETE' ? null : { ok: true };
-  if (path.startsWith('/api/projects/'))
-    return {
-      ...projectRow,
-      my_role: user ? 'member' : 'admin',
-      can_manage: !user,
-      can_delete: false,
-      members_list: [
-        { user_id: 'dosei', role: 'admin', joined_at: now },
-        { user_id: 'mchen', role: 'member', joined_at: now },
-        { user_id: 'claude-code-mchen', role: 'member', joined_at: now },
-      ],
-      focus_history: [{ focus: 'release', count: 3 }],
-      focus_available: true,
-    };
   if (path === '/api/users')
     return [
       { name: 'claude-code (Maya)', owner_id: 'claude-code-mchen', identity_type: 'user', memory_count: 12, last_active: now },

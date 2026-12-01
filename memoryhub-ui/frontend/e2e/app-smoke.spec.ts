@@ -272,8 +272,7 @@ test('admin: resolves a contradiction and adds a project member', async ({ page 
   expect(bff.calls).toContain(`PATCH /api/contradictions/${reportId}`);
   expect(bff.calls).toContain(`GET /api/memory/${memoryId}/context`);
   await page.goto('/#/projects');
-  await page.getByRole('button', { name: '+ Add member' }).click();
+  await page.getByRole('button', { name: 'Add member' }).click();
   await expect(page.getByRole('dialog')).toContainText('Add members to atlas-planner');
-  await expect(page.getByText('Teams')).toHaveCount(0);
   expectClean(bff, errors);
 });
