@@ -2115,6 +2115,9 @@ async def get_memory_history(
             stub=n.stub,
             content=n.content,
             expires_at=n.expires_at,
+            weight=n.weight,
+            actor_id=n.actor_id,
+            driver_id=n.driver_id,
         )
         for n in chain_nodes
     ]
