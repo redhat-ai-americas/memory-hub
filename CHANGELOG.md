@@ -135,6 +135,12 @@ OpenShift; not published as a package.
 - `search_memory` records a `memory.served` audit event for every memory it
   returns (rank, full or stub), and its audit events now persist. Denied
   audit events persist even when the tool's transaction rolls back.
+- `write_memory` applies the preferences of the person the agent acts for:
+  omitted `scope` and `weight` use their defaults (`user` and 0.7 unless they
+  or their tenant set another), and a write about a topic they asked never to store,
+  or with personal data when they excluded it, is refused and audited as a
+  denied `memory.write`. Parameter checks on `parent_id` and `branch_type`
+  now run before the write is audited.
 
 - FastMCP 3 server exposing the 13 MemoryHub tools over streamable-HTTP.
 
@@ -205,6 +211,20 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 - Audit read models in `queries/audit.py`: memory access log, agent usage with
   one definition of "used", usage summaries, a person's reads and activity.
   `Access.can_view_access_log` limits the log to authors and project admins.
+- Per-person preferences and tenant defaults (`models/user_prefs.py`,
+  `services/user_prefs.py`, migration `035_user_preferences`): write
+  defaults, never-store choices, a versioned memory-behavior profile, the
+  Dreaming opt-out and onboarding state, read by the dashboard, MCP and
+  Dreaming through one function. Changes are audited
+  (`settings.preferences_changed`, `settings.tenant_changed`) in the same
+  transaction. Dreaming skips the conversations of people who turned it off.
+- Notification feed (`queries/notifications.py`) read from audit events: a
+  request decision (and, by tenant policy, a reviewer's read), a
+  contradiction on the person's memory, an incident action on it, and an
+  Admin's change to their agent. No notification rows are written.
+- `queries.memories.personal_export`: a person's own personal memories only.
+  The JSONL response marks object-store content as truncated until the BFF
+  can retrieve the full object.
 
 - **Fixed (#553)**: `find_related` wrote each neighbor's stub to the opposite end of the edge, so `RelationshipRead.source_stub` and `target_stub` were inverted in the returned paths. Pre-existing; only observable once #553 began returning these edges through the API.
 - **Procedural retrieval (#553)**: `find_related` requires `tenant_id` and applies it in SQL on the start node, every edge, and every neighbor. Each result hop carries direction and role. `resolve_procedure_entry` uses `metadata_.procedure.entry_step_id` when it names a live in-tenant step, and otherwise the single step with no incoming `precedes` edge.
@@ -322,6 +342,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   code writes an event type that is not listed. Admin actions on a person's
   agent (owner change, suspend, resume, key revoked) appear in that person's
   activity.
+- Preferences, tenant settings and notifications: `GET/PATCH /api/me/prefs`,
+  `GET /api/me/export` (personal memories, JSONL), `GET /api/notifications`,
+  `POST /api/notifications/read` and `GET/PATCH /api/admin/settings` (#723, #734).
 
 
 - BFF walker, dashboard views, memory inspector.
