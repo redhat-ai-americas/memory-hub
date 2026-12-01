@@ -12,10 +12,12 @@ infrastructure issues never block memory operations.
 import logging
 import uuid
 
-from sqlalchemy import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.audit_events import SERVED_EVENT
+from memoryhub_core.models.memory import MemoryNode
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +40,10 @@ async def record_event(
     The audit event participates in the caller's transaction — if the
     caller's transaction rolls back, the audit event rolls back too.
 
-    Transaction semantics for denied events (v1 limitation):
-    When a tool raises ToolError after a denied audit INSERT, the session
-    context manager rolls back the uncommitted INSERT along with the rest
-    of the transaction. Denied events therefore reach the JSON log (via the
-    stub in _audit_helpers.py) but are NOT guaranteed to reach PostgreSQL.
-    Allowed events are safe because they commit alongside the main operation.
-    A future hardening pass can use savepoints to commit denied audit events
-    independently of the outer transaction.
+    Denied events are committed on their own, in a separate session on the
+    same engine: the tool raises right after a denial and its transaction is
+    rolled back, which would otherwise drop the event. Allowed events commit
+    with the operation they describe.
 
     Args:
         session: SQLAlchemy async session (shared with the operation being audited)
@@ -89,6 +87,11 @@ async def record_event(
             event_metadata=metadata,
             tenant_id=tenant_id,
         )
+        if decision == "denied" and isinstance(session.bind, AsyncEngine):
+            async with AsyncSession(session.bind) as own:
+                await own.execute(stmt)
+                await own.commit()
+            return
         await session.execute(stmt)
         # NOTE: We do not commit here — the caller manages the transaction.
         # This ensures the audit event participates in the same transaction
@@ -120,3 +123,34 @@ def stage_event(session, *, actor_id: str, tenant_id: str, event_type: str,
         scope=scope, owner_id=owner_id, memory_id=memory_id, decision="allowed",
         event_metadata=metadata, tenant_id=tenant_id,
     ))
+
+
+async def record_served(session: AsyncSession, *, actor_id: str, driver_id: str, tenant_id: str,
+                        served: list[tuple[uuid.UUID | str, str]], query_id: str | None = None) -> None:
+    """One ``memory.served`` event per memory an agent was given by search.
+
+    ``served`` is ``(memory_id, delivery)`` in rank order, delivery "full" or
+    "stub". The usage read model (``queries.audit``) compares these with the
+    agent's later reads to tell which memories it used. Participates in the
+    caller's transaction; a failure is logged and never blocks the search.
+    """
+    if not served:
+        return
+    try:
+        ids = [uuid.UUID(str(memory_id)) for memory_id, _ in served]
+        owners = {row.id: row for row in (await session.execute(
+            select(MemoryNode.id, MemoryNode.scope, MemoryNode.owner_id)
+            .where(MemoryNode.id.in_(ids), MemoryNode.tenant_id == tenant_id)
+        )).all()}
+        rows = [
+            {"event_type": SERVED_EVENT, "actor_id": actor_id, "driver_id": driver_id,
+             "scope": owners[memory_id].scope, "owner_id": owners[memory_id].owner_id,
+             "memory_id": memory_id, "decision": "allowed", "tenant_id": tenant_id,
+             "event_metadata": {"delivery": delivery, "rank": rank, "query_id": query_id}}
+            for rank, (memory_id, (_, delivery)) in enumerate(zip(ids, served, strict=True), start=1)
+            if memory_id in owners
+        ]
+        if rows:
+            await session.execute(insert(AuditLog), rows)
+    except Exception as exc:  # noqa: BLE001 - audit never blocks a search
+        logger.error("memory.served audit failed for actor_id=%s: %s", actor_id, exc, exc_info=True)

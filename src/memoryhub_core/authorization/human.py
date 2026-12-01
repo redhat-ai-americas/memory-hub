@@ -298,6 +298,18 @@ class Access:
         per-person filters, which would show who works when and how much (#667)."""
         return self.principal.role != "admin"
 
+    def can_view_access_log(self, node: MemoryNode) -> bool:
+        """Who read or used this memory, with names and times.
+
+        The log shows colleagues' and agents' activity, so it is limited to the
+        memory's author and, for a project memory, the project's admins. Other
+        readers get counts only. Admins get no per-person activity (#667).
+        """
+        if not self.sees_individual_activity or not self.can_read(node):
+            return False
+        authored = node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities
+        return authored or (node.scope == "project" and node.scope_id in self.human_project_admins)
+
     def visible_identity(self, identity: str | None) -> str | None:
         """Keep writer attribution out of administrator memory projections."""
         return identity if self.sees_individual_activity else None
