@@ -51,6 +51,7 @@ DOMAIN_LABELS = {
     "request": "Requests",
     "identity": "Agents & keys",
     "entity": "Entities",
+    "retrieval": "Retrieval checks",
 }
 
 _EVENTS = (
@@ -116,6 +117,11 @@ _EVENTS = (
     EventType("identity.resumed", AGENT_PERSON, "Agent resumed"),
     EventType("identity.key_issued", AGENT_PERSON, "API key issued"),
     EventType("identity.key_revoked", AGENT_PERSON, "API key revoked"),
+    # Saved retrieval checks and their runs
+    EventType("retrieval.check_saved", ACTOR, "Retrieval check saved"),
+    EventType("retrieval.check_updated", ACTOR, "Retrieval check updated"),
+    EventType("retrieval.check_deleted", ACTOR, "Retrieval check deleted"),
+    EventType("retrieval.check_run", ACTOR, "Retrieval checks run"),
 )
 
 EVENT_TYPES: dict[str, EventType] = {event.name: event for event in _EVENTS}
