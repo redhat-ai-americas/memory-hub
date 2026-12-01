@@ -2,7 +2,37 @@
 
 import re
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from memoryhub_core.services.curation.scanner import scan_content, scan_with_custom_patterns
+from memoryhub_core.services.curation.similarity import check_similarity
+from memoryhub_core.services.embeddings import EmbeddingService
+
+
+def embedding_rule_matches(score: float | None, threshold: float) -> bool:
+    """Use the write path's cosine score for a draft and a persisted rule."""
+    return score is not None and score >= threshold
+
+
+async def preview_embedding_rule(
+    *, sample: str, action: str, threshold: float, owner_id: str,
+    scope: str, tenant_id: str, session: AsyncSession, embedding: EmbeddingService,
+) -> dict:
+    """Compare a sample with the same stored-memory pool used on writes."""
+    if action not in {"block", "quarantine", "reject_with_pointer", "flag"}:
+        raise ValueError("This action is not applied by the embedding write pipeline")
+    if not 0.5 <= threshold <= 1:
+        raise ValueError("Similarity threshold must be between 0.5 and 1")
+    vector = await embedding.embed(sample)
+    similar = await check_similarity(vector, owner_id, scope, session, tenant_id=tenant_id,
+                                     flag_threshold=threshold, max_results=1)
+    matched = embedding_rule_matches(similar.nearest_score, threshold)
+    return {
+        "matched": matched, "action": action, "score": similar.nearest_score,
+        "threshold": threshold,
+        "matches": ([{"name": "similar_memory", "detail": "A stored memory meets the threshold"}]
+                    if matched else []),
+    }
 
 
 def preview_content_rule(
@@ -11,9 +41,7 @@ def preview_content_rule(
 ) -> dict:
     """Evaluate a regex draft without loading rules or writing a memory.
 
-    The write pipeline calls the same scanners for its regex tier. A draft
-    embedding rule cannot be previewed here: the write pipeline compares a
-    memory to tenant-visible stored vectors, not to a supplied reference.
+    The write pipeline calls the same scanners for its regex tier.
     """
     if tier != "regex":
         raise ValueError("Only regex rules can be tested on sample text")

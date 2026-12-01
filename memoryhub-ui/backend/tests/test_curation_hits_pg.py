@@ -1,14 +1,24 @@
 # ruff: noqa: F811 - shared fixtures are imported from test_admin_privacy_pg
 """Rule hit counters use the write pipeline and preserve tenant privacy."""
 
+import pytest
 from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.schemas import MemoryNodeCreate
 from memoryhub_core.services.curation.rules import insert_rule
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.memory import create_memory
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def reset_rule_seed_cache(env):
+    # The shared PG fixture removes rules for this tenant before each test.
+    from memoryhub_core.services.curation.pipeline import _seeded_tenants
+
+    _seeded_tenants.discard(TENANT)
 
 
 async def test_allowed_and_denied_matches_share_the_write_pipeline(env):
@@ -94,3 +104,44 @@ async def test_batch_scan_counts_shared_rules_without_personal_memories(env):
     assert (await env["http"].get(f"/api/rules/scan/{job_id}")).status_code == 403
     env["act_as"]("bob", "admin")
     assert (await env["http"].get(f"/api/rules/scan/{job_id}")).status_code == 404
+
+
+async def test_embedding_draft_uses_write_similarity_without_persisting(env, monkeypatch):
+    from src import routes
+
+    embedding = MockEmbeddingService()
+    monkeypatch.setattr(routes, "_cached_embedding_service", lambda _url: embedding)
+    await env["seed"]("Calibration torque is 17 Nm", scope="project")
+    async with env["sessions"]() as db:
+        await insert_rule(db, {
+            "name": "similar_torque", "trigger": "on_write", "tier": "embedding",
+            "config": {"threshold": 0.5}, "action": "block", "layer": "user",
+            "owner_id": "alice", "priority": 5, "enabled": True,
+        }, tenant_id=TENANT)
+        before = (await db.execute(select(func.count()).select_from(MemoryNode).where(
+            MemoryNode.tenant_id == TENANT,
+        ))).scalar_one()
+    sample = "Calibration torque is 18 Nm"
+    preview = await env["http"].post("/api/rules/test", json={
+        "tier": "embedding", "sample": sample, "scope": "project",
+        "threshold": 0.5, "action": "block",
+    })
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["matched"] is True
+    assert preview.json()["score"] >= 0.5
+    async with env["sessions"]() as db:
+        after = (await db.execute(select(func.count()).select_from(MemoryNode).where(
+            MemoryNode.tenant_id == TENANT,
+        ))).scalar_one()
+        assert after == before
+        created, result = await create_memory(MemoryNodeCreate(
+            content=sample, scope="project", scope_id="atlas-p", owner_id="alice",
+            actor_id="alice-agent", weight=0.7,
+        ), db, embedding, tenant_id=TENANT, force=True)
+        assert created is None and result["matched_rules"] == ["similar_torque"]
+        await db.rollback()
+    env["act_as"]("admin", "admin")
+    assert (await env["http"].post("/api/rules/test", json={
+        "tier": "embedding", "sample": sample, "scope": "user",
+        "threshold": 0.5, "action": "flag",
+    })).status_code == 403

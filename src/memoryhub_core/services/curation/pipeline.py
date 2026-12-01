@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.services.curation.preview import embedding_rule_matches
 from memoryhub_core.services.curation.rules import load_rules, seed_default_rules
 from memoryhub_core.services.curation.scanner import scan_content, scan_with_custom_patterns
 from memoryhub_core.services.curation.similarity import check_similarity
@@ -126,6 +127,14 @@ async def run_curation_pipeline(
         reject_threshold, flag_threshold, gate_threshold = _resolve_embedding_thresholds(
             rules, reject_threshold, flag_threshold, gate_threshold
         )
+        custom_embedding_rules = [
+            rule for rule in rules if rule.tier == "embedding"
+            and rule.name not in {"exact_duplicate", "near_duplicate"}
+        ]
+        for rule in custom_embedding_rules:
+            threshold = (rule.config or {}).get("threshold", 0.8)
+            if isinstance(threshold, (int, float)) and 0.5 <= threshold <= 1:
+                flag_threshold = min(flag_threshold, threshold)
 
         sim = await check_similarity(
             embedding=embedding,
@@ -150,6 +159,24 @@ async def run_curation_pipeline(
                 gated = await _gated("near_duplicate", nearest_id, nearest_score, similar_count, session)
                 gated["matched_rules"] = [*matched_rules, "near_duplicate"]
                 return gated
+
+        for rule in custom_embedding_rules:
+            threshold = (rule.config or {}).get("threshold", 0.8)
+            if not isinstance(threshold, (int, float)) or not 0.5 <= threshold <= 1:
+                continue
+            if not embedding_rule_matches(nearest_score, threshold):
+                continue
+            matched_rules.append(rule.name)
+            if rule.action == "reject_with_pointer" and not force:
+                gated = await _gated(rule.name, nearest_id, nearest_score, similar_count, session)
+                gated["matched_rules"] = matched_rules
+                return gated
+            if rule.action in {"block", "quarantine"}:
+                blocked = _blocked(rule.name, f"Stored memory similarity reached {threshold:.0%}")
+                blocked["matched_rules"] = matched_rules
+                return blocked
+            if rule.action == "flag":
+                flags.append(f"{rule.name}:similar_memory")
 
         if similar_count > 0:
             flags.append("possible_duplicate")
