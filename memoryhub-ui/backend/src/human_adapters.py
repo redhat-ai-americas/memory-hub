@@ -120,9 +120,9 @@ class BulkBody(StrictBody):
 
 
 class EntityUpdateBody(StrictBody):
-    name: str | None = Field(default=None, min_length=1)
-    entity_type: str | None = None
-    aliases: list[str] | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    entity_type: Literal["person", "organization", "location", "object", "event"] | None = None
+    aliases: list[str] | None = Field(default=None, max_length=50)
 
 
 class EntityMergeBody(StrictBody):
@@ -835,18 +835,28 @@ async def update_entity(entity_id: uuid.UUID, body: EntityUpdateBody, db: DbDep,
                         access: AccessDep, embedding: EmbeddingDep):
     entity = await _entity(db, access, entity_id, lock=True)
     await _entity_mutation_sources(db, access, entity)
-    if (not body.name or body.name == entity.content or
-            (body.entity_type is not None and body.entity_type != _entity_type(entity)) or
-            (body.aliases is not None and sorted(body.aliases) != sorted(_aliases(entity)))):
-        raise HTTPException(status_code=422, detail="Only an existing entity name can be changed")
-    _record_human_audit(db, access, "entity.renamed", "entity", entity.owner_id, entity.id)
+    new_name = body.name if body.name is not None else entity.content
+    if (new_name.strip().lower() == entity.content.lower()
+            and (body.entity_type is None or body.entity_type == _entity_type(entity))
+            and (body.aliases is None or sorted(set(body.aliases)) == sorted(_aliases(entity)))):
+        raise HTTPException(status_code=422, detail="Entity details are unchanged")
+    changed_fields = [field for field in ("name", "entity_type", "aliases")
+                      if getattr(body, field) is not None]
+    event_type = "entity.renamed" if new_name.strip().lower() != entity.content.lower() else "entity.updated"
+    _record_human_audit(db, access, event_type, "entity", entity.owner_id, entity.id,
+                        {"fields": changed_fields})
     try:
         changed = await rename_entity(
-            entity_id, body.name, db, embedding,
+            entity_id, new_name, db, embedding,
             tenant_id=access.principal.tenant_id, owner_id=access.principal.username,
+            new_entity_type=body.entity_type, new_aliases=body.aliases,
         )
-    except ValueError:
-        raise HTTPException(status_code=409, detail="Entity rename rejected") from None
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
     value = changed["entity"]
     return {"id": value["id"], "name": value["content"],
             "entity_type": value["entity_type"], "aliases": value["aliases"]}

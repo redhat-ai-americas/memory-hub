@@ -610,7 +610,7 @@ def test_entity_detail_never_reports_hidden_only_sources(client):
     assert http.get(f"/api/entities/{entity.id}").status_code == 404
 
 
-def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(client):
+def test_entity_edit_rechecks_linked_memories_and_passes_changes_to_core(client):
     http, db, _ = client
     entity = node(scope="entity", branch_type="entity:person", metadata_={"aliases": ["Old"]})
     foreign = node(owner_id="bob")
@@ -622,9 +622,13 @@ def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(
     db.execute.side_effect = [result(entity), result(items=[])]
     with patch("src.human_adapters.rename_entity", new_callable=AsyncMock,
                return_value={"entity": {"id": str(entity.id), "content": "New",
-                                        "entity_type": "person", "aliases": ["Entity", "Old"]}}) as rename:
-        assert http.patch(f"/api/entities/{entity.id}", json={"name": "New", "aliases": ["changed"]}).status_code == 422
-        rename.assert_not_awaited()
+                                        "entity_type": "object", "aliases": ["changed"]}}) as rename:
+        response = http.patch(f"/api/entities/{entity.id}", json={
+            "name": "New", "entity_type": "object", "aliases": ["changed"],
+        })
+        assert response.status_code == 200
+        assert rename.await_args.kwargs["new_entity_type"] == "object"
+        assert rename.await_args.kwargs["new_aliases"] == ["changed"]
     db.execute.side_effect = [result(entity), result(items=[])]
     with patch("src.human_adapters.rename_entity", new_callable=AsyncMock,
                return_value={"entity": {"id": str(entity.id), "content": "New",
@@ -633,6 +637,8 @@ def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(
         assert response.status_code == 200
         assert response.json()["name"] == "New"
         assert rename.await_args.kwargs["owner_id"] == "alice"
+    db.execute.side_effect = [result(entity), result(items=[])]
+    assert http.patch(f"/api/entities/{entity.id}", json={"aliases": ["Old"]}).status_code == 422
 
 
 def test_entity_merge_previews_then_uses_existing_core_operation(client):
