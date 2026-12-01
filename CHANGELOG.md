@@ -345,6 +345,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 - Preferences, tenant settings and notifications: `GET/PATCH /api/me/prefs`,
   `GET /api/me/export` (personal memories, JSONL), `GET /api/notifications`,
   `POST /api/notifications/read` and `GET/PATCH /api/admin/settings` (#723, #734).
+- Tenant settings now centralize retrieval defaults, memory quotas, connection
+  policy, curation/compaction controls and audit/conversation retention. Core
+  memory writes, MCP search, dashboard search and conversation creation read
+  the same tenant policy; deployment-owned model and endpoint values remain
+  read-only (#734).
 
 
 - BFF walker, dashboard views, memory inspector.

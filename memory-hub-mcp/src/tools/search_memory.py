@@ -67,6 +67,7 @@ from memoryhub_core.services.project import (
     get_projects_for_user_in_tenant,
 )
 from memoryhub_core.services.role import get_roles_for_user
+from memoryhub_core.services.user_prefs import BUILTIN_TENANT, tenant_policy, validate_tenant
 from memoryhub_core.services.valkey_client import (
     ValkeyUnavailableError,
     get_valkey_client,
@@ -547,15 +548,15 @@ async def search_memory(
         ),
     ] = None,
     max_results: Annotated[
-        int,
+        int | None,
         Field(
             description="Maximum results to return (1-200). Keep low (5-15) to avoid context bloat.",
             ge=1,
             le=200,
         ),
-    ] = 10,
+    ] = None,
     weight_threshold: Annotated[
-        float,
+        float | None,
         Field(
             description=(
                 "(Advanced) Memories with weight below this value return as stubs "
@@ -564,7 +565,7 @@ async def search_memory(
             ge=0.0,
             le=1.0,
         ),
-    ] = 0.0,
+    ] = None,
     current_only: Annotated[
         bool,
         Field(
@@ -583,7 +584,7 @@ async def search_memory(
         ),
     ] = "full",
     max_response_tokens: Annotated[
-        int,
+        int | None,
         Field(
             description=(
                 "(Advanced) Soft cap on total response tokens. Past this cap, "
@@ -593,7 +594,7 @@ async def search_memory(
             ge=0,
             le=200000,
         ),
-    ] = 4000,
+    ] = None,
     include_branches: Annotated[
         bool,
         Field(
@@ -615,7 +616,7 @@ async def search_memory(
         ),
     ] = None,
     session_focus_weight: Annotated[
-        float,
+        float | None,
         Field(
             description=(
                 "(Advanced) Focus bias strength (0.0-1.0). Default 0.4. "
@@ -624,7 +625,7 @@ async def search_memory(
             ge=0.0,
             le=1.0,
         ),
-    ] = 0.4,
+    ] = None,
     domain_boost_weight: Annotated[
         float,
         Field(
@@ -1021,6 +1022,24 @@ async def search_memory(
             f"Valid scopes: {', '.join(sorted(VALID_SCOPES))}."
         )
 
+    # Resolve all tenant-controlled retrieval defaults in Core. Explicit tool
+    # arguments win; omitted arguments inherit the tenant policy.
+    session, gen = await get_db_session()
+    try:
+        if isinstance(session, AsyncSession):
+            retrieval = (await tenant_policy(session, tenant))["retrieval"]
+        else:
+            raise TypeError("non-database test session")
+    except Exception:
+        # Keep the tool available during a control-plane/settings outage; the
+        # same built-in defaults are the documented deployment fallback.
+        retrieval = validate_tenant(BUILTIN_TENANT)["retrieval"]
+    max_results = max_results if max_results is not None else retrieval["max_results"]
+    weight_threshold = weight_threshold if weight_threshold is not None else retrieval["full_content_threshold"]
+    max_response_tokens = max_response_tokens if max_response_tokens is not None else retrieval["max_response_tokens"]
+    session_focus_weight = (session_focus_weight if session_focus_weight is not None
+                            else retrieval["session_focus_weight"])
+
     # effective_k: the actual result count limit the server will apply.
     # Pydantic already validated max_results to [1, 200], so this is
     # the value the server uses. Upstream caps (harness env, SDK config)
@@ -1032,7 +1051,6 @@ async def search_memory(
     # mode='full_only' overrides weight_threshold so the service never stubs.
     effective_weight_threshold = 0.0 if mode == "full_only" else weight_threshold
 
-    session, gen = await get_db_session()
     try:
         event_metadata: dict[str, Any] = {"query": query[:200], "max_results": max_results}
         if current_step_id is not None:
