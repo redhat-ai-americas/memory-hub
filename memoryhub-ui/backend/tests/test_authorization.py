@@ -375,6 +375,7 @@ async def test_cross_tenant_client_creation_and_scope_escalation_denied():
 @pytest.mark.asyncio
 async def test_admin_cannot_rotate_privileged_mcp_client_into_dashboard_access():
     app.dependency_overrides[get_access] = lambda: access(role="admin")
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
     privileged = {
         "client_id": "technical", "tenant_id": "tenant-a", "identity_type": "service",
         "default_scopes": ["memory:admin"],

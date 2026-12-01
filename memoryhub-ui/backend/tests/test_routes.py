@@ -924,6 +924,7 @@ class TestClientEndpoints:
         patcher, _ = _patch_admin_httpx(upstream)
 
         app.dependency_overrides[get_settings] = lambda: test_settings
+        app.dependency_overrides[get_db] = lambda: _make_db_session([])
         with patcher:
             try:
                 async with AsyncClient(
