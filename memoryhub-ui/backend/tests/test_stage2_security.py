@@ -75,6 +75,19 @@ async def test_me_uses_verified_proxy_identity_and_server_role_tenant():
 
 
 @pytest.mark.asyncio
+async def test_me_reports_labs_from_deployment_setting_only():
+    db = AsyncMock()
+    db.execute.return_value = _db_result()
+    app.dependency_overrides[get_db] = lambda: db
+    base = app.dependency_overrides[get_settings]()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        off = await client.get("/api/me?labs=true", headers={"x-forwarded-user": "alice", "x-labs": "1"})
+        app.dependency_overrides[get_settings] = lambda: base.model_copy(update={"ui_labs": True})
+        on = await client.get("/api/me", headers={"x-forwarded-user": "alice"})
+    assert off.json()["labs"] is False and on.json()["labs"] is True
+
+
+@pytest.mark.asyncio
 async def test_session_rejects_missing_invalid_unknown_and_duplicate_identity():
     db = AsyncMock()
     db.execute.return_value = _db_result()

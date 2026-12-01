@@ -181,6 +181,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   current versions (#738).
 - Deployment helpers use an explicit OpenShift context (default `mcp-rhoai`)
   and verify Route TLS with the ingress CA or `MEMORYHUB_ROUTE_CA_FILE` (#738).
+- Dashboard screens register per role (`src/routes/<role>/`) and the menu
+  follows the redesign's layout, so pages can be added in parallel. API
+  clients and types are split by domain. `MEMORYHUB_UI_LABS` turns on Labs
+  screens (off by default). Page mocks live in `e2e/<page>.fixtures.ts` and
+  are loaded by `mockBff` on their own, with `reply(status, body)` for errors.
 
 
 - BFF walker, dashboard views, memory inspector.
