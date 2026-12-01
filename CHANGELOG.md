@@ -321,6 +321,8 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   linked agents, check current auth and grants, and keep per-person history in
   the audit log. Agent-host checks are reported as not run (#721).
 - Added shared Overview aggregates with memory and audit visibility applied before counting (#711, #724).
+- Curation rule drafts can be tested against sample text through the shared
+  Core regex scanners without persisting the sample (#722, #731).
 - Tenant settings now apply API-key lifetime, retrieval, quota, curation and
   audit-retention policy through shared backend adapters (#734).
 - Connected the redesigned dashboard to verified User/Admin capabilities,

@@ -251,6 +251,24 @@ class UpdateRuleRequest(BaseModel):
     edited_by: str | None = None
 
 
+class TestRuleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tier: str
+    sample: str = Field(max_length=10000)
+    pattern: str | None = Field(default=None, max_length=512)
+    pattern_set: str | None = None
+    reference: str | None = None
+    threshold: float | None = None
+    action: str
+
+
+class RuleTestResult(BaseModel):
+    matched: bool
+    action: str
+    matches: list[dict[str, str | None]]
+
+
 # --- Contradiction Reports ---
 
 class ContradictionResponse(BaseModel):
