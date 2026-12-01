@@ -209,37 +209,33 @@ async def test_new_client_cannot_claim_existing_memory_or_membership_identity():
 @pytest.mark.asyncio
 async def test_history_filters_each_version_and_redacts_unjoined_admin_project():
     seed_id, foreign_id = uuid.uuid4(), uuid.uuid4()
-    seed = SimpleNamespace(
-        id=seed_id, tenant_id="tenant-a", status="active", scope="user",
-        scope_id=None, owner_id="alice", deleted_at=None,
-    )
-    foreign = SimpleNamespace(
-        id=foreign_id, tenant_id="tenant-a", status="active", scope="user",
-        scope_id=None, owner_id="bob", deleted_at=None,
-    )
-    versions = [
-        SimpleNamespace(id=seed_id, version=2, is_current=True, stub="own", content="own text",
-                        created_at=datetime(2026, 1, 2, tzinfo=UTC)),
-        SimpleNamespace(id=foreign_id, version=1, is_current=False, stub="foreign", content="foreign text",
-                        created_at=datetime(2026, 1, 1, tzinfo=UTC)),
-    ]
+    def row(**fields):
+        # A memory row with the version fields Core projects for each version.
+        return SimpleNamespace(**{"tenant_id": "tenant-a", "status": "active", "scope_id": None, "deleted_at": None,
+                                  "actor_id": None, "driver_id": None, "weight": 0.5, **fields})
+
+    seed = row(id=seed_id, scope="user", owner_id="alice", version=2, is_current=True, stub="own",
+               content="own text", created_at=datetime(2026, 1, 2, tzinfo=UTC))
+    foreign = row(id=foreign_id, scope="user", owner_id="bob", version=1, is_current=False, stub="foreign",
+                  content="foreign text", created_at=datetime(2026, 1, 1, tzinfo=UTC))
+    versions = [SimpleNamespace(id=seed_id), SimpleNamespace(id=foreign_id)]
     db = AsyncMock()
     db.execute = AsyncMock(side_effect=[_db_result(scalar=seed), _db_result(items=[seed, foreign])])
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_access] = lambda: _access("user")
-    with patch("src.routes.get_memory_history_service", new=AsyncMock(return_value={"versions": versions})):
+    with patch("memoryhub_core.services.memory_views.get_memory_history",
+               new=AsyncMock(return_value={"versions": versions})):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.get(f"/api/memory/{seed_id}/history")
     assert response.status_code == 200
     assert [(item["id"], item["content"]) for item in response.json()] == [(str(seed_id), "own text")]
 
-    project = SimpleNamespace(
-        id=seed_id, tenant_id="tenant-a", status="active", scope="project",
-        scope_id="foreign-project", owner_id="bob", deleted_at=None,
-    )
+    project = row(id=seed_id, scope="project", scope_id="foreign-project", owner_id="bob", version=2,
+                  is_current=True, stub="own", content="own text", created_at=datetime(2026, 1, 2, tzinfo=UTC))
     db.execute = AsyncMock(side_effect=[_db_result(scalar=project), _db_result(items=[project])])
     app.dependency_overrides[get_access] = lambda: _access("admin")
-    with patch("src.routes.get_memory_history_service", new=AsyncMock(return_value={"versions": versions[:1]})):
+    with patch("memoryhub_core.services.memory_views.get_memory_history",
+               new=AsyncMock(return_value={"versions": versions[:1]})):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.get(f"/api/memory/{seed_id}/history")
     assert response.status_code == 200

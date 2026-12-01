@@ -124,6 +124,8 @@ OpenShift; not published as a package.
   same Core project governance as the dashboard: it accepts the owner, admin,
   member and viewer roles, keeps the last owner and manager, refuses archived
   projects and audits every change with `via: "mcp"` (#720, #728).
+- `read_memory` with `include_versions` returns each version's `weight`,
+  `actor_id` and `driver_id`, as the dashboard's memory page does (#713).
 - **Project membership authorization (#514)**: `list_memory` and `search_memory` verify membership in the resolved tenant before serving an explicit `project_id`, regardless of the project-isolation setting. For requests without an explicit project, when isolation is enabled and membership claims are empty, both tools use tenant-scoped database memberships for retrieval and authorization filters.
 
 - **Procedural graph content type, Phase 1 (#552)**: `write`/`list`/`search` accept `content_type="procedural"`; `relate` accepts `precedes`/`requires`/`alternative_to` edge types (`mentions` remains system-managed). `reconstruct` is unchanged and still scoped to `behavioral` only — procedural graphs are not returned by it. Retrieval/traversal support is #553, not this change.
@@ -161,6 +163,22 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   changed through review (#667). The operator hard delete
   (`services.admin.hard_delete_memory`) uses the same removal, so newer
   versions and deeper descendants are no longer left behind (#712, #729).
+- Memory views (`services/memory_views.py`): one browser page, timeline and
+  memory page for the dashboard, with row visibility applied in SQL before
+  paging, counting and grouping, the same redaction for every row, and one
+  `capabilities` set per memory (write, delete, quarantine, unquarantine,
+  contradiction report, restore and hard-delete requests, promotion targets).
+  Open lifecycle requests are shown without who raised them (#667). An Admin
+  can open quarantined and deleted memories in moderated categories; the
+  author of a removed memory outside personal scope can open it, without its
+  content, to ask for it back. The "contradicted" facet now counts exactly
+  what its filter returns (#712, #713).
+- Memory moderation (`services/memory_moderation.py`): quarantine, release and
+  contradiction reports authorize every memory under lock and stage their
+  audit rows in the same transaction (#712, #713).
+- Version history entries (`MemoryVersionInfo`, used by MCP `read_memory` with
+  `include_versions` and by the dashboard) include each version's `weight`,
+  `actor_id` and `driver_id` (#713).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.
@@ -207,6 +225,14 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   `POST /api/review/{id}/assign`, `POST /api/review/{id}/decision` and
   `POST /api/memory/{id}/hard-delete-request`. Approval and rejection require
   a non-empty decision reason.
+- Memory browser and memory page endpoints read through Core memory views:
+  `GET /api/memories/browse` rows carry `lifecycle`, `pending_requests` and
+  the full `capabilities` set; new `GET /api/memories/timeline` (day, week or
+  month buckets over the browser's filters) and `GET /api/memory/{id}/versions`
+  (paged, with weight and writer per version); `GET /api/memory/{id}/context`
+  adds `entities`, `total_versions` and lifecycle fields and opens quarantined
+  and deleted memories for moderators. Quarantine, release and contradiction
+  reports use Core memory moderation (#712, #713).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
