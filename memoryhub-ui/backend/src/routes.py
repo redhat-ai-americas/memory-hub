@@ -6,7 +6,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.curation import CuratorRule
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
@@ -16,6 +16,7 @@ from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
 from memoryhub_core.services import memory_views, user_prefs
+from memoryhub_core.services.curation.batch import queue_scan, run_queued_scan
 from memoryhub_core.services.curation.preview import preview_content_rule
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
@@ -872,6 +873,43 @@ async def test_rule(body: TestRuleRequest, access: AccessDep):
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/rules/matches")
+async def rule_matches(db: DbDep, access: AccessDep):
+    """Seven-day match totals for the person's writes, with no sample text."""
+    if access.principal.role != "user":
+        latest = await rule_queries.latest_completed_scan(db, access)
+        details = latest.event_metadata if latest else {}
+        return {"days": None, "available": latest is not None,
+                "counts": details.get("counts", {}), "scanned": details.get("scanned", 0),
+                "skipped": details.get("skipped", 0)}
+    visible = await rule_queries.visible_rules(db, access)
+    counts = await rule_queries.personal_rule_hit_counts(db, access)
+    return {
+        "days": 7, "available": True,
+        "counts": {rule.name: counts.get(rule.name, 0) for rule in visible if _can_read_rule(access, rule)},
+    }
+
+
+@router.post("/api/rules/scan", status_code=202)
+async def start_rule_scan(background: BackgroundTasks, db: DbDep, access: AccessDep):
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator required")
+    job_id = await queue_scan(db, access)
+    background.add_task(run_queued_scan, db.bind, access, job_id)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@router.get("/api/rules/scan/{job_id}")
+async def rule_scan_status(job_id: str, db: DbDep, access: AccessDep):
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator required")
+    event = await rule_queries.scan_event(db, access, job_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return {"job_id": job_id, "status": event.event_type.removeprefix("curation.scan_"),
+            **{k: v for k, v in (event.event_metadata or {}).items() if k != "job_id"}}
 
 
 @router.get("/api/rules/{rule_id}", response_model=CurationRuleResponse)

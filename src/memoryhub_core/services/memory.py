@@ -32,6 +32,7 @@ from memoryhub_core.queries import contradictions as contradiction_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
+from memoryhub_core.services.curation.hits import record_denied_rule_hits, stage_rule_hits
 from memoryhub_core.services.curation.pipeline import run_curation_pipeline
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.exceptions import (
@@ -156,6 +157,11 @@ async def create_memory(
             force=force,
         )
         if curation_result["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation_result.get("matched_rules", []),
+                actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+                owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+            )
             return None, curation_result
     else:
         curation_result = {
@@ -230,6 +236,11 @@ async def create_memory(
 
         node.relevant_until = classify_temporal(data.content, now)
 
+    stage_rule_hits(
+        session, rules=curation_result.get("matched_rules", []),
+        actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+        owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+    )
     session.add(node)
     if commit:
         await session.commit()
@@ -570,7 +581,21 @@ async def update_memory(
             commit_seed=False,
         )
         if curation["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation.get("matched_rules", []),
+                actor_id=actor_id or old_node.actor_id,
+                driver_id=driver_id or actor_id or old_node.actor_id,
+                owner_id=old_node.owner_id, scope=old_node.scope,
+                tenant_id=old_node.tenant_id,
+            )
             raise CurationBlockedError(curation.get("reason"))
+        stage_rule_hits(
+            session, rules=curation.get("matched_rules", []),
+            actor_id=actor_id or old_node.actor_id,
+            driver_id=driver_id or actor_id or old_node.actor_id,
+            owner_id=old_node.owner_id, scope=old_node.scope,
+            tenant_id=old_node.tenant_id,
+        )
     new_content = data.content if content_changed else old_node.content
     new_weight = data.weight if data.weight is not None else old_node.weight
     new_metadata = data.metadata if data.metadata is not None else old_node.metadata_
