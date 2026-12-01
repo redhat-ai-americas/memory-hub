@@ -10,6 +10,7 @@ token-efficient.
 
 import json
 import logging
+import time
 import uuid as uuid_mod
 from typing import Annotated, Any, Literal
 
@@ -66,6 +67,7 @@ from memoryhub_core.services.project import (
     assert_project_membership,
     get_projects_for_user_in_tenant,
 )
+from memoryhub_core.services.retrieval_ops import record_agent_search_sample
 from memoryhub_core.services.role import get_roles_for_user
 from memoryhub_core.services.search import (
     DOMAIN_BOOST_CAP,
@@ -80,6 +82,7 @@ from memoryhub_core.services.search import (
     to_stub,
 )
 from memoryhub_core.services.user_prefs import BUILTIN_TENANT, tenant_policy, validate_tenant
+from memoryhub_core.services.search_trace import SearchTrace
 from memoryhub_core.services.valkey_client import (
     ValkeyUnavailableError,
     get_valkey_client,
@@ -1090,9 +1093,11 @@ async def search_memory(
             search=search_memories, search_with_focus=search_memories_with_focus,
             count=count_search_matches, detect_patterns=detect_patterns,
         )
+        search_trace = SearchTrace()
+        search_started = time.perf_counter()
         outcome = await run_search(
             session, embedding_service, options, grants,
-            reranker=get_reranker_service(), backend=backend,
+            reranker=get_reranker_service(), backend=backend, trace=search_trace,
         )
         results = outcome.results
         total_matching = outcome.total_matching
@@ -1125,6 +1130,12 @@ async def search_memory(
             if focus_meta is not None:
                 response["pivot_suggested"] = focus_meta["pivot_suggested"]
                 response["pivot_reason"] = focus_meta["pivot_reason"]
+            await record_agent_search_sample(
+                session, tenant_id=tenant, actor_id=claims["sub"],
+                identity_type=claims.get("identity_type", "user"),
+                trace=search_trace, outcome=outcome, returned=0,
+                total_ms=(time.perf_counter() - search_started) * 1000, tokens=0,
+            )
             return response
 
         # mode='index' degrades every full result to stub form. Done before
@@ -1400,6 +1411,13 @@ async def search_memory(
                 }
                 for sig in pattern_signals
             ]
+        await record_agent_search_sample(
+            session, tenant_id=tenant, actor_id=claims["sub"],
+            identity_type=claims.get("identity_type", "user"),
+            trace=search_trace, outcome=outcome, returned=len(formatted),
+            total_ms=(time.perf_counter() - search_started) * 1000,
+            tokens=max_response_tokens - budget if max_response_tokens else 0,
+        )
         return response
 
     except EmbeddingContentTooLargeError as exc:

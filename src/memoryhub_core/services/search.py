@@ -13,6 +13,7 @@ branch nesting and the token-budget rule that degrades results to stubs.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -205,6 +206,7 @@ async def run_search(
     if trace is not None:
         common["trace"] = trace
     outcome = SearchOutcome(results=[], total_matching=0, focused=options.focused)
+    started = time.perf_counter()
     try:
         await _retrieve(session, embedding_service, options, backend, common, outcome, grants,
                         detect_owner_patterns)
@@ -218,7 +220,10 @@ async def run_search(
         reason = exc.reason if isinstance(exc, EmbeddingServiceUnavailableError) else str(exc)
         outcome.retrieval, outcome.fallback_reason = "keyword", f"embedding service unavailable: {reason}"
         outcome.results, outcome.total_matching = await keyword_search(session, options, grants, trace=trace)
+    if trace is not None:
+        trace.stage_ms["retrieval"] = round((time.perf_counter() - started) * 1000, 3)
     if outcome.retrieval != "keyword":
+        started = time.perf_counter()
         outcome.total_matching = await backend.count(
             session=session,
             tenant_id=grants.tenant_id,
@@ -235,10 +240,15 @@ async def run_search(
             source=options.source,
             exclude_source=options.exclude_source,
         )
+        if trace is not None:
+            trace.stage_ms["count"] = round((time.perf_counter() - started) * 1000, 3)
     # The focused path ranks domains inside the RRF blend; boosting again
     # here would count them twice.
     if options.domains and outcome.results and not outcome.focused:
+        started = time.perf_counter()
         outcome.results = apply_domain_boost(outcome.results, options.domains)
+        if trace is not None:
+            trace.stage_ms["domain_boost"] = round((time.perf_counter() - started) * 1000, 3)
     return outcome
 
 
