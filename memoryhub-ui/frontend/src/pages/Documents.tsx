@@ -347,6 +347,7 @@ const DocumentPage: React.FC<{ id: string }> = ({ id }) => {
       {write && (
         <WriteFromDocument
           docId={id}
+          version={data.version}
           spans={spans}
           onClose={() => setWrite(false)}
           onDone={(n) => {
@@ -389,8 +390,9 @@ const DocumentPage: React.FC<{ id: string }> = ({ id }) => {
   );
 };
 
-const WriteFromDocument: React.FC<{ docId: string; spans: { start: number; end: number; text: string }[]; onClose: () => void; onDone: (n: number) => void }> = ({
+const WriteFromDocument: React.FC<{ docId: string; version: number; spans: { start: number; end: number; text: string }[]; onClose: () => void; onDone: (n: number) => void }> = ({
   docId,
+  version,
   spans,
   onClose,
   onDone,
@@ -414,6 +416,7 @@ const WriteFromDocument: React.FC<{ docId: string; spans: { start: number; end: 
     setBusy(true);
     try {
       const res = await knowledgeApi.memoriesFromDocument(docId, {
+        version,
         spans: spans.map((s, i) => ({ start: s.start, end: s.end, content: texts[i] !== s.text ? texts[i] : undefined })),
         scope,
         scope_id: scopeId || undefined,

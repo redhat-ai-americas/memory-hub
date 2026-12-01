@@ -22,7 +22,7 @@ export const knowledgeApi = {
     put<{ reprocessed: { ok: number; moved: number; changed: number } | null }>(`/documents/${enc(id)}`, body),
   deleteDocument: (id: string) => del<void>(`/documents/${enc(id)}`),
   memoriesFromDocument: (id: string, body: { spans: { start: number; end: number; content?: string }[];
-    scope: string; scope_id?: string; weight: number; domains?: string[] }) =>
+    scope: string; scope_id?: string; weight: number; domains?: string[]; version: number }) =>
     post<{ created: string[]; failed: { start: number; detail: string }[] }>(`/documents/${enc(id)}/memories`, body),
   packs: () => get<{ items: ContextPack[] }>('/context-packs'),
   pack: (id: string) => get<ContextPackDetail>(`/context-packs/${enc(id)}`),
