@@ -9,25 +9,12 @@ from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.knowledge import ContextPack, KnowledgeDocument
 from memoryhub_core.models.memory import MemoryNode
-from memoryhub_core.models.project import Project, ProjectMembership
 
 
 def _user(access: Access) -> str:
     if access.principal.role != "user":
         raise PermissionError("Knowledge is available to people only")
     return access.principal.username
-
-
-async def writable_project(db: AsyncSession, access: Access, project_id: str) -> bool:
-    _user(access)
-    if project_id not in access.human_projects:
-        return False
-    stmt = select(ProjectMembership.role).join(Project, Project.name == ProjectMembership.project_id).where(
-        Project.tenant_id == access.principal.tenant_id,
-        ProjectMembership.project_id == project_id,
-        ProjectMembership.user_id == access.principal.username,
-    ).with_for_update(of=Project)
-    return (await db.execute(stmt)).scalar_one_or_none() in {"owner", "admin", "member"}
 
 
 async def documents(db: AsyncSession, access: Access):

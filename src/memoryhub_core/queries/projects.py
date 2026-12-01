@@ -28,7 +28,7 @@ async def human_membership(db: AsyncSession, access: Access, name: str, *, admin
     project is not archived.
     """
     stmt = (
-        select(ProjectMembership)
+        select(ProjectMembership.role)
         .join(Project, ProjectMembership.project_id == Project.name)
         .where(
             Project.tenant_id == access.principal.tenant_id,
@@ -140,6 +140,16 @@ async def own_project_stats(db: AsyncSession, access: Access, names: list[str]):
     )).all()
     stats = {name: (own, reports) for name, own, reports in rows}
     return {name: stats.get(name, (0, 0)) for name in names}
+
+
+async def writable_human_project(db: AsyncSession, access: Access, name: str) -> bool:
+    """Check a live project write grant under the shared project lock."""
+    if name not in access.human_projects:
+        return False
+    project = await project_by_name(db, name, access.principal.tenant_id, lock=True)
+    if project is None or project.archived_at is not None:
+        return False
+    return await human_membership(db, access, name, writer=True)
 
 
 async def select_projects(db: AsyncSession, tenant: str, user_id: str | None, *, visibility="member"):
