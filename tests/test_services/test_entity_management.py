@@ -804,6 +804,27 @@ async def test_rename_entity_content_hash_recalculated(
 
 
 @pytest.mark.asyncio
+async def test_edit_entity_type_and_aliases_without_renaming(
+    async_session: AsyncSession,
+    embedding_service: EmbeddingService,
+) -> None:
+    entity, _ = await find_or_create_entity(
+        name="Atlas", entity_type="organization", session=async_session,
+        embedding_service=embedding_service, tenant_id="test-tenant", owner_id="user-123",
+    )
+    result = await rename_entity(
+        entity.id, "Atlas", async_session, embedding_service,
+        tenant_id="test-tenant", owner_id="user-123",
+        new_entity_type="object", new_aliases=["Atlas arm", "Atlas arm"],
+    )
+    assert result["entity"]["entity_type"] == "object"
+    assert result["entity"]["aliases"] == ["Atlas arm"]
+    persisted = await async_session.get(MemoryNode, entity.id)
+    assert persisted.branch_type == "entity:object"
+    assert persisted.content_hash == result["entity"]["content_hash"]
+
+
+@pytest.mark.asyncio
 async def test_rename_entity_empty_name_error(
     async_session: AsyncSession,
     embedding_service: EmbeddingService,
