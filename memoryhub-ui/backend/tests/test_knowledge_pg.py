@@ -153,12 +153,19 @@ async def test_document_audit_failure_rolls_back_creation(env, monkeypatch):
 
 
 async def test_project_viewer_cannot_publish_documents_or_packs(env):
+    http = env["http"]
+    existing = await http.post("/api/documents", json={
+        "title": "Before role change", "body": "Shared text", "project": "atlas-p",
+    })
+    assert existing.status_code == 201
+    document_id = existing.json()["id"]
     async with env["sessions"]() as db:
         await db.execute(update(ProjectMembership).where(
             ProjectMembership.project_id == "atlas-p", ProjectMembership.user_id == "alice",
         ).values(role="viewer"))
         await db.commit()
-    http = env["http"]
+    assert (await http.put(f"/api/documents/{document_id}", json={"body": "Changed"})).status_code == 403
+    assert (await http.delete(f"/api/documents/{document_id}")).status_code == 403
     created = await http.post("/api/documents", json={
         "title": "No write", "body": "Not published", "project": "atlas-p",
     })
