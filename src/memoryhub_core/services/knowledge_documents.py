@@ -86,6 +86,8 @@ async def update_document(db: AsyncSession, access: Access, document_id: uuid.UU
         raise LookupError("Document not found")
     if doc.owner_id != access.principal.username:
         raise PermissionError("Only the document owner may change it")
+    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+        raise PermissionError("Project write access is required")
     next_title = title if title is not None else doc.title
     next_body = body if body is not None else doc.body
     _validate_document(next_title, next_body, doc.mime)
@@ -111,6 +113,8 @@ async def delete_document(db: AsyncSession, access: Access, document_id: uuid.UU
         raise LookupError("Document not found")
     if doc.owner_id != access.principal.username:
         raise PermissionError("Only the document owner may delete it")
+    if doc.project_id and not await knowledge_queries.writable_project(db, access, doc.project_id):
+        raise PermissionError("Project write access is required")
     doc.deleted_at = datetime.now(UTC)
     stage_event(db, actor_id=access.principal.username, tenant_id=doc.tenant_id,
                 event_type="knowledge.document_deleted", scope="project" if doc.project_id else "user",
