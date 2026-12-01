@@ -87,6 +87,10 @@ async def create_pack(db: AsyncSession, access: Access, fields: dict) -> Context
     values = _validate(fields, access)
     if values.get("visibility") == "project" and not values.get("project_id"):
         raise ValueError("A project pack needs a project")
+    if values.get("visibility") == "project" and not await knowledge_queries.writable_project(
+        db, access, values["project_id"],
+    ):
+        raise PermissionError("Project write access is required")
     pack = ContextPack(
         id=uuid.uuid4(), tenant_id=access.principal.tenant_id, owner_id=access.principal.username,
         name=values["name"].strip(), description=values.get("description"),
@@ -134,6 +138,8 @@ async def update_pack(db: AsyncSession, access: Access, pack_id: uuid.UUID, fiel
         raise ValueError("A project pack needs a project")
     if pack.visibility == "project" and pack.project_id not in access.human_projects:
         raise LookupError("Project not found")
+    if pack.visibility == "project" and not await knowledge_queries.writable_project(db, access, pack.project_id):
+        raise PermissionError("Project write access is required")
     await _validate_pins(db, access, pack)
     pack.updated_at = datetime.now(UTC)
     stage_event(db, actor_id=access.principal.username, tenant_id=pack.tenant_id,

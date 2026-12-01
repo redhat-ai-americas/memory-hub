@@ -28,6 +28,7 @@ class DreamSettingsUpdate(BaseModel):
 class InsightDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["accept", "dismiss"]
+    content: str | None = Field(default=None, min_length=1, max_length=100_000)
 
 
 @router.get("/api/dreams")
@@ -50,4 +51,4 @@ async def dream_settings(body: DreamSettingsUpdate, db: DbDep, access: AccessDep
 async def decide_dream_insight(run_id: uuid.UUID, insight_id: uuid.UUID, body: InsightDecision,
                                db: DbDep, access: AccessDep, embedding: EmbeddingDep):
     return await invoke_core(dream_insights.decide_insight, db, access, run_id, insight_id,
-                             decision=body.decision, embedding=embedding)
+                             decision=body.decision, embedding=embedding, content=body.content)

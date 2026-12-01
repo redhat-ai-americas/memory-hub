@@ -312,7 +312,8 @@ async def run_due(db: AsyncSession, *, allowed_users: set[str], embedding: Embed
 
 async def decide_insight(db: AsyncSession, access: Access, run_id: uuid.UUID,
                          insight_id: uuid.UUID, *, decision: str, auto: bool = False,
-                         embedding: EmbeddingService | None = None) -> dict:
+                         embedding: EmbeddingService | None = None,
+                         content: str | None = None) -> dict:
     person = _person(access)
     if decision not in ("accept", "dismiss"):
         raise ValueError("Decision must be accept or dismiss")
@@ -323,6 +324,8 @@ async def decide_insight(db: AsyncSession, access: Access, run_id: uuid.UUID,
     if index is None:
         raise LookupError("Insight not found")
     insight = dict(row.insights[index])
+    if content is not None and (decision != "accept" or insight["action"]["type"] != "consolidate"):
+        raise ValueError("Custom content is only available for a consolidated memory")
     if insight["status"] != "proposed":
         raise ValueError("Insight has already been decided")
     if decision == "accept" and insight["action"]["type"] == "review":
@@ -391,7 +394,11 @@ async def decide_insight(db: AsyncSession, access: Access, run_id: uuid.UUID,
     if action["type"] == "consolidate":
         if embedding is None:
             raise ValueError("Embedding service is required for consolidation")
-        content = f"{action['domain']}: " + "; ".join(node.stub for node in visible)
+        content = content.strip() if content is not None else (
+            f"{action['domain']}: " + "; ".join(node.stub for node in visible)
+        )
+        if not content:
+            raise ValueError("A consolidated memory needs content")
 
         def audit_write(session, node):
             insight["result"] = str(node.id)

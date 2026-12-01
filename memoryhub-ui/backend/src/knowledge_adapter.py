@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from memoryhub_core.services import context_packs, knowledge_documents, knowledge_pages
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +45,7 @@ class ExtractMemories(BaseModel):
     scope_id: str | None = None
     weight: float = Field(ge=0, le=1)
     domains: list[str] | None = None
+    version: int | None = Field(default=None, ge=1)
 
 
 class PackCreate(BaseModel):
@@ -81,6 +82,15 @@ def _pack_fields(body: BaseModel) -> dict:
 @router.get("/api/knowledge")
 async def knowledge_index(db: DbDep, access: AccessDep):
     return {"items": await _invoke(knowledge_pages.index, db, access)}
+
+
+@router.get("/api/knowledge/shared")
+async def shared_knowledge(db: DbDep, access: AccessDep,
+                           q: str = Query(default="", max_length=200),
+                           scope: str = "", audience: Literal["mine", "all"] = "mine",
+                           sort: Literal["updated", "title"] = "updated"):
+    return await _invoke(knowledge_pages.shared, db, access, q=q, scope=scope,
+                         audience=audience, sort=sort)
 
 
 @router.get("/api/knowledge/{kind}/{subject}")
