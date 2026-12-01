@@ -411,6 +411,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   per-project stats counting only your own writes, archive, unarchive and
   confirmed delete, campaign enrollment, team links, and teams with leads;
   people join and leave open projects and teams (#720, #728).
+- My agents and Agents & identities pages on the identities API: status
+  (new, active, stale, revoked), last use and 24-hour activity where the viewer
+  may see them, owner binding by an Admin, linking an agent by its API key,
+  and named API keys that are issued once and revoked one by one. An Admin
+  never sees a user agent's activity or any owner's name (#721, #726).
 
 
 - BFF walker, dashboard views, memory inspector.
