@@ -433,6 +433,12 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   the Dreaming opt-out, and download their personal memories. The bell shows
   unread notifications for both roles and marks them read up to the newest one
   shown (#723).
+- Tenant settings page on the tenant settings API: platform admins edit the
+  organization, defaults for people without saved preferences, retrieval
+  defaults, governance, moderation, audit retention, quotas and client policy.
+  Deployment values (tenant ID, MCP and auth endpoints, models) are locked and
+  say so; settings no component reads yet are marked "Not applied yet". A save
+  sends only the changed values (#734).
 
 
 - BFF walker, dashboard views, memory inspector.
