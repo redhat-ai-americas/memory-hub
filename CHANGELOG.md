@@ -132,6 +132,10 @@ OpenShift; not published as a package.
 - **Changed (#553)**: the `search_memory` guidance entry now carries a compact neighborhood (ids, stubs, typed edges; `neighborhood_detail: "compact"`) instead of the full subgraph, which was dozens of times the size of the guidance prose it accompanied. `manage_graph(action="get_guidance")` still returns the full neighborhood, marked `neighborhood_detail: "full"`.
 - **Localized procedural guidance (#553)**: `search_memory` accepts optional `current_step_id`. When it is set, ranking is skipped and the response is one `result_type: "guidance"` entry with `query_ignored: true`. When it is absent, search is unchanged, including `content_type="procedural"`. `manage_graph(action="get_guidance")` and `memory(action="guidance")` return the same neighborhood and prose. Signed off 2026-09-21: short-circuit with a loudly ignored query; no auto-localization without `current_step_id`.
 
+- `search_memory` records a `memory.served` audit event for every memory it
+  returns (rank, full or stub), and its audit events now persist. Denied
+  audit events persist even when the tool's transaction rolls back.
+
 - FastMCP 3 server exposing the 13 MemoryHub tools over streamable-HTTP.
 
 ## memoryhub-core (server-side library)
@@ -198,6 +202,9 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   and viewer memberships are read-only on human and agent write paths. Teams
   and campaign enrollment are managed through shared Core services that stage
   their audit event in the mutation's transaction (#720, #728).
+- Audit read models in `queries/audit.py`: memory access log, agent usage with
+  one definition of "used", usage summaries, a person's reads and activity.
+  `Access.can_view_access_log` limits the log to authors and project admins.
 
 - **Fixed (#553)**: `find_related` wrote each neighbor's stub to the opposite end of the edge, so `RelationshipRead.source_stub` and `target_stub` were inverted in the returned paths. Pre-existing; only observable once #553 began returning these edges through the API.
 - **Procedural retrieval (#553)**: `find_related` requires `tenant_id` and applies it in SQL on the start node, every edge, and every neighbor. Each result hop carries direction and role. `resolve_procedure_entry` uses `metadata_.procedure.entry_step_id` when it names a live in-tenant step, and otherwise the single step with no incoming `precedes` edge.
@@ -303,6 +310,15 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   clients and types are split by domain. `MEMORYHUB_UI_LABS` turns on Labs
   screens (off by default). Page mocks live in `e2e/<page>.fixtures.ts` and
   are loaded by `mockBff` on their own, with `reply(status, body)` for errors.
+- Audit endpoints for pages: `/api/memory/{id}/access-log`, `/api/memory/{id}/usage`,
+  `/api/usage/summary`, `/api/me/reads`, `/api/audit` (my activity) and
+  `/api/audit/event-types`. Opening a memory in the dashboard is recorded as a read.
+- Audit event catalogue (`models/audit_events.py`): every event type, what its
+  `owner_id` means, its label and domain, and the reading sets (served, read,
+  used, owner-visible). Writers and readers use these names; a test fails when
+  code writes an event type that is not listed. Admin actions on a person's
+  agent (owner change, suspend, resume, key revoked) appear in that person's
+  activity.
 
 
 - BFF walker, dashboard views, memory inspector.

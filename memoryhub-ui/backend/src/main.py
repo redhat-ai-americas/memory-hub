@@ -12,6 +12,7 @@ from memoryhub_core.queries.filters import QueryAccessError, QueryValidationErro
 
 from src.access_admin import router as access_admin_router
 from src.accounts_adapter import router as accounts_router
+from src.audit_adapter import router as audit_router
 from src.config import get_settings
 from src.csrf import CrossSiteRequestGuard
 from src.export_adapter import router as export_router
@@ -98,6 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_teams_router)
     app.include_router(access_admin_router)
     app.include_router(accounts_router)
+    app.include_router(audit_router)
 
     # Serve the compiled frontend if dist/ exists (single-container deployment)
     if FRONTEND_DIST.is_dir():
