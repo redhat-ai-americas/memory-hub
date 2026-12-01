@@ -15,11 +15,11 @@ import {
   passthroughSession,
 } from "./helpers.js";
 
-function userParts(text: string): LoosePart[] {
+function userParts(text: string, sessionID = "ses_1"): LoosePart[] {
   return [
     {
       id: "prt_1",
-      sessionID: "ses_1",
+      sessionID,
       messageID: "msg_1",
       type: "text",
       text,
@@ -104,14 +104,14 @@ describe("recall engine — onChatMessage", () => {
         domains: ["k8s"],
       },
     });
-    expect(engine.pendingBlock()).toContain("fact");
+    expect(engine.pendingBlock("ses_1")).toContain("fact");
   });
 
   it("skips short queries", async () => {
     const { client, engine } = makeEngine();
     await engine.onChatMessage({ parts: userParts("hi") });
     expect(client.callMemory).not.toHaveBeenCalled();
-    expect(engine.pendingBlock()).toBeNull();
+    expect(engine.pendingBlock("ses_1")).toBeNull();
   });
 
   it("does nothing when autoRecall is disabled", async () => {
@@ -132,9 +132,9 @@ describe("recall engine — onChatMessage", () => {
         .mockResolvedValueOnce({ results: [] }),
     });
     await engine.onChatMessage({ parts: userParts("first query here") });
-    expect(engine.pendingBlock()).not.toBeNull();
+    expect(engine.pendingBlock("ses_1")).not.toBeNull();
     await engine.onChatMessage({ parts: userParts("second query here") });
-    expect(engine.pendingBlock()).toBeNull();
+    expect(engine.pendingBlock("ses_1")).toBeNull();
   });
 
   it("swallows search errors and warns", async () => {
@@ -147,7 +147,7 @@ describe("recall engine — onChatMessage", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("server down"),
     );
-    expect(engine.pendingBlock()).toBeNull();
+    expect(engine.pendingBlock("ses_1")).toBeNull();
   });
 
   it("clears the timeout timer when the search wins the race", async () => {
@@ -196,7 +196,7 @@ describe("recall engine — onMessagesTransform", () => {
       }),
     });
     await engine.onChatMessage({ parts: userParts("what did we decide?") });
-    expect(engine.pendingBlock()).not.toBeNull();
+    expect(engine.pendingBlock("ses_1")).not.toBeNull();
     return engine;
   }
 
@@ -317,6 +317,90 @@ describe("recall engine — onMessagesTransform", () => {
     };
     engine.onMessagesTransform(output);
     expect(output.messages[0].parts).toHaveLength(1);
+  });
+});
+
+describe("recall engine — session-scoped pending", () => {
+  it("keeps pending recall isolated across interleaved sessions", async () => {
+    const { engine } = makeEngine({
+      callMemory: vi
+        .fn()
+        .mockResolvedValueOnce({
+          results: [{ content: "memory for A", scope: "user", weight: 0.8 }],
+        })
+        .mockResolvedValueOnce({
+          results: [{ content: "memory for B", scope: "user", weight: 0.7 }],
+        }),
+    });
+
+    const partsA = userParts("what did team A decide?", "ses_A");
+    const partsB = userParts("what did team B decide?", "ses_B");
+
+    await engine.onChatMessage({ parts: partsA });
+    await engine.onChatMessage({ parts: partsB });
+
+    expect(engine.pendingBlock("ses_A")).toContain("memory for A");
+    expect(engine.pendingBlock("ses_B")).toContain("memory for B");
+
+    const msgA: LooseMessage = { info: { role: "user" }, parts: [...partsA] };
+    const msgB: LooseMessage = { info: { role: "user" }, parts: [...partsB] };
+    engine.onMessagesTransform({ messages: [msgA] });
+    engine.onMessagesTransform({ messages: [msgB] });
+
+    expect(msgA.parts[0].text).toContain("memory for A");
+    expect(msgA.parts[0].text).not.toContain("memory for B");
+    expect(msgB.parts[0].text).toContain("memory for B");
+    expect(msgB.parts[0].text).not.toContain("memory for A");
+  });
+
+  it("evicts one session on idle without touching another", async () => {
+    const { engine } = makeEngine({
+      callMemory: vi
+        .fn()
+        .mockResolvedValueOnce({
+          results: [{ content: "memory for A", scope: "user" }],
+        })
+        .mockResolvedValueOnce({
+          results: [{ content: "memory for B", scope: "user" }],
+        }),
+    });
+    await engine.onChatMessage({
+      parts: userParts("what did team A decide?", "ses_A"),
+    });
+    await engine.onChatMessage({
+      parts: userParts("what did team B decide?", "ses_B"),
+    });
+
+    engine.onSessionIdle("ses_A");
+    expect(engine.pendingBlock("ses_A")).toBeNull();
+    expect(engine.pendingBlock("ses_B")).toContain("memory for B");
+
+    const msgB: LooseMessage = {
+      info: { role: "user" },
+      parts: userParts("what did team B decide?", "ses_B"),
+    };
+    engine.onMessagesTransform({ messages: [msgB] });
+    expect(msgB.parts[0].text).toContain("memory for B");
+  });
+
+  it("clears every pending block on dispose", async () => {
+    const { engine } = makeEngine({
+      callMemory: vi.fn().mockResolvedValue({
+        results: [{ content: "kept", scope: "user" }],
+      }),
+    });
+    await engine.onChatMessage({
+      parts: userParts("a long enough query", "ses_A"),
+    });
+    await engine.onChatMessage({
+      parts: userParts("another long query", "ses_B"),
+    });
+    engine.clearAll();
+    expect(engine.pendingBlock("ses_A")).toBeNull();
+    expect(engine.pendingBlock("ses_B")).toBeNull();
+    const last = userMessage("a long enough query");
+    engine.onMessagesTransform({ messages: [last] });
+    expect(last.parts).toHaveLength(1);
   });
 });
 
