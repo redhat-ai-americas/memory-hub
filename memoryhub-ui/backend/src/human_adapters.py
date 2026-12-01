@@ -15,18 +15,18 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.config import MinIOSettings, ValkeySettings
+from memoryhub_core.exceptions import LifecycleConflictError
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_ROLE_LABELS, Project
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate, RelationshipCreate, RelationshipType
-from memoryhub_core.queries import browse as browse_queries
 from memoryhub_core.queries import entities as entity_queries
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import mutations as mutation_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.filters import MemoryFilters
-from memoryhub_core.services import project_governance
-from memoryhub_core.services.admin import quarantine_memory, record_moderation_audit, restore_memory
+from memoryhub_core.services import memory_moderation, memory_views, project_governance
+from memoryhub_core.services.admin import record_moderation_audit
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import HttpEmbeddingService
 from memoryhub_core.services.entity import merge_entities, rename_entity
@@ -42,9 +42,6 @@ from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import (
     create_memory as core_create_memory,
 )
-from memoryhub_core.services.memory import (
-    report_contradiction as core_report_contradiction,
-)
 from memoryhub_core.services.memory import stage_memory_delete
 from memoryhub_core.services.memory import (
     update_memory as core_update_memory,
@@ -58,7 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.authorization import AccessDep
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.deletion import delete_capabilities, prepare_human_delete
+from src.deletion import prepare_human_delete
 from src.project_errors import project_errors
 
 router = APIRouter()
@@ -485,12 +482,9 @@ async def relate(body: RelationshipBody, db: DbDep, access: AccessDep):
 
 @router.post("/api/memory/{memory_id}/contradictions", status_code=201)
 async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: AccessDep):
-    node = await _node(db, access, memory_id, lock=True)
-    await _require_write(db, access, node)
-    _record_human_audit(db, access, "memory.contradiction_reported", node.scope, node.owner_id, node.id)
     try:
-        unresolved = await core_report_contradiction(
-            memory_id, body.observed_behavior, body.confidence, access.principal.username, db,
+        unresolved = await memory_moderation.report_contradiction(
+            db, access, memory_id, observed_behavior=body.observed_behavior, confidence=body.confidence,
         )
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail="Memory not found") from None
@@ -510,37 +504,23 @@ async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep):
         if body.target_id is None or body.relationship_type is None:
             raise HTTPException(status_code=422, detail="Target and relationship type required")
         return await _bulk_relate(body.ids, body.target_id, body.relationship_type, db, access)
-    if access.principal.role != "admin":
-        raise HTTPException(status_code=403, detail="Moderation forbidden")
     if body.target_id or body.relationship_type:
         raise HTTPException(status_code=422, detail="Unexpected relationship options")
-    nodes = []
-    for memory_id in sorted(body.ids):
-        node = await _node(db, access, memory_id, lock=True)
-        if not access.can_moderate(node):
-            raise HTTPException(status_code=404, detail="Memory not found")
-        if node.scope == "project" and not await _membership(db, access, node.scope_id, admin=True):
-            raise HTTPException(status_code=404, detail="Memory not found")
-        expected = "active" if body.action == "quarantine" else "quarantined"
-        if node.status != expected:
-            raise HTTPException(status_code=409, detail="Memory status does not permit this transition")
-        nodes.append(node)
-    reason = body.reason.strip() if body.reason else "Dashboard moderation"
-    service = quarantine_memory if body.action == "quarantine" else restore_memory
-    for node in nodes:
-        _record_human_audit(db, access, f"admin.{body.action}", node.scope, node.owner_id, node.id,
-                            {"reason": reason})
-        await service(
-            db, memory_id=node.id, tenant_id=access.principal.tenant_id,
-            actor_id=access.principal.username, actor_type="user", reason=reason, commit=False,
-        )
+    try:
+        nodes = await memory_moderation.set_quarantine(db, access, body.ids, action=body.action, reason=body.reason)
+    except MemoryAccessDeniedError:
+        raise HTTPException(status_code=403, detail="Moderation forbidden") from None
+    except MemoryNotFoundError:
+        raise HTTPException(status_code=404, detail="Memory not found") from None
+    except LifecycleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    previous = "active" if body.action == "quarantine" else "quarantined"
+    reason = body.reason.strip() if body.reason and body.reason.strip() else memory_moderation.DEFAULT_REASON
     await db.commit()
     for node in nodes:
         record_moderation_audit(
             body.action, actor_id=access.principal.username, actor_type="user",
-            tenant_id=access.principal.tenant_id, memory_id=node.id,
-            previous_status="active" if body.action == "quarantine" else "quarantined",
-            reason=reason,
+            tenant_id=access.principal.tenant_id, memory_id=node.id, previous_status=previous, reason=reason,
         )
     return {"done": [str(node.id) for node in nodes], "errors": []}
 
@@ -634,53 +614,49 @@ async def browse_memories(
     per_page: int = Query(20, ge=1, le=100),
 ):
     """Read existing memories with the same human scope as other BFF reads."""
-    query = MemoryFilters(tab=tab, q=q, mode=mode, scope=scope, actor=actor,
-        project=project, domain=domain, min_weight=min_weight, max_weight=max_weight,
-        created_from=created_from, created_to=created_to, branch_type=branch_type, flag=flag, entity=entity)
-    total, memories, branch_counts, report_counts, entities_by_memory, search_mode = await browse_queries.browse_page(
-        db, access, query, sort=sort, order=order, page=page, per_page=per_page,
+    return await memory_views.browse(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        sort=sort, order=order, page=page, per_page=per_page,
     )
-    deletable = await delete_capabilities(db, access, memories)
-    items = []
-    for memory in memories:
-        hidden = not _human_can_see_content(access, memory)
-        writable = access.can_write(memory) and (
-            memory.scope != "project" or memory.scope_id in (
-                access.human_projects if access.principal.role == "user" else access.human_project_admins
-            )
-        )
-        moderatable = access.can_moderate(memory) and (
-            memory.scope != "project" or memory.scope_id in access.human_project_admins
-        )
-        branches = branch_counts.get(memory.id, Counter())
-        items.append({
-            "id": str(memory.id), "stub": "Content hidden" if hidden else memory.stub,
-            "content_preview": "" if hidden else memory.content[:240],
-            "scope": memory.scope, "scope_id": memory.scope_id,
-            "owner_id": access.visible_identity(memory.owner_id),
-            "actor_id": access.visible_identity(memory.actor_id),
-            "driver_id": access.visible_identity(memory.driver_id),
-            "domains": [] if hidden else (memory.domains or []),
-            "weight": memory.weight, "version": memory.version,
-            "is_current": memory.is_current, "status": memory.status,
-            "content_type": memory.content_type,
-            "branch_count": sum(branches.values()),
-            "branch_summary": [{"type": kind, "count": count} for kind, count in branches.items()],
-            "open_contradictions": report_counts.get(memory.id, 0),
-            "near_duplicate": None, "created_at": memory.created_at,
-            "updated_at": memory.updated_at, "deleted_at": memory.deleted_at,
-            "relevant_until": memory.relevant_until, "score": None,
-            "entities": [] if hidden else entities_by_memory.get(memory.id, []),
-            "entity_count": 0 if hidden else len(entities_by_memory.get(memory.id, [])),
-            "redacted": hidden,
-            "capabilities": {"write": writable, "moderate": moderatable},
-            "can_delete": deletable[memory.id],
-        })
-    tabs, facets = await browse_queries.browse_facets(db, access)
-    return {"items": items, "total": total, "page": page, "per_page": per_page,
-            "search_mode": search_mode, "metadata_only": access.principal.role == "admin",
-            "hidden_scopes": ["user", "enterprise"] if access.principal.role == "admin" else [],
-            "tab_counts": tabs, "facets": facets}
+
+
+def _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+             created_from, created_to, branch_type, flag, entity) -> MemoryFilters:
+    return MemoryFilters(tab=tab, q=q, mode=mode, scope=scope, actor=actor, project=project, domain=domain,
+                         min_weight=min_weight, max_weight=max_weight, created_from=created_from,
+                         created_to=created_to, branch_type=branch_type, flag=flag, entity=entity)
+
+
+@router.get("/api/memories/timeline")
+async def memory_timeline(
+    db: DbDep,
+    access: AccessDep,
+    tab: Literal["current", "all", "quarantined", "deleted"] = "current",
+    q: str | None = None,
+    mode: Literal["semantic", "text", "metadata"] = "semantic",
+    scope: list[str] | None = Query(None),
+    actor: list[str] | None = Query(None),
+    project: str | None = None,
+    domain: list[str] | None = Query(None),
+    min_weight: float | None = Query(None, ge=0, le=1),
+    max_weight: float | None = Query(None, ge=0, le=1),
+    created_from: date | None = None,
+    created_to: date | None = None,
+    branch_type: str | None = None,
+    flag: list[str] | None = Query(None),
+    entity: uuid.UUID | None = None,
+    bucket: Literal["day", "week", "month"] = "day",
+    field: Literal["created", "updated"] = "created",
+    start: date | None = Query(None, alias="from"),
+    end: date | None = Query(None, alias="to"),
+):
+    """Memories per period over the same selection as the browser."""
+    return await memory_views.timeline(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        bucket=bucket, field=field, start=start, end=end,
+    )
 
 
 def _entity_type(node: MemoryNode) -> str:

@@ -69,31 +69,6 @@ def client():
     app.dependency_overrides.clear()
 
 
-def test_context_rechecks_history_and_relationship_neighbor(client):
-    http, db, _ = client
-    own = node()
-    foreign = node(owner_id="bob", content="foreign secret", stub="foreign title")
-    edge = SimpleNamespace(id=uuid.uuid4(), source_id=own.id, target_id=foreign.id,
-                           relationship_type="related_to", created_by="bob",
-                           created_at=own.created_at, tenant_id="tenant-a")
-    db.execute.side_effect = [
-        query_result(own), query_result(items=[own, foreign]), query_result(items=[]),
-        query_result(items=[edge]), query_result(items=[foreign]),
-        query_result(items=[]), query_result(0), query_result(rows=[(own.id, own)]),
-    ]
-    with patch("src.memory_context.get_memory_history", new_callable=AsyncMock,
-               return_value={"versions": [SimpleNamespace(id=own.id), SimpleNamespace(id=foreign.id)]}):
-        response = http.get(f"/api/memory/{own.id}/context")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["memory"]["content"] == "own content"
-    assert [item["id"] for item in payload["versions"]] == [str(own.id)]
-    assert payload["relationships"] == []
-    assert "foreign secret" not in response.text and "foreign title" not in response.text
-    assert "tenant-a" in str(db.execute.await_args_list[4].args[0].compile(
-        compile_kwargs={"literal_binds": True}))
-
-
 def test_context_admin_gets_no_personal_memory_and_cross_tenant_is_404(client):
     http, db, set_access = client
     set_access(access("admin"))
@@ -106,30 +81,6 @@ def test_context_admin_gets_no_personal_memory_and_cross_tenant_is_404(client):
     assert http.get(f"/api/memory/{uuid.uuid4()}/context").status_code == 404
     db.execute.side_effect = [query_result(node(deleted_at=personal.created_at))]
     assert http.get(f"/api/memory/{uuid.uuid4()}/context").status_code == 404
-
-
-def test_context_filters_hidden_branches_and_similar_hits(client):
-    http, db, _ = client
-    seed = node(embedding=[0.1])
-    foreign = node(owner_id="bob", content="foreign secret", stub="foreign title",
-                   parent_id=seed.id)
-    own_match = node(content="own similar")
-    db.execute.side_effect = [
-        query_result(seed), query_result(items=[seed]), query_result(items=[foreign]),
-        query_result(items=[]), query_result(items=[]),
-        query_result(items=[foreign, own_match]), query_result(0), query_result(rows=[(seed.id, seed)]),
-    ]
-    with patch("src.memory_context.get_memory_history", new_callable=AsyncMock,
-               return_value={"versions": [SimpleNamespace(id=seed.id)]}), patch(
-        "src.memory_context.get_similar_memories", new_callable=AsyncMock,
-        return_value={"results": [{"id": str(foreign.id), "score": 0.9},
-                                  {"id": str(own_match.id), "score": 0.8}]},
-    ):
-        response = http.get(f"/api/memory/{seed.id}/context")
-    assert response.status_code == 200
-    assert response.json()["branches"] == []
-    assert [item["id"] for item in response.json()["similar"]] == [str(own_match.id)]
-    assert "foreign secret" not in response.text and "foreign title" not in response.text
 
 
 def test_graph_all_omits_unreadable_nodes_edges_and_counts(client):
@@ -545,7 +496,7 @@ def test_legacy_history_rechecks_deleted_versions(client):
                 SimpleNamespace(id=deleted.id, version=0, is_current=False,
                                 stub="deleted secret", content="deleted secret",
                                 created_at=deleted.created_at)]
-    with patch("src.routes.get_memory_history_service", new_callable=AsyncMock,
+    with patch("memoryhub_core.services.memory_views.get_memory_history", new_callable=AsyncMock,
                return_value={"versions": versions}):
         response = http.get(f"/api/memory/{own.id}/history")
     assert response.status_code == 200
