@@ -136,17 +136,20 @@ class ClientResponse(BaseModel):
 class ClientCreatedResponse(ClientResponse):
     client_secret: str
     api_key: str
+    api_key_expires_at: datetime | None = None
 
 
 class SecretRotatedResponse(BaseModel):
     client_id: str
     client_secret: str
     api_key: str
+    api_key_expires_at: datetime | None = None
 
 
 class ApiKeyRotatedResponse(BaseModel):
     client_id: str
     api_key: str
+    api_key_expires_at: datetime | None = None
 
 
 class PublicConfigResponse(BaseModel):

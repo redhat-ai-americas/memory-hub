@@ -12,14 +12,17 @@ async def active_client_for_key(
     session: AsyncSession, key_hash: str, *, tenant_id: str | None = None,
 ) -> tuple[OAuthClient, ApiKey | None] | None:
     """Resolve a legacy or stand-alone key using the same active-key policy."""
-    client_stmt = select(OAuthClient).where(OAuthClient.api_key_hash == key_hash, OAuthClient.active)
+    now = datetime.now(UTC)
+    client_stmt = select(OAuthClient).where(
+        OAuthClient.api_key_hash == key_hash, OAuthClient.active,
+        or_(OAuthClient.api_key_expires_at.is_(None), OAuthClient.api_key_expires_at > now),
+    )
     if tenant_id is not None:
         client_stmt = client_stmt.where(OAuthClient.tenant_id == tenant_id)
     client = (await session.execute(client_stmt)).scalar_one_or_none()
     if client is not None:
         return client, None
 
-    now = datetime.now(UTC)
     key_stmt = (
         select(OAuthClient, ApiKey)
         .join(ApiKey, ApiKey.client_id == OAuthClient.client_id)

@@ -170,7 +170,10 @@ async def test_tenant_defaults_reach_people_who_saved_nothing(prefs_env):
     [event] = await _events(prefs_env, "settings.tenant_changed")
     assert event.actor_id == "admin" and set(event.event_metadata["changed"]) == {
         "organization.name", "organization.time_zone", "user_defaults.write.default_weight",
-        "user_defaults.behavior_template", "user_defaults.dreaming_enabled"}
+        "user_defaults.behavior_template", "user_defaults.dreaming_enabled",
+        "retrieval.max_results", "retrieval.max_response_tokens",
+        "quotas.default_project_quota", "quotas.key_lifetime_days",
+        "audit.retention.conversation_days"}
     assert event.event_metadata["before"]["organization.name"] == ""
     assert event.event_metadata["after"]["organization.name"] == "Lumen Robotics"
     assert event.event_metadata["before"]["user_defaults.write.default_weight"] == 0.7

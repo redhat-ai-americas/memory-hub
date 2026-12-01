@@ -113,6 +113,7 @@ async def _admin_request(
     json_body: dict | None = None,
     tenant_id: str | None = None,
     owner: str | None = None,
+    extra_params: dict[str, str] | None = None,
 ) -> httpx.Response:
     """Make an authenticated request to the auth service admin API."""
     if not settings.auth_service_url:
@@ -127,6 +128,8 @@ async def _admin_request(
         params["tenant_id"] = tenant_id
     if owner is not None:
         params["owner"] = owner
+    if extra_params:
+        params.update(extra_params)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.request(
@@ -542,6 +545,13 @@ def _client_capabilities(access: AccessDep) -> dict:
     }
 
 
+async def _client_policy(db: AsyncSession, tenant_id: str) -> dict:
+    """Load client policy without coupling route unit-test doubles to SQLAlchemy."""
+    if isinstance(db, AsyncSession):
+        return await user_prefs.tenant_policy(db, tenant_id)
+    return user_prefs.validate_tenant(user_prefs.BUILTIN_TENANT)
+
+
 def _client_scopes_allowed(access: AccessDep, scopes: list[str], identity_type: str) -> None:
     # Human role alone cannot grant project/organizational/service-wide writes:
     # the current client model has no per-client project or object grant.
@@ -616,6 +626,7 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
     if access.principal.role == "user" and body.identity_type != "user":
         raise HTTPException(status_code=403, detail="Only user agents can be created")
     _client_scopes_allowed(access, body.default_scopes, body.identity_type)
+    policy = await _client_policy(db, access.principal.tenant_id)
     await _reject_existing_identity_claim(db, settings, body.client_id, access.principal.tenant_id)
     payload = body.model_dump()
     payload["tenant_id"] = access.principal.tenant_id
@@ -623,6 +634,7 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
     # Admin-created clients are service-only until the product has a trusted
     # way to assign a user-type client to the intended person.
     payload["owner"] = access.principal.username
+    payload["api_key_lifetime_days"] = policy["quotas"]["key_lifetime_days"]
     resp = await _admin_request(
         settings, "POST", "/admin/clients",
         json_body=payload, tenant_id=access.principal.tenant_id,
@@ -664,7 +676,7 @@ async def update_client(
 @router.post("/api/clients/{client_id}/rotate-secret", response_model=SecretRotatedResponse)
 async def rotate_client_secret(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
-    policy = await user_prefs.tenant_policy(db, access.principal.tenant_id)
+    policy = await _client_policy(db, access.principal.tenant_id)
     if policy["quotas"]["connection_methods"] == "keys":
         raise HTTPException(status_code=403, detail="OAuth client credentials are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
@@ -674,6 +686,7 @@ async def rotate_client_secret(client_id: str, db: DbDep, settings: SettingsDep,
         settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/rotate-secret",
         tenant_id=access.principal.tenant_id,
         owner=access.principal.username,
+        extra_params={"api_key_lifetime_days": str(policy["quotas"]["key_lifetime_days"])},
     )
     return resp.json()
 
@@ -681,7 +694,7 @@ async def rotate_client_secret(client_id: str, db: DbDep, settings: SettingsDep,
 @router.post("/api/clients/{client_id}/rotate-api-key", response_model=ApiKeyRotatedResponse)
 async def rotate_api_key(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
-    policy = await user_prefs.tenant_policy(db, access.principal.tenant_id)
+    policy = await _client_policy(db, access.principal.tenant_id)
     if policy["quotas"]["connection_methods"] == "oauth":
         raise HTTPException(status_code=403, detail="API keys are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
@@ -691,6 +704,7 @@ async def rotate_api_key(client_id: str, db: DbDep, settings: SettingsDep, acces
         settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/rotate-api-key",
         tenant_id=access.principal.tenant_id,
         owner=access.principal.username,
+        extra_params={"api_key_lifetime_days": str(policy["quotas"]["key_lifetime_days"])},
     )
     return resp.json()
 

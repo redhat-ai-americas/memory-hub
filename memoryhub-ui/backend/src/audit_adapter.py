@@ -28,6 +28,7 @@ from memoryhub_core.models.audit_events import EVENT_TYPES, catalogue
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.queries import audit as audit_queries
 from memoryhub_core.queries import memories as memory_queries
+from memoryhub_core.services import user_prefs
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import Access, AccessDep
@@ -148,6 +149,10 @@ async def my_activity(db: DbDep, access: AccessDep, days: Days = 30,
                       event_type: Annotated[list[str] | None, Query()] = None,
                       decision: Literal["allowed", "denied"] | None = None, page: Page = 1, per_page: PerPage = 50):
     _people_only(access)
+    policy = await user_prefs.tenant_policy(db, access.principal.tenant_id)
+    # The tenant's summary retention is the hard upper bound for personal
+    # activity. A client cannot extend the audit window with a query parameter.
+    days = min(days, policy["audit"]["retention"]["summary_days"])
     data = await audit_queries.activity(db, access, days=days, event_types=event_type, decision=decision,
                                         page=page, per_page=per_page)
     ids = {e.memory_id for e in data["items"] if e.memory_id}
