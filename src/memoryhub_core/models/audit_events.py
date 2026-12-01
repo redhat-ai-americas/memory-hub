@@ -55,9 +55,15 @@ DOMAIN_LABELS = {
     "access": "Dashboard access",
     "connection": "Connection checks",
     "settings": "Settings",
+    "curation": "Curation",
 }
 
 _EVENTS = (
+    EventType("curation.rule_matched", MEMORY_OWNER, "Rule matched"),
+    EventType("curation.scan_queued", ACTOR, "Curation scan queued"),
+    EventType("curation.scan_started", ACTOR, "Curation scan started"),
+    EventType("curation.scan_completed", ACTOR, "Curation scan completed"),
+    EventType("curation.scan_failed", ACTOR, "Curation scan failed"),
     # Memories (MCP tools, dashboard, lifecycle)
     EventType("memory.write", MEMORY_OWNER, "Write"),
     EventType("memory.update", MEMORY_OWNER, "Update"),

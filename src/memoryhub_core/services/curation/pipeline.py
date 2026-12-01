@@ -43,6 +43,8 @@ async def run_curation_pipeline(
     gate_threshold: float | None = None,
     force: bool = False,
     commit_seed: bool = True,
+    exclude_memory_id: uuid.UUID | None = None,
+    allowed_layers: frozenset[str] | None = None,
 ) -> dict:
     """Run the full inline curation pipeline on a pending memory write.
 
@@ -90,12 +92,14 @@ async def run_curation_pipeline(
             _seeded_tenants.add(tenant_id)
 
     flags: list[str] = []
+    matched_rules: list[str] = []
     rules = await load_rules(
         trigger="on_write",
         owner_id=owner_id,
         scope=scope,
         session=session,
         tenant_id=tenant_id,
+        allowed_layers=allowed_layers,
     )
 
     # --- Tier 1: Regex scanning ---
@@ -106,8 +110,9 @@ async def run_curation_pipeline(
 
         config = rule.config or {}
         pattern_set = config.get("pattern_set")
-        blocked_result = _apply_regex_rule(rule, content, pattern_set, config, flags)
+        blocked_result = _apply_regex_rule(rule, content, pattern_set, config, flags, matched_rules)
         if blocked_result is not None:
+            blocked_result["matched_rules"] = matched_rules
             return blocked_result
 
     # --- Tier 2: Embedding similarity ---
@@ -129,6 +134,7 @@ async def run_curation_pipeline(
             session=session,
             tenant_id=tenant_id,
             flag_threshold=flag_threshold,
+            exclude_id=exclude_memory_id,
         )
 
         similar_count = sim.similar_count
@@ -137,9 +143,13 @@ async def run_curation_pipeline(
 
         if nearest_score is not None and not force:
             if nearest_score >= reject_threshold:
-                return await _gated("exact_duplicate", nearest_id, nearest_score, similar_count, session)
+                gated = await _gated("exact_duplicate", nearest_id, nearest_score, similar_count, session)
+                gated["matched_rules"] = [*matched_rules, "exact_duplicate"]
+                return gated
             elif nearest_score >= gate_threshold:
-                return await _gated("near_duplicate", nearest_id, nearest_score, similar_count, session)
+                gated = await _gated("near_duplicate", nearest_id, nearest_score, similar_count, session)
+                gated["matched_rules"] = [*matched_rules, "near_duplicate"]
+                return gated
 
         if similar_count > 0:
             flags.append("possible_duplicate")
@@ -152,13 +162,17 @@ async def run_curation_pipeline(
         "nearest_id": nearest_id,
         "nearest_score": nearest_score,
         "flags": flags,
+        "matched_rules": matched_rules,
     }
 
 
 # -- Helpers --
 
 
-def _apply_regex_rule(rule, content: str, pattern_set: str | None, config: dict, flags: list[str]) -> dict | None:
+def _apply_regex_rule(
+    rule, content: str, pattern_set: str | None, config: dict,
+    flags: list[str], matched_rules: list[str] | None = None,
+) -> dict | None:
     """Evaluate one regex-tier rule against content.
 
     Mutates flags in place for advisory (flag) actions.
@@ -166,6 +180,8 @@ def _apply_regex_rule(rule, content: str, pattern_set: str | None, config: dict,
     """
     if pattern_set in ("secrets", "pii"):
         scan_results = scan_content(content, pattern_set=pattern_set)
+        if scan_results and matched_rules is not None:
+            matched_rules.append(rule.name)
         for scan_result in scan_results:
             if rule.action in _TERMINAL_ACTIONS:
                 return _blocked(rule.name, scan_result.detail)
@@ -176,6 +192,8 @@ def _apply_regex_rule(rule, content: str, pattern_set: str | None, config: dict,
         custom_results = scan_with_custom_patterns(
             content, {rule.name: config["pattern"]}
         )
+        if custom_results and matched_rules is not None:
+            matched_rules.append(rule.name)
         for scan_result in custom_results:
             if rule.action in _TERMINAL_ACTIONS:
                 return _blocked(rule.name, scan_result.detail)

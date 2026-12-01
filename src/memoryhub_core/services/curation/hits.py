@@ -1,0 +1,38 @@
+"""Durable, content-free evidence that an inline curation rule fired."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from memoryhub_core.models.audit import AuditLog
+
+
+def stage_rule_hits(
+    session: AsyncSession, *, rules: list[str], actor_id: str,
+    driver_id: str, owner_id: str, scope: str, tenant_id: str,
+    decision: str = "allowed",
+) -> None:
+    """Stage one hit per effective rule in the caller's transaction."""
+    for name in dict.fromkeys(rules):
+        session.add(AuditLog(
+            event_type="curation.rule_matched", actor_id=actor_id,
+            driver_id=driver_id, scope=scope, owner_id=owner_id,
+            tenant_id=tenant_id, decision=decision,
+            event_metadata={"rule": name},
+        ))
+
+
+async def record_denied_rule_hits(
+    session: AsyncSession, *, rules: list[str], actor_id: str,
+    driver_id: str, owner_id: str, scope: str, tenant_id: str,
+) -> None:
+    """Commit denied hits independently so the refused write can roll back."""
+    if not rules:
+        return
+    if session.bind is None:
+        raise RuntimeError("A database engine is required to audit denied rule hits")
+    async with AsyncSession(bind=session.bind) as audit_session:
+        stage_rule_hits(
+            audit_session, rules=rules, actor_id=actor_id,
+            driver_id=driver_id, owner_id=owner_id, scope=scope,
+            tenant_id=tenant_id, decision="denied",
+        )
+        await audit_session.commit()
