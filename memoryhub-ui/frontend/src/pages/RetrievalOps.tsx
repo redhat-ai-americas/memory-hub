@@ -56,7 +56,7 @@ const CheckEditor: React.FC<{ initial?: SavedQuery; close: () => void; saved: ()
   </section>;
 };
 
-const Checks: React.FC = () => {
+export const Checks: React.FC = () => {
   const toast = useToast();
   const state = useApi(() => retrievalApi.checks());
   const [editing, setEditing] = useState<SavedQuery | 'new' | null>(null);
@@ -138,7 +138,7 @@ const Health: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
   </>;
 };
 
-const Jobs: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
+export const Jobs: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
   const toast = useToast();
   const [status, setStatus] = useState('');
   const [kind, setKind] = useState('');
