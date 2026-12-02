@@ -30,6 +30,7 @@ async def promote_memory(
     *,
     tenant_id: str,
     promoted_by: str,
+    owner_id: str | None = None,
     target_scope_id: str | None = None,
     project_id: str | None = None,
     commit: bool = True,
@@ -48,6 +49,8 @@ async def promote_memory(
         embedding_service: Embedding service for the new memory.
         tenant_id: Tenant ID for both source and promoted memory.
         promoted_by: User or agent performing the promotion.
+        owner_id: Owner of the published copy, when a person proposed an
+            owner's personal memory by invitation. Defaults to promoted_by.
         target_scope_id: Scope ID for the target (e.g., project ID for
             project scope). Required for project/role scopes.
         project_id: Project context for the promotion (used for authz).
@@ -94,7 +97,7 @@ async def promote_memory(
         scope=target_scope,
         scope_id=target_scope_id,
         weight=source.weight,
-        owner_id=promoted_by,
+        owner_id=owner_id or promoted_by,
         metadata=promoted_metadata,
         domains=source.domains,
         content_type=source.content_type,
