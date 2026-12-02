@@ -439,3 +439,41 @@ async def test_mcp_agents_use_the_same_project_rules(pt):
                               "or user_id in ('deploy-bot', 'mcp-reader')"))
         await db.execute(text("delete from projects where name = 'comet-p'"))
         await db.commit()
+
+
+async def test_campaign_creation_editing_and_tenant_isolation(pt):
+    http = pt["http"]
+    pt["act_as"]("carol")
+    assert (await http.post("/api/campaigns", json={"name": "Beacon"})).status_code == 403
+
+    pt["act_as"]("manager1")
+    made = await http.post("/api/campaigns", json={
+        "name": "Beacon", "description": "Shared launch", "default_ttl_days": 45,
+    })
+    assert made.status_code == 201, made.text
+    campaign = made.json()
+    assert (campaign["name"], campaign["default_ttl_days"], campaign["status"]) == ("Beacon", 45, "active")
+    assert (await http.post("/api/campaigns", json={"name": "Beacon"})).status_code == 409
+    changed = await http.patch(f"/api/campaigns/{campaign['id']}", json={
+        "description": "Launch complete", "status": "completed",
+    })
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["status"] == "completed"
+    assert (await http.patch(f"/api/campaigns/{campaign['id']}", json={"description": "again"})).status_code == 409
+    foreign = await http.patch(f"/api/campaigns/{pt['campaigns']['foreign']}", json={"description": "hidden"})
+    assert foreign.status_code == 404
+
+    created = await pt["events"]("campaign.created")
+    updated = await pt["events"]("campaign.updated")
+    assert len(created) == len(updated) == 1
+    assert updated[0].event_metadata["before"]["status"] == "active"
+    assert updated[0].event_metadata["after"]["status"] == "completed"
+
+
+async def test_campaign_creation_rolls_back_when_audit_fails(pt):
+    pt["act_as"]("owner1")
+    with patch("memoryhub_core.services.project_governance.stage_event", side_effect=RuntimeError("audit failed")):
+        with pytest.raises(RuntimeError, match="audit failed"):
+            await pt["http"].post("/api/campaigns", json={"name": "Not persisted"})
+    rows = await pt["scalar"](select(Campaign).where(Campaign.tenant_id == TENANT, Campaign.name == "Not persisted"))
+    assert rows == []

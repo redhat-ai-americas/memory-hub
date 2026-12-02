@@ -61,6 +61,18 @@ class CampaignLinkBody(StrictBody):
     campaign_id: uuid.UUID
 
 
+class CampaignCreateBody(StrictBody):
+    name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=4000)
+    default_ttl_days: int | None = Field(default=None, ge=1, le=project_governance.MAX_TTL_DAYS)
+
+
+class CampaignPatchBody(StrictBody):
+    description: str | None = Field(default=None, max_length=4000)
+    default_ttl_days: int | None = Field(default=None, ge=1, le=project_governance.MAX_TTL_DAYS)
+    status: Literal["active", "completed", "archived"] | None = None
+
+
 class TeamLinkBody(StrictBody):
     team_id: uuid.UUID
 
@@ -210,6 +222,34 @@ async def list_campaigns(db: DbDep, access: AccessDep):
         "my_projects": [p for p in projects[c.id] if p in mine],
         "enrollable": c.status == "active",
     } for c in campaigns]}
+
+
+def _campaign_view(campaign) -> dict:
+    return {
+        "id": str(campaign.id), "name": campaign.name, "description": campaign.description,
+        "status": campaign.status,
+        "default_ttl_days": campaign.default_ttl.days if campaign.default_ttl else None,
+    }
+
+
+@router.post("/api/campaigns", status_code=201)
+async def create_campaign(body: CampaignCreateBody, db: DbDep, access: AccessDep):
+    with project_errors():
+        campaign = await project_governance.create_campaign(db, _actor(access), **body.model_dump())
+        await db.commit()
+    return _campaign_view(campaign)
+
+
+@router.patch("/api/campaigns/{campaign_id}")
+async def update_campaign(campaign_id: uuid.UUID, body: CampaignPatchBody, db: DbDep, access: AccessDep):
+    if not body.model_fields_set:
+        raise HTTPException(status_code=422, detail="No campaign changes supplied")
+    with project_errors():
+        campaign = await project_governance.update_campaign(
+            db, _actor(access), campaign_id, **body.model_dump(exclude_unset=True),
+        )
+        await db.commit()
+    return _campaign_view(campaign)
 
 
 async def _team_views(db: AsyncSession, access, rows) -> list[dict]:

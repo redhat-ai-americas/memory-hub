@@ -7,6 +7,8 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 from memoryhub_core.exceptions import (
+    CampaignAlreadyExistsError,
+    CampaignNotFoundError,
     LastAdminError,
     LastOwnerError,
     MembershipNotFoundError,
@@ -29,6 +31,10 @@ def project_errors() -> Iterator[None]:
         yield
     except ProjectNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found") from None
+    except CampaignNotFoundError:
+        raise HTTPException(status_code=404, detail="Campaign not found") from None
+    except CampaignAlreadyExistsError:
+        raise HTTPException(status_code=409, detail="Campaign already exists") from None
     except MembershipNotFoundError:
         raise HTTPException(status_code=404, detail="Project membership not found") from None
     except TeamNotFoundError:

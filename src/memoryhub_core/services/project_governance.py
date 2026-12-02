@@ -16,7 +16,7 @@ project keeps at least one manager.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete
@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.exceptions import (
+    CampaignAlreadyExistsError,
+    CampaignNotFoundError,
     LastAdminError,
     LastOwnerError,
     MembershipNotFoundError,
@@ -39,7 +41,7 @@ from memoryhub_core.exceptions import (
     ProjectStateError,
     TeamNotFoundError,
 )
-from memoryhub_core.models.campaign import CampaignMembership
+from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.project import (
     AGENT_LOADING_POLICIES,
     PROJECT_MANAGER_ROLES,
@@ -331,6 +333,78 @@ async def leave_campaign(db: AsyncSession, actor: ActorContext, name: str, campa
     await db.delete(row)
     await db.flush()
     _audit(db, actor, "project.campaign_left", name, campaign_id=str(campaign_id))
+
+
+def _campaign_audit(db: AsyncSession, actor: ActorContext, event_type: str, campaign: Campaign, **changes) -> None:
+    stage_event(
+        db, actor_id=actor.actor_id, tenant_id=actor.tenant_id, event_type=event_type,
+        scope="campaign", owner_id=actor.actor_id,
+        metadata={"campaign_id": str(campaign.id), "via": actor.via, **changes},
+    )
+
+
+def _campaign_state(campaign: Campaign) -> dict:
+    return {
+        "description": campaign.description,
+        "default_ttl_days": campaign.default_ttl.days if campaign.default_ttl else None,
+        "status": campaign.status,
+    }
+
+
+async def create_campaign(
+    db: AsyncSession, actor: ActorContext, *, name: str, description: str | None = None,
+    default_ttl_days: int | None = None,
+) -> Campaign:
+    """Create a tenant campaign and stage its audit in the caller's transaction."""
+    if not actor.administers:
+        raise ProjectAccessDeniedError(name)
+    if not name.strip() or default_ttl_days is not None and not 1 <= default_ttl_days <= MAX_TTL_DAYS:
+        raise ValueError("Invalid campaign name or TTL")
+    campaign = Campaign(
+        name=name.strip(), description=description, tenant_id=actor.tenant_id,
+        default_ttl=timedelta(days=default_ttl_days) if default_ttl_days else None,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(campaign)
+            await db.flush()
+    except IntegrityError as exc:
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint == "uq_campaigns_tenant_name" or "uq_campaigns_tenant_name" in str(exc.orig):
+            raise CampaignAlreadyExistsError(name) from exc
+        raise
+    _campaign_audit(db, actor, "campaign.created", campaign, name=campaign.name)
+    return campaign
+
+
+async def update_campaign(
+    db: AsyncSession, actor: ActorContext, campaign_id: uuid.UUID, *,
+    description: Any = UNSET, default_ttl_days: Any = UNSET,
+    status: Any = UNSET,
+) -> Campaign:
+    """Edit an active campaign or complete/archive it under a row lock."""
+    if not actor.administers:
+        raise ProjectAccessDeniedError(str(campaign_id))
+    campaign = await campaign_queries.campaign_for_tenant(db, actor.tenant_id, campaign_id, lock=True)
+    if campaign is None:
+        raise CampaignNotFoundError(campaign_id)
+    if campaign.status != "active":
+        raise ProjectStateError("Completed or archived campaigns cannot be changed")
+    if default_ttl_days is not UNSET and default_ttl_days is not None and not 1 <= default_ttl_days <= MAX_TTL_DAYS:
+        raise ValueError("Invalid campaign TTL")
+    if status is not UNSET and status not in {"active", "completed", "archived"}:
+        raise ValueError("Invalid campaign status")
+    before = _campaign_state(campaign)
+    if description is not UNSET:
+        campaign.description = description
+    if default_ttl_days is not UNSET:
+        campaign.default_ttl = timedelta(days=default_ttl_days) if default_ttl_days else None
+    if status is not UNSET:
+        campaign.status = status
+    after = _campaign_state(campaign)
+    if before != after:
+        _campaign_audit(db, actor, "campaign.updated", campaign, before=before, after=after)
+    return campaign
 
 
 async def link_team(db: AsyncSession, actor: ActorContext, name: str, team_id: uuid.UUID) -> bool:
