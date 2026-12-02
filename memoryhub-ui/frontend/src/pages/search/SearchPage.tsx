@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '@/api/client';
 import { searchApi } from '@/api/search';
+import { savedQueriesApi } from '@/api/savedQueries';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { copyText, Empty, ErrorState, Icon, SkLines, Standby, Tokens, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import type { HashRoute } from '@/hooks/useHashRoute';
-import type { ExplainResult, SearchResponse, SearchServiceHealth } from '@/types/search';
+import type { ExplainResult, SavedQuery, SearchResponse, SearchServiceHealth } from '@/types/search';
 import { CompareCard } from './Compare';
 import { Funnel, WhyNot } from './Explain';
 import { defaultForm, signalMeta, toRequest, type SearchForm } from './model';
 import { ResultList } from './Results';
+import { SavedQueries } from './SavedQueries';
 import { SearchFormPanel } from './SearchFormPanel';
 import { SnippetCard } from './Snippet';
 
@@ -68,6 +70,7 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const [compareB, setCompareB] = useState<SearchForm | null>(null);
   const [resultB, setResultB] = useState<SearchResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [loaded, setLoaded] = useState<SavedQuery | null>(null);
   const health = useApi(() => searchApi.searchHealth(), []);
 
   useEffect(() => {
@@ -105,6 +108,35 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     }
   };
 
+  const loadQuery = (query: SavedQuery) => {
+    const next = { ...defaultForm(), ...query.request } as SearchForm;
+    setForm(next);
+    setLoaded(query);
+    void run({ body: next, explain: query.expected });
+  };
+
+  const savedId = route.params.get('saved');
+  useEffect(() => {
+    if (!savedId) return;
+    savedQueriesApi.list().then(({ items }) => {
+      const query = items.find((item) => item.id === savedId);
+      if (query) loadQuery(query);
+    }).catch(() => undefined);
+    // A shared check link loads once when its ID changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedId]);
+
+  const toggleExpected = async (id: string) => {
+    if (!loaded?.mine) return;
+    const expected = loaded.expected.includes(id) ? loaded.expected.filter((item) => item !== id) : [...loaded.expected, id];
+    try {
+      await savedQueriesApi.update(loaded.id, { expected });
+      setLoaded({ ...loaded, expected, is_check: expected.length > 0 });
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : String(cause), 'err');
+    }
+  };
+
   const results = result?.results ?? [];
   const totalMs = result ? Math.max(1, result.stages.reduce((a, s) => a + s.ms, 0)) : 1;
   const mode = ran?.mode ?? form.mode;
@@ -127,9 +159,12 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
           </>
         }
         actions={
-          <button type="button" className="btn bs" onClick={copyMcp} disabled={!result} title={result ? undefined : 'Run a search first'}>
-            Copy as MCP call
-          </button>
+          <>
+            <SavedQueries form={form} projects={projects} ownerFilter={ownerFilter} onLoad={loadQuery} />
+            <button type="button" className="btn bs" onClick={copyMcp} disabled={!result} title={result ? undefined : 'Run a search first'}>
+              Copy as MCP call
+            </button>
+          </>
         }
       />
       <div className="body">
@@ -236,6 +271,14 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
                     </div>
                   </div>
 
+                  {loaded && <div className="alert" role="status">
+                    <span style={{ flex: 1 }}><b>{loaded.name}</b> · saved query{loaded.mine ? '' : ` by ${loaded.owner}`}
+                      {loaded.is_check ? ` · retrieval check with ${loaded.expected.length} expected ${loaded.expected.length === 1 ? 'memory' : 'memories'}` : ''}
+                    </span>
+                    {loaded.is_check && <a href="#/quality?tab=checks" className="sm">Retrieval checks</a>}
+                    <button type="button" className="link-btn sm" onClick={() => setLoaded(null)}>Close</button>
+                  </div>}
+
                   <Funnel result={result} />
 
                   <WhyNot
@@ -291,7 +334,9 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
                               : 'Nothing matched this query among the memories you may read. Try fewer words or fewer filters.'}
                         </Empty>
                       ) : (
-                        <ResultList results={results} mode={mode} expanded={expanded} onExpand={() => setExpanded(true)} />
+                        <ResultList results={results} mode={mode} expanded={expanded} onExpand={() => setExpanded(true)}
+                          expected={loaded ? new Set(loaded.expected) : undefined}
+                          onToggleExpected={loaded?.mine && me?.labs ? (id) => void toggleExpected(id) : undefined} />
                       ))}
                     {tab === 'context' && <pre>{result.assembled_context || '(empty)'}</pre>}
                     {tab === 'json' && <pre className="small">{JSON.stringify(result, null, 2)}</pre>}

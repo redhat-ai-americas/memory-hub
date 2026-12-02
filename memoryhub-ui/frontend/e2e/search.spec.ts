@@ -199,6 +199,27 @@ test('user: nested branches show under their parent', async ({ page }) => {
   expectClean(bff, errors);
 });
 
+test('user: saved queries reopen the same Core search and can be linked from retrieval checks', async ({ page }) => {
+  const bff = await mockBff(page, 'user');
+  const errors = watch(page);
+  const bodies = searchBodies(page);
+  await page.goto('/#/search');
+  await runSearch(page, 'lighthouse');
+  await page.getByRole('button', { name: 'Saved queries' }).click();
+  await page.getByRole('button', { name: 'Save current query…' }).click();
+  await page.getByRole('dialog', { name: 'Save query' }).getByLabel('Name').fill('Lighthouse check');
+  await page.getByRole('dialog', { name: 'Save query' }).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Lighthouse check' })).toBeVisible();
+  await page.getByLabel('Query', { exact: true }).fill('different query');
+  await page.getByRole('button', { name: 'Saved queries' }).click();
+  await page.getByRole('button', { name: 'Lighthouse check' }).click();
+  await expect(page.getByLabel('Query', { exact: true })).toHaveValue('lighthouse');
+  expect(bodies.at(-1)).toMatchObject({ query: 'lighthouse', offset: 0 });
+  await page.goto('/#/search?saved=11111111-2222-4333-8444-000000000001');
+  await expect(page.getByLabel('Query', { exact: true })).toHaveValue('lighthouse');
+  expectClean(bff, errors);
+});
+
 test('admin: no personal scope and no owner filter in the playground', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   const errors = watch(page);

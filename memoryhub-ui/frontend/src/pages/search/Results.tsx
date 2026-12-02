@@ -58,11 +58,17 @@ const HitText: React.FC<{ hit: SearchHit }> = ({ hit }) => (
 
 const num = (v: number | null | undefined, digits = 2) => (v === null || v === undefined ? null : v.toFixed(digits));
 
-export const ResultRow: React.FC<{ r: SearchResult; mode: SearchForm['mode'] }> = ({ r, mode }) => (
-  <div className="res">
+export const ResultRow: React.FC<{ r: SearchResult; mode: SearchForm['mode']; expected?: boolean; onToggleExpected?: (id: string) => void }> = ({ r, mode, expected, onToggleExpected }) => (
+  <div className={`res ${expected ? 'exp' : ''}`}>
     <span className="rk">{r.rank}</span>
     <div style={{ flex: 1, minWidth: 0 }}>
-      <HitHead hit={r} reason={stubReason(r, mode)} />
+      <HitHead hit={r} reason={stubReason(r, mode)}>
+        {onToggleExpected && <button type="button" className={`star ${expected ? 'on' : ''}`} aria-pressed={Boolean(expected)}
+          title={expected ? 'Expected — click to unmark' : 'Mark as a memory this query should return'}
+          onClick={() => onToggleExpected(r.id)} style={{ marginLeft: 'auto' }}>
+          {expected ? '★ expected' : '☆ expected'}
+        </button>}
+      </HitHead>
       <HitText hit={r} />
       <div className="sc">
         {r.top_signal && (
@@ -103,11 +109,13 @@ export const ResultRow: React.FC<{ r: SearchResult; mode: SearchForm['mode'] }> 
 );
 
 /** Ranked results with the trailing stubs folded, as an agent's context reads them. */
-export const ResultList: React.FC<{ results: SearchResult[]; mode: SearchForm['mode']; expanded: boolean; onExpand: () => void }> = ({
+export const ResultList: React.FC<{ results: SearchResult[]; mode: SearchForm['mode']; expanded: boolean; onExpand: () => void; expected?: Set<string>; onToggleExpected?: (id: string) => void }> = ({
   results,
   mode,
   expanded,
   onExpand,
+  expected,
+  onToggleExpected,
 }) => {
   const firstRank = results[0]?.rank ?? 1;
   const lastFull = Math.max(firstRank + 4, ...results.filter((r) => r.delivery === 'full').map((r) => r.rank));
@@ -116,7 +124,7 @@ export const ResultList: React.FC<{ results: SearchResult[]; mode: SearchForm['m
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {shown.map((r) => (
-        <ResultRow key={r.id} r={r} mode={mode} />
+        <ResultRow key={r.id} r={r} mode={mode} expected={expected?.has(r.id)} onToggleExpected={onToggleExpected} />
       ))}
       {hidden > 0 && (
         <div className="dashed muted">
