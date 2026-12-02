@@ -50,6 +50,7 @@ test('settings no component reads yet are marked, and applied ones are not', asy
   const pending = (label: string) => page.locator('.set-f, .set-check').filter({ hasText: label }).getByText('Not applied yet');
   for (const label of ['Cross-encoder reranking', 'Enterprise approvers required', 'Read operation detail', 'Revoke stale after']) {
     await expect(pending(label), label).toHaveCount(1);
+    await expect(page.locator('.set-f, .set-check').filter({ hasText: label }).locator('input, select').first(), label).toBeDisabled();
   }
   for (const label of ['Max results', 'Contradiction revision threshold', 'Auto-quarantine threshold', 'Activity window', 'Key lifetime · max', 'Notify owners of review reads', 'Compaction mode', 'Dreaming schedule', 'Review after · days', 'Review above · records']) {
     await expect(pending(label), label).toHaveCount(0);
