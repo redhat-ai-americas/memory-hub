@@ -68,10 +68,11 @@ const who = (actor: string | null, driver: string | null, owner: string | null) 
 
 const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   const id = decodeURIComponent(route.path.replace(/^\/memory\//, ''));
-  const tab = route.params.get('tab') || 'details';
   const toast = useToast();
   const { refreshCounts, role, me } = useApp();
   const userView = role === 'user';
+  const requestedTab = route.params.get('tab') || 'details';
+  const tab = !userView && (requestedTab === 'access' || requestedTab === 'usage') ? 'details' : requestedTab;
   const { data, error, loading, reload } = useApi<MemoryContext>(() => api.memoryContext(id), [id]);
   const [modal, setModal] = useState<
     null | 'contradiction' | 'branch' | 'edit' | 'delete' | 'relate' | 'quarantine' | 'release' | 'hardDelete' | 'restoreRequest' | 'promote'
@@ -267,7 +268,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
               { value: 'branches', label: 'Branches', count: data ? data.branches.length : null },
               { value: 'relationships', label: 'Relationships', count: data ? data.relationships.length : null },
               ...(!userView ? [] : [{ value: 'access', label: 'Access log' }]),
-              { value: 'usage', label: 'Usage' },
+              ...(userView ? [{ value: 'usage', label: 'Usage' }] : []),
               { value: 'source', label: 'Source' },
               { value: 'similar', label: 'Similar', count: data ? data.similar.length : null },
             ]}
