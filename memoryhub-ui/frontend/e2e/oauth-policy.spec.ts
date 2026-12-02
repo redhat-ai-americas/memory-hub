@@ -19,6 +19,28 @@ test('admin client table hides a personal agent’s last use and owner name', as
   expect(bff.unknown).toEqual([]);
 });
 
+test('admin inspects named keys without seeing a personal agent’s activity', async ({ page }) => {
+  const bff = await mockBff(page, 'admin');
+  await page.goto('/#/clients');
+  await page.getByRole('tab', { name: 'API keys' }).click();
+  await page.getByLabel('Client', { exact: true }).selectOption('claude-code-mchen');
+  const table = page.getByRole('region', { name: 'Named API keys' });
+  await expect(table).toContainText('User agent key');
+  await expect(table).toContainText('Not visible');
+  await expect(table).not.toContainText('Maya laptop');
+  await expect(table).not.toContainText('by mchen');
+  await page.getByLabel('Client', { exact: true }).selectOption('curator-agent');
+  await expect(table).toContainText('CI runner');
+  await page.getByRole('button', { name: 'New API key' }).click();
+  await page.getByRole('dialog').getByLabel('Label').fill('Build runner');
+  await page.getByRole('dialog').getByRole('button', { name: 'Issue key' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Build runner' })).toContainText('mh-key-new-secret');
+  await table.getByRole('row').filter({ hasText: 'Build runner' }).getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke key' }).click();
+  await expect(table.getByRole('row').filter({ hasText: 'Build runner' })).toContainText('Revoked');
+  expect(bff.unknown).toEqual([]);
+});
+
 test('admin sees the enforced client policy', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   await page.goto('/#/clients');
