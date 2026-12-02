@@ -80,6 +80,15 @@ async def test_expired_and_revoked_invitations_cannot_be_claimed(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_invitation_rejects_a_username_that_cannot_match_sso(monkeypatch):
+    monkeypatch.setattr(dashboard_invites, "stage_event", lambda *_args, **_kw: None)
+    for username in (" ", " alice", "alice ", "alice\tadmin", "alice/admin"):
+        with pytest.raises(ValueError, match="Invalid SSO username"):
+            await dashboard_invites.create(MagicMock(), tenant_id="t", actor="admin",
+                                           target_username=username)
+
+
+@pytest.mark.asyncio
 async def test_invitation_grant_never_demotes_admin_and_is_retryable():
     username = "alice"
     admin_binding = {
