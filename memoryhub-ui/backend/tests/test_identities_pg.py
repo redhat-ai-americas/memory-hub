@@ -181,12 +181,19 @@ async def test_agent_role_grants_are_tenant_scoped_audited_and_admin_only(auth):
     directory = (await http.get("/api/roles")).json()
     assert "secret" not in directory["items"]
     assert next(role["members"] for role in directory["roles"] if role["name"] == "researcher") >= 1
+    async with auth["sessions"]() as db:
+        db.add(RoleAssignment(tenant_id=TENANT, user_id="alice", role_name="analyst", assigned_by="admin"))
+        await db.commit()
+    people = (await http.get("/api/roles", params=[("subject", "alice"), ("subject", "bob")])).json()
+    assert people["subject_roles"] == {"alice": ["analyst"], "bob": []}
+    assert "secret" not in people["subject_roles"]["alice"]
     listed = {item["client_id"]: item for item in (await http.get("/api/identities")).json()["items"]}
     assert listed["alice-agent"]["roles"] == ["researcher"]
     assert "secret" not in listed["alice-agent"]["roles"]
     assert (await http.get("/api/identities/alice-agent")).json()["roles"] == ["researcher"]
     act_as("alice")
     assert (await http.get("/api/roles")).json()["roles"] == []
+    assert (await http.get("/api/roles", params={"subject": "bob"})).status_code == 403
     assert (await http.get("/api/identities")).json()["items"][0]["roles"] == ["researcher"]
     assert (await http.get("/api/identities/alice-agent/roles")).json()["items"] == ["researcher"]
     assert (await http.put("/api/identities/alice-agent/roles/other")).status_code == 403

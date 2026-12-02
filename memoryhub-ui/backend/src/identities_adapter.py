@@ -151,11 +151,20 @@ async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, acce
 
 
 @router.get("/api/roles")
-async def list_role_scopes(db: DbDep, access: AccessDep):
-    """Named memory roles known in this tenant; these are not dashboard admin roles."""
+async def list_role_scopes(db: DbDep, access: AccessDep,
+                           subject: list[str] = Query(default=[])):
+    """Named memory roles known in this tenant; these do not grant dashboard admin access."""
+    if subject and access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only platform admins inspect other identities' role grants")
+    if len(subject) > 200 or any(not name or len(name) > 255 for name in subject):
+        raise HTTPException(status_code=422, detail="Up to 200 identity names are allowed")
     roles = await role_queries.role_directory(db, access.principal.tenant_id)
+    subject_roles = await role_queries.roles_for_identities(
+        db, access.principal.tenant_id, list(dict.fromkeys(subject))
+    ) if subject else {}
     return {"items": [role["name"] for role in roles],
-            "roles": roles if access.principal.role == "admin" else []}
+            "roles": roles if access.principal.role == "admin" else [],
+            "subject_roles": subject_roles}
 
 
 @router.get("/api/identities/{client_id}/roles")
