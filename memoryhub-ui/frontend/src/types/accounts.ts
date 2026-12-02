@@ -23,7 +23,6 @@ export interface AccountPolicy {
 export interface DashboardInvite {
   id: string;
   username: string;
-  created_by: string;
   created_at: string;
   expires_at: string;
   state: 'open' | 'claiming' | 'accepted' | 'revoked';
