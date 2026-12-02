@@ -23,6 +23,26 @@ const withJoinableProject = (key: string, payload: unknown) => {
   return { ...body, items: [...body.items, { ...body.items[0], name: 'nova-p', my_role: null, invite_only: false }] };
 };
 
+test('a named recipient proposes an invited personal memory to a project for Admin review', async ({ page }) => {
+  const requests = requestsFixture('user', true);
+  const bff = await mockBff(page, 'user', undefined, [requests]);
+  const errors = watch(page);
+  await page.goto('/#/review');
+  const invitation = page.getByRole('region', { name: 'Invitations to propose publication' });
+  await expect(invitation).toContainText('Path planner budget is 40 ms');
+  await invitation.getByRole('button', { name: 'Propose to a project' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('What do you need?')).toHaveValue('promotion');
+  await expect(dialog.getByLabel('What do you need?')).toBeDisabled();
+  await expect(dialog.getByLabel('Target scope')).toHaveValue('project');
+  await expect(dialog.getByLabel('Target scope')).toBeDisabled();
+  await dialog.getByLabel('Project', { exact: true }).selectOption('atlas-planner');
+  await dialog.getByRole('button', { name: 'Submit request' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(requests.log).toContain('submit promotion project atlas-planner');
+  expectClean(bff, errors);
+});
+
 test('lists open, decided and withdrawn requests, filtered by state on the server and by type', async ({ page }) => {
   const bff = await mockBff(page, 'user');
   const errors = watch(page);
@@ -39,7 +59,7 @@ test('lists open, decided and withdrawn requests, filtered by state on the serve
   await expect(row(page, requestIds.openPromotion)).toContainText('Organizational');
   await expect(row(page, requestIds.openPromotion)).toContainText('Waiting for review');
   await expect(row(page, requestIds.openPromotion)).toContainText('Every arm team needs this limit');
-  await expect(row(page, requestIds.openAccess)).toContainText('Waiting for a project manager');
+  await expect(row(page, requestIds.openAccess)).toContainText('Waiting for a Platform Admin');
   await expect(row(page, requestIds.openAccess)).toContainText('Viewer');
   await expect(row(page, requestIds.approved)).toHaveCount(0);
   const recent = page.getByRole('region', { name: 'Recently decided' });
@@ -123,7 +143,7 @@ test('asks to join a project as a viewer and asks for a deleted memory back', as
   const access = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/me/requests'));
   await dialog.getByRole('button', { name: 'Submit request' }).click();
   expect((await access).postDataJSON()).toEqual({ kind: 'project_access', project: 'nova-p', project_role: 'viewer' });
-  await expect(page.locator('tr[data-request]').filter({ hasText: 'Join project nova-p' })).toContainText('Waiting for a project manager');
+  await expect(page.locator('tr[data-request]').filter({ hasText: 'Join project nova-p' })).toContainText('Waiting for a Platform Admin');
 
   await page.getByRole('button', { name: 'New request' }).click();
   await dialog.getByLabel('What do you need?').selectOption('restore');

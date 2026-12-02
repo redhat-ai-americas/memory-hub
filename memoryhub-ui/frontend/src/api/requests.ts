@@ -1,6 +1,7 @@
 import type {
   MyRequest,
   MyRequestsResponse,
+  ReceivedPromotionInvitation,
   NewRequestPayload,
   RequestState,
 } from '@/types/requests';
@@ -16,4 +17,6 @@ export const requestsApi = {
   myRequest: (id: string) => get<MyRequest>(`/me/requests/${enc(id)}`),
   submitRequest: (body: NewRequestPayload) => post<MyRequest>('/me/requests', body),
   withdrawRequest: (id: string) => post<MyRequest>(`/me/requests/${enc(id)}/withdraw`),
+  receivedPromotionInvitations: () =>
+    get<{ items: ReceivedPromotionInvitation[] }>('/me/promotion-invitations/received'),
 };
