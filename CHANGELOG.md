@@ -377,6 +377,7 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   operation, with editable text and source provenance (#716).
 - Retrieval checks and operations screens show run comparisons, search health
   and failed jobs with per-run filtering (#733).
+- Added Users & access for OpenShift RBAC grants, group visibility, profile suspension, and access policy (#725).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain

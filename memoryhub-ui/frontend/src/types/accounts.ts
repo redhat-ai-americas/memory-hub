@@ -1,49 +1,21 @@
+/** Dashboard access is assigned by OpenShift RBAC; profiles hold local status. */
 export interface AccountRow {
-  id: string;
+  id: string | null;
   username: string;
-  email: string;
-  display_name: string;
-  role: 'admin' | 'user';
-  status: 'active' | 'pending' | 'disabled';
-  job_title: string | null;
-  requested_projects: string[];
-  created_at: string;
-  last_login_at: string | null;
-  approved_by: string | null;
-  invited_by: string | null;
-  /** Optional, newer servers: counts and live state for the people table. */
-  projects?: number;
-  agents?: number;
-  last_active_at?: string | null;
-  incident_ref?: string | null;
-  superuser?: boolean;
-}
-
-export interface InviteRow {
-  id: string;
-  code: string;
-  role: 'admin' | 'user';
-  email: string | null;
-  note: string | null;
-  created_by: string;
-  created_at: string;
-  expires_at: string;
-  used_by: string | null;
-  state: 'open' | 'used' | 'expired' | 'revoked';
-  revoked_by?: string | null;
-  revoke_reason?: string | null;
+  role: 'admin' | 'user' | null;
+  status: 'active' | 'disabled' | 'not_signed_in';
+  role_source: 'direct' | 'external' | 'profile' | 'lists';
+  last_sign_in: null;
 }
 
 export interface AccountsResponse {
   items: AccountRow[];
-  counts: { all: number; pending: number; admins: number; disabled: number };
-  invites: InviteRow[];
+  group_grants: { group: string; role: 'admin' | 'user' }[];
+  note: string;
 }
 
-export interface InviteCreated {
-  code: string;
-  role: 'admin' | 'user';
-  email: string | null;
-  expires_at: string;
-  link: string;
+export interface AccountPolicy {
+  signup_mode: 'rbac' | 'lists';
+  admin_personal_content: 'never';
+  group_membership_managed_by: 'openshift';
 }

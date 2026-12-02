@@ -22,7 +22,7 @@ test('admin menu follows the design layout', async ({ page }) => {
   await mockBff(page, 'admin');
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Tenant overview');
-  const adminBase = ['Tenant overview', 'Agents & identities', 'OAuth clients & keys', 'Projects', 'Content moderation', 'Curation rules', 'Retrieval health & operations'];
+  const adminBase = ['Tenant overview', 'Users & access', 'Agents & identities', 'OAuth clients & keys', 'Projects', 'Content moderation', 'Contradictions', 'Curation rules', 'Retrieval health & operations'];
   expect(inOrder(await menu(page), adminBase)).toEqual(adminBase);
 });
 
