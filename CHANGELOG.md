@@ -493,6 +493,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   an event with every field, list refusals, and reconstruct what a service
   identity was served and read, by session and search call. People, their
   personal memories and their own agents never appear (#732).
+- Agent connection guidance uses deployment endpoints and a selected project;
+  connection checks show server results and history while identifying host
+  checks that still need to run on the agent host (#721).
 
 
 - BFF walker, dashboard views, memory inspector.
