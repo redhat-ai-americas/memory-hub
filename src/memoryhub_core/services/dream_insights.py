@@ -131,7 +131,7 @@ def _insight(kind: str, title: str, detail: str, nodes: list, action: dict,
 
 
 async def _suggestions(db: AsyncSession, access: Access, nodes: list, enabled: dict,
-                       policy: dict, total_memories: int) -> list[dict]:
+                       policy: dict, total_memories: int, personal_fade_days: int) -> list[dict]:
     now = datetime.now(UTC)
     result = []
     by_id = {node.id: node for node in nodes}
@@ -139,6 +139,7 @@ async def _suggestions(db: AsyncSession, access: Access, nodes: list, enabled: d
     reads = await dream_queries.last_reads(db, access, list(by_id))
     linked = await dream_queries.linked_pairs(db, access, list(by_id))
     cutoff = now - timedelta(days=max(1, policy["curation"]["age_trigger_days"]))
+    personal_cutoff = now - timedelta(days=personal_fade_days)
 
     if enabled["contradictions"]:
         for node in nodes:
@@ -149,8 +150,10 @@ async def _suggestions(db: AsyncSession, access: Access, nodes: list, enabled: d
                 ))
     if enabled["fading"]:
         for node in nodes:
-            if (node.weight > 0.3 and node.updated_at < cutoff
-                    and (node.id not in reads or reads[node.id] < cutoff) and access.can_write(node)):
+            age_cutoff = (personal_cutoff if node.scope == "user" and node.owner_id == access.principal.username
+                          else cutoff)
+            if (node.weight > 0.3 and node.updated_at < age_cutoff
+                    and (node.id not in reads or reads[node.id] < age_cutoff) and access.can_write(node)):
                 result.append(_insight(
                     "fading", "Memory has not been used recently", "Consider reducing its retrieval weight.",
                     [node], {"type": "fade", "weight": round(max(0.1, node.weight * 0.5), 2)}, access,
@@ -244,7 +247,8 @@ async def run_now(db: AsyncSession, access: Access, *, trigger: str = "manual",
     current = await settings(db, access)
     started = time.monotonic()
     nodes, total_memories = await knowledge_queries.dream_memories(db, access)
-    insights = await _suggestions(db, access, nodes[:500], current["kinds"], policy, total_memories)
+    insights = await _suggestions(db, access, nodes[:500], current["kinds"], policy, total_memories,
+                                  prefs["dreaming"]["fade_after_days"])
     row = DreamRun(id=uuid.uuid4(), tenant_id=tenant, user_id=person, trigger=trigger,
                    reviewed=len(nodes), insights=insights,
                    duration_ms=round((time.monotonic() - started) * 1000))
