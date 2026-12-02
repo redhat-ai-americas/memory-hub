@@ -35,7 +35,7 @@ export const identitiesApi = {
   /** Account directory is owned by the Users & access capability. */
   people: () => get<{ items: { username: string; role: 'admin' | 'user' | null; status: 'active' | 'disabled' | 'not_signed_in' }[] }>('/accounts'),
   identity: (clientId: string) => get<IdentityDetail>(`/identities/${enc(clientId)}`),
-  roleScopes: () => get<{ items: string[]; roles?: { name: string; members: number }[] }>('/roles'),
+  roleScopes: () => get<{ items: string[]; roles?: { name: string; members: number; memories: number }[] }>('/roles'),
   identityRoles: (clientId: string) => get<{ items: string[] }>(`/identities/${enc(clientId)}/roles`),
   assignIdentityRole: (clientId: string, role: string) =>
     put<{ changed: boolean; items: string[] }>(`/identities/${enc(clientId)}/roles/${enc(role)}`, {}),

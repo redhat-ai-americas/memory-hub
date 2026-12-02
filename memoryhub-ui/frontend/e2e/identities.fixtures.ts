@@ -143,7 +143,7 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
         const counts = new Map<string, number>();
         for (const assigned of roles.values()) for (const name of assigned) counts.set(name, (counts.get(name) ?? 0) + 1);
         const items = [...counts.keys()].sort();
-        return ok({ items, roles: items.map((name) => ({ name, members: counts.get(name) })) });
+        return ok({ items, roles: items.map((name) => ({ name, members: counts.get(name), memories: name === 'curator' ? 2 : 0 })) });
       }
       if (method === 'GET' && path === '/api/identities') {
         let items = reachable().map(view);

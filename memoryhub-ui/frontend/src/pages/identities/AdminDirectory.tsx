@@ -10,7 +10,7 @@ type Account = {
   role: 'admin' | 'user' | null;
   status: 'active' | 'disabled' | 'not_signed_in';
 };
-type Role = { name: string; members: number };
+type Role = { name: string; members: number; memories: number };
 type Kind = 'all' | 'person' | 'user' | 'service';
 
 export const AdminDirectory: React.FC<{
@@ -65,11 +65,11 @@ export const AdminDirectory: React.FC<{
           <tbody>{roles.map((item) => <tr key={item.name}>
             <td><span className="code">{item.name}</span></td>
             <td>{item.members}</td>
-            <td className="muted">—</td>
+            <td>{item.memories}</td>
           </tr>)}</tbody>
         </table></div>
       ) : <Empty compact title="No memory roles yet">Roles appear here when granted to an identity.</Empty>}
-      <p className="hint">Memory counts require the viewer's normal memory access; they are not inferred from role grants.</p>
+      <p className="hint">Counts include current, undeleted memories in this tenant's role scope.</p>
     </section>
   );
 
