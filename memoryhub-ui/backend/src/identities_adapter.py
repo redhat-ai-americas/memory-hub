@@ -148,7 +148,8 @@ async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, acce
 async def list_role_scopes(db: DbDep, access: AccessDep):
     """Named memory roles known in this tenant; these are not dashboard admin roles."""
     roles = await role_queries.role_directory(db, access.principal.tenant_id)
-    return {"items": [role["name"] for role in roles], "roles": roles}
+    return {"items": [role["name"] for role in roles],
+            "roles": roles if access.principal.role == "admin" else []}
 
 
 @router.get("/api/identities/{client_id}/roles")
