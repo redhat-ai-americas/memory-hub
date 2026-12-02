@@ -201,3 +201,25 @@ test('admin: creates a team, adds a lead and keeps at least one lead', async ({ 
   expect(bff.calls).toContain('POST /api/teams');
   expectClean(bff, errors);
 });
+
+test('admin: creates and completes a campaign through the shared project API', async ({ page }) => {
+  const bff = await mockBff(page, 'admin');
+  const errors = watch(page);
+  await page.goto('/#/projects?kind=campaigns');
+  await page.getByRole('button', { name: 'Create campaign' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill('winter-readiness');
+  await dialog.getByLabel('Description').fill('Prepare shared procedures');
+  await dialog.getByLabel('Default lifetime in days').fill('60');
+  await dialog.getByRole('button', { name: 'Create campaign' }).click();
+  await expect(page.getByText('winter-readiness')).toBeVisible();
+  const row = page.getByRole('row').filter({ hasText: 'winter-readiness' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await dialog.getByLabel('Status').selectOption('completed');
+  await dialog.getByRole('button', { name: 'Save campaign' }).click();
+  await expect(row).toContainText('completed');
+  await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  expect(bff.calls).toContain('POST /api/campaigns');
+  expect(bff.calls.some((call) => call.startsWith('PATCH /api/campaigns/'))).toBe(true);
+  expectClean(bff, errors);
+});

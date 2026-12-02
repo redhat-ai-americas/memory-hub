@@ -140,7 +140,28 @@ export function createProjectsMock(role: Role) {
   function handle(method: string, path: string, raw: unknown): MockReply | undefined {
     const body = (raw ?? {}) as Record<string, unknown>;
     if (path === '/api/project-roles') return ok({ items: (Object.keys(LABEL) as ProjectRole[]).map((r) => ({ role: r, label: LABEL[r] })) });
-    if (path === '/api/campaigns')
+    if (path === '/api/campaigns' && method === 'POST') {
+      if (!isAdmin) return error(403, 'Project management forbidden');
+      const name = String(body.name).trim();
+      if (campaigns.some((campaign) => campaign.name === name)) return error(409, 'Campaign already exists');
+      const campaign = { id: `cccc0000-0000-4000-8000-${String(campaigns.length + 3).padStart(12, '0')}`,
+        name, description: (body.description as string | null) ?? null, status: 'active',
+        default_ttl_days: (body.default_ttl_days as number | null) ?? null };
+      campaigns.push(campaign);
+      return ok(campaign);
+    }
+    const campaignId = path.match(/^\/api\/campaigns\/([^/]+)$/)?.[1];
+    if (campaignId && method === 'PATCH') {
+      if (!isAdmin) return error(403, 'Project management forbidden');
+      const campaign = campaigns.find((item) => item.id === campaignId);
+      if (!campaign) return error(404, 'Campaign not found');
+      if (campaign.status !== 'active') return error(409, 'Completed or archived campaigns cannot be changed');
+      if ('description' in body) campaign.description = body.description as string | null;
+      if ('default_ttl_days' in body) campaign.default_ttl_days = body.default_ttl_days as number | null;
+      if ('status' in body) campaign.status = String(body.status);
+      return ok(campaign);
+    }
+    if (path === '/api/campaigns' && method === 'GET')
       return ok({
         items: campaigns
           .filter((c) => isAdmin || c.status === 'active' || Object.values(projects).some((p) => p.campaigns.includes(c.id) && myRole(p)))
@@ -344,6 +365,8 @@ const ROUTES: [string, RegExp][] = [
   ['DELETE', /^\/api\/projects\/[^/]+\/(campaigns|teams)\/[^/]+$/],
   ['GET', /^\/api\/project-roles$/],
   ['GET', /^\/api\/campaigns$/],
+  ['POST', /^\/api\/campaigns$/],
+  ['PATCH', /^\/api\/campaigns\/[^/]+$/],
   ['GET', /^\/api\/teams$/],
   ['POST', /^\/api\/teams$/],
   ['GET', /^\/api\/teams\/[^/]+$/],

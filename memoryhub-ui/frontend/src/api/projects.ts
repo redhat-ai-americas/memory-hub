@@ -56,6 +56,10 @@ export const projectsApi = {
   linkTeam: (name: string, teamId: string) => post<Ok>(`/projects/${enc(name)}/teams`, { team_id: teamId }),
   unlinkTeam: (name: string, teamId: string) => del<void>(`/projects/${enc(name)}/teams/${enc(teamId)}`),
   campaigns: () => get<{ items: CampaignRow[] }>('/campaigns'),
+  createCampaign: (body: { name: string; description?: string | null; default_ttl_days?: number | null }) =>
+    post<CampaignRow>('/campaigns', body),
+  updateCampaign: (id: string, body: { description?: string | null; default_ttl_days?: number | null; status?: 'active' | 'completed' | 'archived' }) =>
+    patch<CampaignRow>(`/campaigns/${enc(id)}`, body),
 };
 
 export const teamsApi = {
