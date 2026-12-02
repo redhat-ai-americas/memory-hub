@@ -133,23 +133,33 @@ test.describe('admin: Review queue', () => {
     expect(bff.calls).toContain('GET /api/contradictions');
     expectClean(bff, errors);
   });
+
+  test('reviews an owner-requested personal publication without seeing its source', async ({ page }) => {
+    const queue = requestsFixture('admin', { privatePromotion: true });
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto(`/#/review?tab=promotions&id=${reviewIds.privatePromotion}`);
+    await expect(detail(page)).toContainText('Personal memory promotion request');
+    await expect(detail(page)).toContainText('Memory owner');
+    await expect(detail(page)).toContainText('Its content, identity, and activity remain private');
+    await expect(detail(page)).not.toContainText('mchen');
+    await expect(detail(page)).not.toContainText('Gripper torque limit');
+    await expect(detail(page).getByRole('region', { name: 'History' })).toContainText('Private activity is not shown');
+    expectClean(bff, errors);
+  });
 });
 
-test.describe('user: project managers review who joins', () => {
-  test('approves a request to join a managed project from My requests', async ({ page }) => {
+test.describe('user: requests go to platform admins', () => {
+  test('does not offer a review tab to project managers', async ({ page }) => {
     const queue = requestsFixture('user');
     const bff = await mockBff(page, 'user', undefined, [queue]);
     const errors = watch(page);
-    await page.goto('/#/review');
+    await page.goto('/#/review?tab=review');
     const reqTabs = page.getByRole('tablist', { name: 'Request state' });
-    await reqTabs.getByRole('tab', { name: /To review\s*1/ }).click();
-    await expect(page).toHaveURL(/tab=review/);
-    await item(page, reviewIds.access).click();
-    await expect(detail(page)).toContainText('I review planner changes');
-    await expect(detail(page)).toContainText('Viewer');
-    await detail(page).getByRole('button', { name: 'Approve and add member' }).click();
-    await expect(item(page, reviewIds.access)).toHaveCount(0);
-    expect([...new Set(queue.log)]).toEqual([`read ${reviewIds.access}`, `approve ${reviewIds.access}`]);
+    await expect(reqTabs.getByRole('tab')).toHaveCount(3);
+    await expect(reqTabs.getByRole('tab', { name: 'Open' })).toBeVisible();
+    await expect(page.getByText('A Platform Admin decides')).toBeVisible();
+    expect(bff.calls).not.toContain('GET /api/review');
     expectClean(bff, errors);
   });
 
