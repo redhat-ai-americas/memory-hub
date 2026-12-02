@@ -22,6 +22,13 @@ def test_defaults_follow_the_tenant_template():
     prefs = defaults_for(user_prefs.validate_tenant(tenant))
     assert prefs["behavior"]["template"] == "conservative" and prefs["write"]["default_weight"] == 0.3
     assert validate_prefs(prefs) == prefs
+    assert prefs["dreaming"]["fade_after_days"] == 30
+
+
+def test_personal_fade_period_is_normalized_and_validated():
+    prefs = defaults_for(BUILTIN_TENANT)
+    prefs["dreaming"]["fade_after_days"] = 45
+    assert validate_prefs(prefs)["dreaming"]["fade_after_days"] == 45
 
 
 def test_a_template_that_no_longer_matches_becomes_custom_and_topics_do_not_count():
@@ -39,6 +46,9 @@ def test_lists_are_normalized():
     {"write": {"default_weight": True}},
     {"write": {"default_weight": -0.1}},
     {"dreaming": {"enabled": "no"}},
+    {"dreaming": {"fade_after_days": 0}},
+    {"dreaming": {"fade_after_days": 366}},
+    {"dreaming": {"fade_after_days": True}},
     {"behavior": {"confirmation": "sometimes"}},
     {"behavior": {"exclude": ["credentials", "passwords"]}},
     {"behavior": {"custom_exclude": [""]}},

@@ -68,6 +68,7 @@ BUILTIN_USER_DEFAULTS = {
     "behavior_template": "balanced",
     "dreaming_enabled": True,
 }
+DEFAULT_FADE_AFTER_DAYS = 30
 BUILTIN_TENANT = {
     "organization": {"name": "", "contact_email": None, "time_zone": "UTC"},
     "user_defaults": BUILTIN_USER_DEFAULTS,
@@ -161,7 +162,7 @@ def template_behavior(name: str) -> dict:
 
 _USER_SHAPE = {
     "write": {"default_scope": None, "default_weight": None},
-    "dreaming": {"enabled": None},
+    "dreaming": {"enabled": None, "fade_after_days": None},
     "onboarding": {"dismissed": None},
     "behavior": {key: None for key in BEHAVIOR_KEYS},
 }
@@ -182,10 +183,14 @@ def validate_prefs(doc: dict) -> dict:
     template = TEMPLATES.get(behavior["template"])
     if template and any(behavior[k] != template[k] for k in template):
         behavior["template"] = "custom"
+    fade_days = doc["dreaming"]["fade_after_days"]
+    if type(fade_days) is not int or not 1 <= fade_days <= 365:
+        raise PreferenceError("dreaming.fade_after_days must be an integer from 1 to 365")
     return {
         "write": {"default_scope": _choice(w["default_scope"], WRITE_SCOPES, "write.default_scope"),
                   "default_weight": _weight(w["default_weight"], "write.default_weight")},
-        "dreaming": {"enabled": _flag(doc["dreaming"]["enabled"], "dreaming.enabled")},
+        "dreaming": {"enabled": _flag(doc["dreaming"]["enabled"], "dreaming.enabled"),
+                     "fade_after_days": fade_days},
         "onboarding": {"dismissed": _flag(doc["onboarding"]["dismissed"], "onboarding.dismissed")},
         "behavior": behavior,
     }
@@ -232,7 +237,7 @@ def defaults_for(tenant_values: dict) -> dict:
     d = tenant_values["user_defaults"]
     return {
         "write": dict(d["write"]),
-        "dreaming": {"enabled": d["dreaming_enabled"]},
+        "dreaming": {"enabled": d["dreaming_enabled"], "fade_after_days": DEFAULT_FADE_AFTER_DAYS},
         "onboarding": {"dismissed": False},
         "behavior": template_behavior(d["behavior_template"]),
     }
