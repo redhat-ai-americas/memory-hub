@@ -27,9 +27,12 @@ export default (role: Role): BffFixture => ({
       searches: { last_24h: role === 'admin' ? 1 : 2 },
       agent_usage: role === 'admin' ? { days: 30, served: 10, used: 4, skipped: 4, full: 2, use_rate: 0.5, memories_served: 3 } : { days: 30, served: 10, used: 0, skipped: 6, full: 4, use_rate: 0, memories_served: 3 },
       service_identities: role === 'admin' ? 3 : null,
+      my_agents: role === 'user' ? 2 : null,
       policy_blocks_7d: role === 'admin' ? 2 : null,
       actor_activity: role === 'admin' ? [{ actor: 'curator-service', kind: 'service', writes: 2, searches: 1 }] : [],
-      recent: role === 'admin' ? [{ id: 1, timestamp: '2026-11-18T12:00:00Z', event_type: 'memory.search', actor_id: 'curator-service', scope: 'project', memory_id: null, decision: 'allowed' }] : [],
+      recent: role === 'admin' ? [{ id: 1, timestamp: '2026-11-18T12:00:00Z', event_type: 'memory.search', actor_id: 'curator-service', scope: 'project', memory_id: null, decision: 'allowed' }] :
+        [{ id: 2, timestamp: '2026-11-18T12:00:00Z', event_type: 'memory.read', actor_id: 'my-agent', scope: 'project', memory_id: '11111111-1111-4111-8111-111111111111', decision: 'allowed' },
+         { id: 3, timestamp: '2026-11-18T11:00:00Z', event_type: 'memory.read', actor_id: 'my-agent', scope: 'user', memory_id: null, decision: 'denied' }],
     };
   },
 });

@@ -15,6 +15,8 @@ export interface OverviewSnapshot {
   agent_usage: null | { days: number; served: number; used: number; skipped: number; full: number; use_rate: number | null; memories_served: number };
   /** Admin only. Already filtered in Core by the admin audit policy. */
   service_identities: number | null;
+  /** Number of agents bound to the signed-in person; absent for administrators. */
+  my_agents: number | null;
   policy_blocks_7d: number | null;
   actor_activity: { actor: string; kind: 'self' | 'service'; writes: number; searches: number }[];
   recent: { id: number; timestamp: string; event_type: string; actor_id: string; scope: string; memory_id: string | null; decision: 'allowed' | 'denied' }[];

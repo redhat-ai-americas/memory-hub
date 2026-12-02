@@ -14,16 +14,20 @@ const summaryFixture: BffFixture = {
   },
 };
 
-test('person sees only own activity and can dismiss getting started', async ({ page }) => {
+test('person sees the reference overview with only readable memory links', async ({ page }) => {
   const bff = await mockBff(page, 'user', undefined, [summaryFixture]);
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview');
-  await expect(page.getByText('Your agents’ searches · 24 hours')).toBeVisible();
+  await expect(page.locator('.grid-kpi').getByRole('link', { name: /My agents/ })).toContainText('2');
+  await expect(page.getByRole('link', { name: /Connect an agent/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Operation trends' })).toContainText('Memory operations');
   await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('robotics');
+  await expect(page.getByRole('region', { name: 'Recent activity' })).toContainText('my-agent');
+  await expect(page.getByRole('region', { name: 'Recent activity' }).getByRole('link', { name: /11111111/ })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'My memories by scope' })).toContainText('Project');
   await expect(page.getByRole('region', { name: 'Getting started' })).toBeVisible();
   await expect(page.getByLabel('My open requests')).toContainText('2');
-  await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Dismiss' }).click();
+  await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Hide' }).click();
   await expect(page.getByRole('region', { name: 'Getting started' })).toHaveCount(0);
   expect(bff.calls).toContain('PATCH /api/me/prefs');
   expect(bff.unknown).toEqual([]);
