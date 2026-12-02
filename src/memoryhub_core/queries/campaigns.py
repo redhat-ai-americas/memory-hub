@@ -24,7 +24,11 @@ async def visible_campaigns(db: AsyncSession, access: Access):
 
 
 async def campaign_row(db: AsyncSession, access: Access, campaign_id: uuid.UUID, *, lock=False):
-    stmt = select(Campaign).where(Campaign.id == campaign_id, Campaign.tenant_id == access.principal.tenant_id)
+    return await campaign_for_tenant(db, access.principal.tenant_id, campaign_id, lock=lock)
+
+
+async def campaign_for_tenant(db: AsyncSession, tenant_id: str, campaign_id: uuid.UUID, *, lock=False):
+    stmt = select(Campaign).where(Campaign.id == campaign_id, Campaign.tenant_id == tenant_id)
     if lock:
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()

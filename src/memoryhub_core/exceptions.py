@@ -150,6 +150,14 @@ class ProjectAlreadyExistsError(Exception):
         super().__init__(f"Project '{project_id}' already exists")
 
 
+class CampaignNotFoundError(Exception):
+    """The campaign is absent from the actor's tenant."""
+
+
+class CampaignAlreadyExistsError(Exception):
+    """The actor's tenant already has a campaign with this name."""
+
+
 class MembershipNotFoundError(Exception):
     """Raised when a project membership does not exist."""
 
