@@ -34,7 +34,7 @@ const TEMPLATES: Record<string, Body> = {
 const BEHAVIOR_KEYS = ['template', 'include', 'exclude', 'custom_exclude', 'confirmation', 'cadence', 'update'];
 const SHAPE: Record<string, string[]> = {
   write: ['default_scope', 'default_weight'],
-  dreaming: ['enabled'],
+  dreaming: ['enabled', 'fade_after_days'],
   onboarding: ['dismissed'],
   behavior: BEHAVIOR_KEYS,
 };
@@ -96,7 +96,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function createPreferencesMock(role: Role, { saved = false, seenMinutesAgo = 60 }: { saved?: boolean; seenMinutesAgo?: number } = {}) {
   let prefs = {
     write: { default_scope: 'user', default_weight: 0.7 },
-    dreaming: { enabled: true },
+    dreaming: { enabled: true, fade_after_days: 30 },
     onboarding: { dismissed: false },
     behavior: clone(TEMPLATES.balanced),
   };
@@ -133,6 +133,8 @@ export function createPreferencesMock(role: Role, { saved = false, seenMinutesAg
     if (w !== undefined && (typeof w !== 'number' || w < 0 || w > 1)) return 'write.default_weight must be a number from 0 to 1';
     const topics = (patch.behavior as { custom_exclude?: string[] } | undefined)?.custom_exclude;
     if (topics && topics.length > 20) return 'Never-store topics must be a list of at most 20';
+    const fade = (patch.dreaming as { fade_after_days?: number } | undefined)?.fade_after_days;
+    if (fade !== undefined && (!Number.isInteger(fade) || fade < 1 || fade > 365)) return 'dreaming.fade_after_days must be an integer from 1 to 365';
     return null;
   };
 
