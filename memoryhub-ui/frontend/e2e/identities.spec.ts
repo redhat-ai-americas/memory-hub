@@ -45,6 +45,28 @@ test('admin grants and revokes memory role scopes for an agent', async ({ page }
   expectClean(bff, errors);
 });
 
+test('admin identity page includes the reference role directory without exposing personal activity', async ({ page }) => {
+  const ids = identitiesFixture('admin');
+  const bff = await mockBff(page, 'admin', undefined, [ids]);
+  const errors = watch(page);
+  await page.goto('/#/identities');
+  await expect(page.getByRole('tab', { name: 'Identities' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Service identities');
+  await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
+  await expect(row(page, 'claude-code-mchen')).toContainText('Not visible');
+  await page.getByRole('tab', { name: 'Roles' }).click();
+  await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
+  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Assign role' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Assign memory role' });
+  await dialog.getByLabel('Agent').selectOption('curator-agent');
+  await dialog.getByLabel('Memory role').fill('editor');
+  await dialog.getByRole('button', { name: 'Assign role' }).click();
+  await expect(panel(page)).toContainText('editor');
+  expect(ids.log).toContain('grant curator-agent editor');
+  expectClean(bff, errors);
+});
+
 test.describe('user: My agents', () => {
   test('lists their agents with owner and status, and filters by status on the server', async ({ page }) => {
     const bff = await mockBff(page, 'user');

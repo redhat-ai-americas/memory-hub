@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { identitiesApi } from '@/api/identities';
-import { PageHeader, useApp } from '@/components/Shell';
-import { Empty, ErrorState, Icon, Seg, SkLines, SkTable, useToast } from '@/components/ui';
+import { PageHeader, Tabs, useApp } from '@/components/Shell';
+import { Empty, ErrorState, Icon, Modal, Seg, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
-import { navigate, type HashRoute } from '@/hooks/useHashRoute';
+import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
 import type { IdentityStatus, IdentityType } from '@/types/identities';
-import { avatarColor, initials } from '@/utils/format';
+import { avatarColor, errorMessage, initials } from '@/utils/format';
 import { CreateClientModal } from '../Clients';
 import { IdentityPanel } from './IdentityPanel';
 import { LinkAgentModal } from './LinkAgentModal';
@@ -15,6 +15,74 @@ const STATUSES: IdentityStatus[] = ['new', 'active', 'stale', 'revoked'];
 const TYPES: IdentityType[] = ['user', 'service'];
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[]): T | '' => (allowed.includes(value as T) ? (value as T) : '');
+
+/** The role directory is shared by the overview card and the Roles tab. */
+const AdminRoleDirectory: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+  const { data, error, loading, reload } = useApi(() => identitiesApi.roleScopes(), []);
+  return (
+    <section className="card" aria-label="Memory roles">
+      <h2 data-h="3">Memory roles</h2>
+      <p className="hint">Role scopes control access to role memories; dashboard access is managed in Users &amp; access.</p>
+      {error ? <ErrorState error={error} onRetry={reload} compact /> : loading && !data ? <SkLines lines={3} /> : data?.items.length ? (
+        <div className="scroll">
+          <table className="tbl">
+            <thead><tr><th>Role</th><th>Members</th></tr></thead>
+            <tbody>{(data.roles ?? data.items.map((name) => ({ name, members: 0 }))).slice(0, compact ? 5 : undefined).map(({ name, members }) => (
+              <tr key={name}><td><span className="code">{name}</span></td><td>{members}</td></tr>
+            ))}</tbody>
+          </table>
+          {compact && data.items.length > 5 && <p className="hint">{data.items.length - 5} more roles in the Roles tab.</p>}
+        </div>
+      ) : <Empty compact title="No memory roles yet">Roles appear here when assigned to an identity.</Empty>}
+    </section>
+  );
+};
+
+const AssignRoleModal: React.FC<{ onClose: () => void; onAssigned: (clientId: string) => void }> = ({ onClose, onAssigned }) => {
+  const { data: identities, error: identitiesError, loading: identitiesLoading, reload } = useApi(() => identitiesApi.identities({}), []);
+  const { data: roles } = useApi(() => identitiesApi.roleScopes(), []);
+  const [clientId, setClientId] = useState('');
+  const [roleName, setRoleName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const assign = async () => {
+    if (!clientId || !roleName.trim()) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await identitiesApi.assignIdentityRole(clientId, roleName.trim());
+      onAssigned(clientId);
+    } catch (error) {
+      setProblem(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Assign memory role" onClose={onClose} actions={<>
+      <button type="button" className="btn bs" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn bp" disabled={busy || !clientId || !roleName.trim()} onClick={() => void assign()}>Assign role</button>
+    </>}>
+      <p className="hint">Memory roles grant access to role-scoped memories. They do not grant dashboard administrator access.</p>
+      {identitiesError ? <ErrorState error={identitiesError} onRetry={reload} compact /> : identitiesLoading && !identities ? <SkLines lines={2} /> : (
+        <>
+          <label htmlFor="assign-role-identity">Agent</label>
+          <select id="assign-role-identity" className="in" value={clientId} onChange={(event) => setClientId(event.target.value)}>
+            <option value="">Choose an agent</option>
+            {identities?.items.map((identity) => <option key={identity.client_id} value={identity.client_id}>
+              {identity.name || identity.client_id} ({identity.client_id})
+            </option>)}
+          </select>
+          <label htmlFor="assign-role-name">Memory role</label>
+          <input id="assign-role-name" className="in" list="assign-role-options" value={roleName} onChange={(event) => setRoleName(event.target.value)}
+            pattern="[a-z][a-z0-9_.:-]*" maxLength={100} placeholder="Role name" />
+          <datalist id="assign-role-options">{roles?.items.map((name) => <option key={name} value={name} />)}</datalist>
+        </>
+      )}
+      {problem && <p className="sm err" role="alert">{problem}</p>}
+    </Modal>
+  );
+};
 
 /**
  * Agents & identities (GET /api/identities). A person sees the agents bound
@@ -27,11 +95,12 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const { me, role } = useApp();
   const isUser = role === 'user';
+  const view = !isUser && route.params.get('view') === 'roles' ? 'roles' : 'identities';
   const status = pick(route.params.get('status'), STATUSES);
   const type = isUser ? '' : pick(route.params.get('type'), TYPES);
   const selectedId = route.params.get('id');
   const [q, setQ] = useState('');
-  const [modal, setModal] = useState<null | 'create' | 'link'>(null);
+  const [modal, setModal] = useState<null | 'create' | 'link' | 'role'>(null);
   const { data, error, loading, reload } = useApi(
     () => identitiesApi.identities({ status: status || undefined, type: type || undefined }),
     [status, type],
@@ -177,45 +246,85 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
               </button>
             </>
           ) : (
-            <button type="button" className="btn bp" disabled={!canCreate} onClick={() => setModal('create')}>
-              <Icon.Plus /> New service client
-            </button>
+            <>
+              <button type="button" className="btn bs" onClick={() => setModal('role')}>Assign role</button>
+              <button type="button" className="btn bp" disabled={!canCreate} onClick={() => setModal('create')}>
+                <Icon.Plus /> New service client
+              </button>
+            </>
           )
         }
+        tabs={!isUser ? (
+          <Tabs
+            label="Agents and roles"
+            value={view}
+            onChange={(next) => setParam({ view: next === 'roles' ? 'roles' : undefined, id: undefined })}
+            tabs={[{ value: 'identities', label: 'Identities' }, { value: 'roles', label: 'Roles' }]}
+          />
+        ) : undefined}
       />
       <div className="body">
-        {filters}
-        {!isUser && (
-          <div className="alert" role="note">
-            <Icon.Info size={16} />
-            <span className="sm">
-              {PRIVATE_ACTIVITY} {status && status !== 'revoked' ? 'Filtering by this status lists service identities only.' : 'Owner names stay in the auth service.'}
-            </span>
-          </div>
+        {view === 'roles' ? (
+          <>
+            <AdminRoleDirectory />
+            <p className="hint">To assign or revoke a role, open an agent in the Identities tab.</p>
+          </>
+        ) : (
+          <>
+            {filters}
+            {!isUser && (
+              <div className="alert" role="note">
+                <Icon.Info size={16} />
+                <span className="sm">
+                  {PRIVATE_ACTIVITY} {status && status !== 'revoked' ? 'Filtering by this status lists service identities only.' : 'Owner names stay in the auth service.'}
+                </span>
+              </div>
+            )}
+            <div className={isUser ? 'row-wrap' : undefined}>
+              <section className="card" style={{ flex: isUser ? '999 1 560px' : undefined, padding: '6px 12px', minWidth: 0 }}>
+                {table}
+                {data && <p className="hint" style={{ margin: '8px 4px' }}>
+                  An identity is stale after {data.stale_after_days} days without use; new means never used yet.
+                </p>}
+              </section>
+              {isUser && (
+                <aside className="card id-panel" aria-label="Identity details" style={{ flex: '1 1 340px', minWidth: 0 }}>
+                  {loading && !data ? <SkLines lines={8} /> : selected ? (
+                    <IdentityPanel key={selected.client_id} row={selected} onClose={() => setParam({ id: undefined })} onChanged={reload} />
+                  ) : <Empty compact title="Select an identity">See its owner, activity and API keys.</Empty>}
+                </aside>
+              )}
+            </div>
+            {!isUser && (
+              <>
+                <div className="row-wrap" style={{ marginTop: 18 }}>
+                  <div style={{ flex: '1 1 360px', minWidth: 0 }}><AdminRoleDirectory compact /></div>
+                  <section className="card" style={{ flex: '1 1 360px', minWidth: 0 }} aria-label="Credentials behind these identities">
+                    <h2 data-h="3">Credentials behind these identities</h2>
+                    <dl className="id-facts">
+                      <dt>Service identities</dt><dd>{rows.filter((i) => i.identity_type === 'service').length}</dd>
+                      <dt>User agents</dt><dd>{rows.filter((i) => i.identity_type === 'user').length}</dd>
+                      <dt>Clients listed</dt><dd>{rows.length}</dd>
+                    </dl>
+                    <p className="hint">Counts reflect the current filters. Personal activity is not shown.</p>
+                    <a href={buildHash('/clients')}>OAuth clients &amp; keys</a>
+                  </section>
+                </div>
+                {selected && <aside className="card id-panel" aria-label="Identity details" style={{ marginTop: 18 }}>
+                  <IdentityPanel key={selected.client_id} row={selected} onClose={() => setParam({ id: undefined })} onChanged={reload} />
+                </aside>}
+              </>
+            )}
+          </>
         )}
-        <div className="row-wrap">
-          <section className="card" style={{ flex: '999 1 560px', padding: '6px 12px', minWidth: 0 }}>
-            {table}
-            {data && (
-              <p className="hint" style={{ margin: '8px 4px' }}>
-                An identity is stale after {data.stale_after_days} days without use; new means never used yet.
-              </p>
-            )}
-          </section>
-          <aside className="card id-panel" aria-label="Identity details" style={{ flex: '1 1 340px', minWidth: 0 }}>
-            {loading && !data ? (
-              <SkLines lines={8} />
-            ) : selected ? (
-              <IdentityPanel key={selected.client_id} row={selected} onClose={() => setParam({ id: undefined })} onChanged={reload} />
-            ) : (
-              <Empty compact title="Select an identity">
-                See its owner, the last 24 hours of activity and its API keys.
-              </Empty>
-            )}
-          </aside>
-        </div>
       </div>
       {modal === 'create' && <CreateClientModal onClose={() => setModal(null)} onCreated={() => reload()} />}
+      {modal === 'role' && <AssignRoleModal onClose={() => setModal(null)} onAssigned={(clientId) => {
+        setModal(null);
+        setParam({ view: undefined, id: clientId });
+        reload();
+        toast(`Memory role assigned to ${clientId}.`);
+      }} />}
       {modal === 'link' && (
         <LinkAgentModal
           onClose={() => setModal(null)}
