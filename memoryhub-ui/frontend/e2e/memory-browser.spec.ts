@@ -17,6 +17,27 @@ const rowMenu = async (page: Page, text: string | RegExp) => {
   return page.locator('tbody tr').filter({ hasText: text });
 };
 
+test('panning the graph keeps its view when pointer release is batched with movement', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?view=graph');
+  const graph = page.getByRole('img', { name: /Memory graph/ });
+  await expect(graph).toBeVisible();
+  const before = await graph.getAttribute('viewBox');
+  await graph.evaluate((svg) => {
+    for (const [type, x, y] of [
+      ['pointerdown', 120, 120],
+      ['pointermove', 150, 135],
+      ['pointerup', 150, 135],
+    ] as const) {
+      svg.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y }));
+    }
+  });
+  await expect(graph).not.toHaveAttribute('viewBox', before!);
+  expectClean(bff, errors);
+});
+
 test('semantic browse sends a relevance-ranked request without changing the text mode default', async ({ page }) => {
   const mock = memoryBrowser('user');
   const bff = await mockBff(page, 'user', undefined, [mock]);

@@ -649,11 +649,16 @@ const MemoryGraph: React.FC<{
                   drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
                 }}
                 onPointerMove={(e) => {
-                  if (!drag.current || !svgRef.current) return;
-                  const scale = W / view.k / svgRef.current.clientWidth;
-                  setView((v) => ({ ...v, x: drag.current!.vx + (e.clientX - drag.current!.x) * scale, y: drag.current!.vy + (e.clientY - drag.current!.y) * scale }));
+                  const start = drag.current;
+                  const svg = svgRef.current;
+                  if (!start || !svg) return;
+                  const scale = W / view.k / svg.clientWidth;
+                  const x = start.vx + (e.clientX - start.x) * scale;
+                  const y = start.vy + (e.clientY - start.y) * scale;
+                  setView((v) => ({ ...v, x, y }));
                 }}
                 onPointerUp={() => (drag.current = null)}
+                onPointerCancel={() => (drag.current = null)}
                 onPointerLeave={() => (drag.current = null)}
                 onClick={(e) => {
                   if (!(e.target as Element).closest('g.node') && focusMode === 'all') setSelected(null);
