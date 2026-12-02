@@ -96,6 +96,8 @@ test('admin: changes roles; ownership stays with owners and the last owner is ke
   const errors = watch(page);
   const patches = bodies(page, 'PATCH', /\/api\/projects\/[^/]+\/members\//);
   await page.goto('/#/projects?project=atlas-planner');
+  await expect(page.getByRole('columnheader', { name: 'Owner' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'lantern' })).toContainText('No owner');
   await page.getByLabel('Project role of mchen').selectOption('viewer');
   await expect(page.getByText('mchen is now Viewer of atlas-planner.')).toBeVisible();
   expect(patches.at(-1)).toEqual({ path: '/api/projects/atlas-planner/members/mchen', body: { role: 'viewer' } });
