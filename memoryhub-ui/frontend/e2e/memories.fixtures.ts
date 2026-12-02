@@ -17,6 +17,7 @@ export const ROUTES: [string, RegExp][] = [
   ['PATCH', /^\/api\/browse\/saved-queries\/[^/]+$/],
   ['DELETE', /^\/api\/browse\/saved-queries\/[^/]+$/],
   ['GET', /^\/api\/memories\/timeline$/],
+  ['GET', /^\/api\/memories\/timeline\/points$/],
   ['GET', /^\/api\/memory\/[^/]+\/versions$/],
   ['POST', /^\/api\/memory\/[^/]+\/hard-delete-request$/],
 ];
@@ -196,6 +197,28 @@ export function memoryBrowser(role: Role): MemoryBrowserFixture {
         const buckets = [...counts.entries()].sort().map(([start, count]) => ({ start, count }));
         return { bucket, field, buckets, total: selected.length, truncated: false };
       }
+      if (path === '/api/memories/timeline/points') {
+        const field = url.searchParams.get('field') === 'updated' ? 'updated_at' : 'created_at';
+        const days = Number(url.searchParams.get('days') || 0);
+        const now = new Date(NOW).toISOString();
+        const points = selected
+          .filter((row) => !days || Date.parse(row[field]) >= NOW - days * DAY)
+          .sort((a, b) => Date.parse(b[field]) - Date.parse(a[field]));
+        const max = Number(url.searchParams.get('max_items') || 1500);
+        return {
+          items: points.slice(0, max).map((row) => ({
+            id: row.id, at: row[field], scope: row.scope, scope_id: row.scope_id,
+            stub: row.redacted ? 'Content hidden' : row.stub, weight: row.weight,
+            created_at: row.created_at, updated_at: row.updated_at, version: row.version,
+            owner_id: user ? row.owner_id : null,
+            domains: row.redacted ? [] : row.domains, redacted: row.redacted,
+          })),
+          total: points.length,
+          first: points.length ? points[points.length - 1][field] : null,
+          now,
+          truncated: points.length > max,
+        };
+      }
       if (path === '/api/memories/bulk') {
         const { action, ids } = body as { action: string; ids: string[] };
         const want = action === 'quarantine' ? 'active' : 'quarantined';
@@ -230,6 +253,9 @@ function defaults(role: Role, method: string, path: string, url: URL, _body: unk
   if (path === '/api/browse/saved-queries' && method === 'GET') return { items: [] };
   if (path === '/api/memories/timeline') {
     return { bucket: url.searchParams.get('bucket') || 'day', field: url.searchParams.get('field') || 'created', buckets: [{ start: '2026-11-18', count: 2 }], total: 2, truncated: false };
+  }
+  if (path === '/api/memories/timeline/points') {
+    return { items: [], total: 0, first: null, now: new Date(NOW).toISOString(), truncated: false };
   }
   if (/\/versions$/.test(path)) {
     const admin = role === 'admin';

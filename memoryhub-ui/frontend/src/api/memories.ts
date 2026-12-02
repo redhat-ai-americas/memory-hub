@@ -8,6 +8,8 @@ import type {
   MemoryVersionsPage,
   TimelineParams,
   TimelineResponse,
+  TimelinePointsParams,
+  TimelinePointsResponse,
 } from '@/types';
 import { BASE, del, enc, get, patch, post, qs } from './http';
 
@@ -22,6 +24,8 @@ export const memoriesApi = {
   deleteBrowseQuery: (id: string) => del<void>(`/browse/saved-queries/${enc(id)}`),
   /** The browse selection counted per day, week or month; same filters as browse. */
   timeline: (params: TimelineParams) => get<TimelineResponse>(`/memories/timeline${qs(params as Record<string, unknown>)}`),
+  timelinePoints: (params: TimelinePointsParams) =>
+    get<TimelinePointsResponse>(`/memories/timeline/points${qs(params as Record<string, unknown>)}`),
   /** Paged version chain with weight and writer per version, newest first. */
   memoryVersions: (id: string, page: { offset?: number; limit?: number } = {}) =>
     get<MemoryVersionsPage>(`/memory/${enc(id)}/versions${qs(page)}`),
