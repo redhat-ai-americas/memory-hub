@@ -89,6 +89,31 @@ async def test_fading_decision_versions_memory_and_audit_together(dreams_env):
         assert len(events) == 1
 
 
+async def test_personal_fade_period_applies_only_to_own_memories(dreams_env):
+    http = dreams_env["http"]
+    personal = await dreams_env["seed"]("Old personal calibration", scope="user", owner="alice", actor="alice",
+                                         weight=0.9)
+    shared = await dreams_env["seed"]("Old shared calibration", scope="project", weight=0.9)
+    async with dreams_env["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id.in_([personal.id, shared.id]))
+                         .values(updated_at=datetime.now(UTC) - timedelta(days=15)))
+        await db.commit()
+    updated = await http.patch("/api/me/prefs", json={"dreaming": {"fade_after_days": 10}})
+    assert updated.status_code == 200, updated.text
+    created = await http.post("/api/dreams/run")
+    assert created.status_code == 200, created.text
+    faded = {memory["id"] for insight in created.json()["insights"] if insight["kind"] == "fading"
+             for memory in insight["memories"]}
+    assert str(personal.id) in faded
+    assert str(shared.id) not in faded
+    updated = await http.patch("/api/me/prefs", json={"dreaming": {"fade_after_days": 30}})
+    assert updated.status_code == 200, updated.text
+    again = await http.post("/api/dreams/run")
+    assert again.status_code == 200, again.text
+    assert all(str(personal.id) not in [memory["id"] for memory in insight["memories"]]
+               for insight in again.json()["insights"] if insight["kind"] == "fading")
+
+
 async def test_failed_decision_audit_rolls_back_fading_and_status(dreams_env):
     http = dreams_env["http"]
     note = await dreams_env["seed"]("Aging calibration note", scope="user", owner="alice", actor="alice",
