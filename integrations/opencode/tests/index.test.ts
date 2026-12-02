@@ -61,6 +61,7 @@ describe("MemoryHubPlugin", () => {
       "function",
     );
     expect(hooks["experimental.chat.system.transform"]).toBeTypeOf("function");
+    expect(hooks.event).toBeTypeOf("function");
     expect(hooks.dispose).toBeTypeOf("function");
   });
 

@@ -62,15 +62,24 @@ export const MemoryHubPlugin: Plugin = async (_input, options) => {
   const hooks: Hooks = {
     tool: createTools(mcpClient, config, withSession),
 
-    "chat.message": async (_input, output) => {
-      await recall.onChatMessage(output);
+    "chat.message": async (input, output) => {
+      await recall.onChatMessage(output, input.sessionID);
     },
 
     "experimental.chat.messages.transform": async (_input, output) => {
       recall.onMessagesTransform(output);
     },
 
+    event: async ({ event }) => {
+      if (event.type === "session.idle") {
+        recall.onSessionIdle(event.properties.sessionID);
+      } else if (event.type === "session.deleted") {
+        recall.onSessionIdle(event.properties.info.id);
+      }
+    },
+
     dispose: async () => {
+      recall.clearAll();
       await mcpClient.close();
       logger.info("stopped");
     },
