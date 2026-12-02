@@ -17,6 +17,7 @@ from src.admin_audit_adapter import router as admin_audit_router
 from src.audit_adapter import router as audit_router
 from src.config import get_settings
 from src.connection_adapter import router as connection_router
+from src.component_health import router as component_health_router
 from src.csrf import CrossSiteRequestGuard
 from src.dream_adapter import router as dream_router
 from src.dream_worker import dream_scheduler
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
 
     app.include_router(identities_router)
     app.include_router(router)
+    app.include_router(component_health_router)
     app.include_router(human_router)
     app.include_router(requests_router)
     app.include_router(review_router)
