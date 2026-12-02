@@ -34,6 +34,7 @@ from memoryhub_core.exceptions import (
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import REQUEST_OUTCOMES, ReviewRequest
 from memoryhub_core.queries import memories as memory_queries
+from memoryhub_core.queries import personal_sharing as sharing_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries import requests as request_queries
 from memoryhub_core.services.audit import stage_event
@@ -185,14 +186,21 @@ async def _promotable_memory(session, access: Access, memory_id, target_scope, p
         raise RequestValidationError("Choose the memory to promote")
     tenant = access.principal.tenant_id
     node = await memory_queries.get_memory_row(session, memory_id, tenant, live=True)
-    if node is None or not access.can_read(node):
+    if node is None or node.status != "active" or not node.is_current:
         raise MemoryNotFoundError(memory_id)
-    if not access.can_write(node):
+    owner = (await sharing_queries.consenting_owner(session, node, access.principal.username)
+             if node.scope == "user" else None)
+    invited = owner is not None and owner != access.principal.username
+    if not access.can_read(node) and not invited:
+        raise MemoryNotFoundError(memory_id)
+    if not access.can_write(node) and not invited:
         raise RequestForbiddenError("You can only promote a current memory you may change")
     if target_scope not in PROMOTION_TARGETS:
         raise RequestValidationError(f"The target scope must be one of: {', '.join(PROMOTION_TARGETS)}")
     if node.scope not in PROMOTION_ORDER or PROMOTION_ORDER.index(node.scope) >= PROMOTION_ORDER.index(target_scope):
         raise RequestValidationError(f"A {node.scope} memory cannot move to {target_scope} scope")
+    if node.scope == "user" and target_scope != "project":
+        raise RequestValidationError("Share a personal memory with a project first")
     if target_scope == "project":
         if not project:
             raise RequestValidationError("Choose the project to promote to")
