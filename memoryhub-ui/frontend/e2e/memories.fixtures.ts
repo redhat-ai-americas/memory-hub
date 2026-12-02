@@ -12,6 +12,10 @@
 import { reply, type BffFixture, type Role } from './fixtures';
 
 export const ROUTES: [string, RegExp][] = [
+  ['GET', /^\/api\/browse\/saved-queries$/],
+  ['POST', /^\/api\/browse\/saved-queries$/],
+  ['PATCH', /^\/api\/browse\/saved-queries\/[^/]+$/],
+  ['DELETE', /^\/api\/browse\/saved-queries\/[^/]+$/],
   ['GET', /^\/api\/memories\/timeline$/],
   ['GET', /^\/api\/memory\/[^/]+\/versions$/],
   ['POST', /^\/api\/memory\/[^/]+\/hard-delete-request$/],
@@ -91,6 +95,7 @@ export interface MemoryBrowserFixture extends BffFixture {
   /** "METHOD /path?query" for every call this fixture answered. */
   calls: string[];
   rows: Row[];
+  saved: { id: string; name: string; filters: Record<string, unknown>; created_at: string; updated_at: string }[];
   /** Answer the next hard-delete request with 409, as a server with an open request does. */
   conflictNext: boolean;
 }
@@ -101,6 +106,7 @@ export function memoryBrowser(role: Role): MemoryBrowserFixture {
   const fixture: MemoryBrowserFixture = {
     calls: [],
     conflictNext: false,
+    saved: [],
     rows: [
       makeRow(LIVE, 'Gripper torque limit is 11.5 N·m', 'project', 'active', 0, true, role),
       makeRow(READONLY, 'Organization travel policy', 'organizational', 'active', 9, false, role),
@@ -114,6 +120,25 @@ export function memoryBrowser(role: Role): MemoryBrowserFixture {
     ],
     respond: (r, method, path, url, body) => {
       fixture.calls.push(`${method} ${path}${url.search}`);
+      if (path === '/api/browse/saved-queries') {
+        if (method === 'GET') return { items: fixture.saved };
+        const submitted = body as { name: string; filters: Record<string, unknown> };
+        if (!submitted.name?.trim()) return reply(422, { detail: 'Name required' });
+        const item = {
+          id: '99999999-9999-4999-8999-' + String(fixture.saved.length + 1).padStart(12, '0'),
+          name: submitted.name, filters: submitted.filters, created_at: daysAgo(0), updated_at: daysAgo(0),
+        };
+        fixture.saved.push(item);
+        return reply(201, item);
+      }
+      const savedId = path.match(/^\/api\/browse\/saved-queries\/([^/]+)$/)?.[1];
+      if (savedId) {
+        const index = fixture.saved.findIndex((item) => item.id === savedId);
+        if (index < 0) return reply(404, { detail: 'Saved query not found' });
+        if (method === 'DELETE') { fixture.saved.splice(index, 1); return reply(204); }
+        fixture.saved[index].name = (body as { name: string }).name;
+        return fixture.saved[index];
+      }
       const user = r === 'user';
       const tab = url.searchParams.get('tab') || 'current';
       const scopes = url.searchParams.getAll('scope');
@@ -202,6 +227,7 @@ export function memoryBrowser(role: Role): MemoryBrowserFixture {
 }
 
 function defaults(role: Role, method: string, path: string, url: URL, _body: unknown): unknown {
+  if (path === '/api/browse/saved-queries' && method === 'GET') return { items: [] };
   if (path === '/api/memories/timeline') {
     return { bucket: url.searchParams.get('bucket') || 'day', field: url.searchParams.get('field') || 'created', buckets: [{ start: '2026-11-18', count: 2 }], total: 2, truncated: false };
   }
