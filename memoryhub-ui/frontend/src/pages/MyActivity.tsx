@@ -17,13 +17,13 @@ import {
   useAuditCatalogue,
 } from '@/components/audit';
 import { Hub, useApp } from '@/components/Shell';
-import { Empty, ErrorState, Pager, Sk, SkLines, SkTable, useToast } from '@/components/ui';
+import { Empty, ErrorState, Icon, Pager, Sk, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, type HashRoute } from '@/hooks/useHashRoute';
 import type { AuditEvent, AuditResponse, MyReads } from '@/types';
 import { errorMessage, fmtInt, fmtMonthDay, fmtTime } from '@/utils/format';
 
-type View = 'log' | 'reads';
+type View = 'log' | 'reads' | 'jobs' | 'checks' | 'incidents';
 const PER_PAGE = 25;
 const DEFAULT_DAYS = 7;
 const EXPORT_PAGES = 25;
@@ -39,6 +39,7 @@ const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const filters = readAuditFilters(route.params, DEFAULT_DAYS);
   const types = useAuditCatalogue();
+  const reads = useApi<MyReads>(() => auditApi.myReads(90, 'others'), []);
 
   const exportMine = async () => {
     try {
@@ -58,6 +59,9 @@ const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
   const views: { value: View; label: string; render: () => React.ReactNode }[] = [
     { value: 'log', label: 'Activity log', render: () => <ActivityLog route={route} /> },
     { value: 'reads', label: 'Who read my memories', render: () => <WhoRead route={route} /> },
+    { value: 'jobs', label: 'Background jobs', render: () => <RelatedActivity title="Background jobs" /> },
+    { value: 'checks', label: 'Retrieval checks', render: () => <RelatedActivity title="Retrieval checks" /> },
+    { value: 'incidents', label: 'Incident notices', render: () => <IncidentNotices reads={reads.data} error={reads.error} loading={reads.loading} reload={reads.reload} /> },
   ];
   return (
     <Hub
@@ -73,6 +77,28 @@ const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
       views={views}
     />
   );
+};
+
+/** Retrieval operations have one owner; the integrated view needs its route and backend. */
+const RelatedActivity: React.FC<{ title: string }> = ({ title }) => <div className="body">
+  <section className="card"><h2 data-h="3">{title}</h2>
+    <p className="sm muted">These records are maintained by Retrieval health &amp; operations. They will appear here when that screen is integrated.</p>
+  </section>
+</div>;
+
+const IncidentNotices: React.FC<{ reads: MyReads | null; error: Error | null; loading: boolean; reload: () => void }> = ({ reads, error, loading, reload }) => {
+  const events = (reads?.events ?? []).filter((event) => event.break_glass);
+  return <div className="body"><section className="card" aria-label="Incident notices">
+    <div className="ch"><h2 data-h="3">Incident notices</h2><span className="sm muted">Last 90 days</span></div>
+    {error && !reads ? <ErrorState error={error} onRetry={reload} compact /> : loading && !reads ? <SkLines lines={3} />
+      : events.length === 0 ? <Empty compact title="No incident access to your memories">An authorized incident read appears here and in your read history.</Empty>
+        : events.map((event) => <div className="evrow" key={String(event.id)}>
+          <span className="mono muted">{fmtMonthDay(event.timestamp)} {fmtTime(event.timestamp)}</span>
+          <span style={{ flex: 1, minWidth: 0 }}><b>{event.actor_id}</b> opened <a href={buildHash(`/memory/${event.memory_id}`)}>{event.memory_stub || 'a memory'}</a> under incident access</span>
+          <span className="lbl red">incident</span>
+        </div>)}
+    <div className="alert ok-a" style={{ marginTop: 14 }}><Icon.Shield stroke="#3d7317" style={{ flex: 'none' }} /><span>Every incident read of your memory is recorded.</span></div>
+  </section></div>;
 };
 
 /* ------------------------------------------------------------------ */

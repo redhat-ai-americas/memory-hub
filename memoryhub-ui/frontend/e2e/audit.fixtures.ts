@@ -99,7 +99,7 @@ export const MY_READS = {
 
 const FORBIDDEN = reply(403, { detail: 'Per-person activity is not shown to admins' });
 
-export function createAuditMock({ retentionDays = 365 }: { retentionDays?: number } = {}) {
+export function createAuditMock({ retentionDays = 365, incidentRead = false }: { retentionDays?: number; incidentRead?: boolean } = {}) {
   /** Every /api/audit query string, for specs to assert what the page asked for. */
   const queries: URLSearchParams[] = [];
   const fixture: BffFixture = {
@@ -112,7 +112,10 @@ export function createAuditMock({ retentionDays = 365 }: { retentionDays?: numbe
       if (path === '/api/audit/event-types') return { items: CATALOGUE };
       if (role !== 'user') return FORBIDDEN;
       const q = new URL(url).searchParams;
-      if (path === '/api/me/reads') return { ...MY_READS, days: Number(q.get('days') ?? 30), who: q.get('who') ?? 'others' };
+      if (path === '/api/me/reads') return {
+        ...MY_READS, days: Number(q.get('days') ?? 30), who: q.get('who') ?? 'others',
+        events: incidentRead ? [...MY_READS.events, { ...MY_READS.events[0], id: 202, break_glass: true }] : MY_READS.events,
+      };
       queries.push(q);
       const days = Math.min(Number(q.get('days') ?? 30), retentionDays);
       const types = q.getAll('event_type');
