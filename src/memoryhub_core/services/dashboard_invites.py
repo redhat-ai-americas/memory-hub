@@ -34,7 +34,8 @@ def _hash(token: str) -> str:
 
 
 async def create(db: AsyncSession, *, tenant_id: str, actor: str, target_username: str) -> tuple[DashboardInvite, str]:
-    if not target_username or len(target_username) > 255 or any(c in target_username for c in "\r\n\x00/"):
+    if (not target_username or target_username != target_username.strip()
+            or len(target_username) > 255 or any(ord(c) < 32 or c == "/" for c in target_username)):
         raise ValueError("Invalid SSO username")
     token = secrets.token_urlsafe(32)
     row = DashboardInvite(
