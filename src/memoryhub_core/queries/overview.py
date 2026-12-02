@@ -41,24 +41,76 @@ async def categories(db: AsyncSession, access: Access, *, limit=8) -> list[dict]
     return [{"name": name, "memory_count": count} for name, count in rows]
 
 
-async def activity_trend(db: AsyncSession, access: Access, *, days: int) -> dict:
+ACTIVITY_WINDOWS = {
+    "1h": (timedelta(hours=1), "minute", 60),
+    "12h": (timedelta(hours=12), "hour", 3600),
+    "1d": (timedelta(days=1), "hour", 3600),
+    "7d": (timedelta(days=7), "day", 86400),
+    "30d": (timedelta(days=30), "day", 86400),
+    "all": (None, "week", 7 * 86400),
+}
+
+
+def _audit_where(access: Access):
+    """Use the same visibility predicate as the audit pages before aggregation."""
+    return (admin_audit.visible(access) if access.principal.role == "admin" else
+            (AuditLog.tenant_id == access.principal.tenant_id) & audit.own_activity_clause(access))
+
+
+async def activity_trend(db: AsyncSession, access: Access, *, days: int = 7, period: str | None = None,
+                         retention_days: int | None = None) -> dict:
     """Count operations after applying the person's or service-only audit policy."""
     now = datetime.now(UTC)
-    visible = (admin_audit.visible(access) if access.principal.role == "admin" else
-               (AuditLog.tenant_id == access.principal.tenant_id) & audit.own_activity_clause(access))
+    visible = _audit_where(access)
+    window, precision, bucket_seconds = ACTIVITY_WINDOWS[period or f"{days}d"]
     events = ("memory.write", "memory.update", "memory.search")
-    where = (visible, AuditLog.timestamp >= now - timedelta(days=days),
-             AuditLog.event_type.in_(events), AuditLog.decision == "allowed")
-    day = func.date_trunc("day", AuditLog.timestamp).label("day")
+    where = [visible, AuditLog.event_type.in_(events), AuditLog.decision == "allowed"]
+    if retention_days is not None:
+        window = min(window, timedelta(days=retention_days)) if window is not None else timedelta(days=retention_days)
+    if window is not None:
+        where.append(AuditLog.timestamp >= now - window)
+    bucket = func.date_trunc(precision, AuditLog.timestamp).label("bucket")
     rows = (await db.execute(
-        select(day,
+        select(bucket,
                func.count().filter(AuditLog.event_type.in_(("memory.write", "memory.update"))).label("writes"),
                func.count().filter(AuditLog.event_type == "memory.search").label("searches"))
-        .where(*where).group_by(day).order_by(day)
+        .where(*where).group_by(bucket).order_by(bucket)
     )).all()
     searches_24h = (await db.execute(select(func.count()).select_from(AuditLog).where(
         visible, AuditLog.timestamp >= now - timedelta(hours=24),
         AuditLog.event_type == "memory.search", AuditLog.decision == "allowed"
     ))).scalar_one()
-    return {"activity": [{"date": date.date().isoformat(), "writes": writes, "searches": searches}
-                         for date, writes, searches in rows], "searches_24h": searches_24h}
+    return {"activity": [{"date": date.isoformat(), "writes": writes, "searches": searches}
+                         for date, writes, searches in rows], "searches_24h": searches_24h,
+            "bucket_seconds": bucket_seconds}
+
+
+async def actor_activity(db: AsyncSession, access: Access, *, period: str = "7d",
+                         retention_days: int | None = None) -> list[dict]:
+    """Rank only service identities and the admin's own actions; no person is counted."""
+    if access.principal.role != "admin":
+        return []
+    window = ACTIVITY_WINDOWS[period][0]
+    if retention_days is not None:
+        window = min(window, timedelta(days=retention_days)) if window is not None else timedelta(days=retention_days)
+    where = [admin_audit.visible(access), AuditLog.decision == "allowed",
+             AuditLog.event_type.in_(("memory.write", "memory.update", "memory.search"))]
+    if window is not None:
+        where.append(AuditLog.timestamp >= datetime.now(UTC) - window)
+    rows = (await db.execute(
+        select(AuditLog.actor_id,
+               func.count().filter(AuditLog.event_type.in_(("memory.write", "memory.update"))),
+               func.count().filter(AuditLog.event_type == "memory.search"))
+        .where(*where).group_by(AuditLog.actor_id)
+        .order_by(func.count().desc(), AuditLog.actor_id)
+    )).all()
+    return [{"actor": actor, "kind": "self" if actor == access.principal.username else "service",
+             "writes": writes, "searches": searches} for actor, writes, searches in rows]
+
+
+async def policy_blocks(db: AsyncSession, access: Access, *, retention_days: int) -> int:
+    """Denied writes visible under the same audit rule as the overview chart."""
+    return (await db.execute(select(func.count()).select_from(AuditLog).where(
+        _audit_where(access), AuditLog.event_type == "memory.write", AuditLog.decision == "denied",
+        AuditLog.timestamp >= datetime.now(UTC) - timedelta(days=min(7, retention_days))
+    ))).scalar_one()
