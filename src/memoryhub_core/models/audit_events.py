@@ -52,6 +52,7 @@ DOMAIN_LABELS = {
     "identity": "Agents & keys",
     "entity": "Entities",
     "retrieval": "Retrieval checks",
+    "access": "Dashboard access",
 }
 
 _EVENTS = (
@@ -119,6 +120,12 @@ _EVENTS = (
     EventType("identity.key_revoked", AGENT_PERSON, "API key revoked"),
     EventType("identity.role_assigned", AGENT_PERSON, "Agent role assigned"),
     EventType("identity.role_revoked", AGENT_PERSON, "Agent role revoked"),
+    # Dashboard invitations are addressed to one verified SSO username.
+    EventType("access.invitation_created", REQUESTER, "Dashboard invitation created"),
+    EventType("access.invitation_revoked", REQUESTER, "Dashboard invitation revoked"),
+    EventType("access.invitation_claimed", REQUESTER, "Dashboard invitation claimed"),
+    EventType("access.invitation_accepted", REQUESTER, "Dashboard invitation accepted"),
+    EventType("access.invitation_failed", REQUESTER, "Dashboard invitation grant failed"),
     # Saved retrieval checks and their runs
     EventType("retrieval.check_saved", ACTOR, "Retrieval check saved"),
     EventType("retrieval.check_updated", ACTOR, "Retrieval check updated"),
