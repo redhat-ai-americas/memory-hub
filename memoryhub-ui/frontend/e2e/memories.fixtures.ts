@@ -76,7 +76,7 @@ const makeRow = (id: string, stub: string, scope: string, lifecycle: Lifecycle, 
 const withCapabilities = (role: Role, r: Row): Row => {
   const admin = role === 'admin';
   const moderate = admin && r.moderated && r.lifecycle !== 'deleted';
-  const write = !admin && r.lifecycle === 'active' && r.id !== READONLY;
+  const write = r.lifecycle === 'active' && (admin ? r.id === LIVE : r.id !== READONLY);
   const pending = new Set(r.pending_requests.map((p) => p.kind));
   const capabilities = {
     write,
@@ -220,7 +220,22 @@ export function memoryBrowser(role: Role): MemoryBrowserFixture {
         };
       }
       if (path === '/api/memories/bulk') {
-        const { action, ids } = body as { action: string; ids: string[] };
+        const { action, ids, weight } = body as { action: string; ids: string[]; weight?: number };
+        if (action === 'weight') {
+          const done: { id: string; version_id: string }[] = [];
+          const errors: { id: string; code: string }[] = [];
+          for (const id of ids) {
+            const row = fixture.rows.find((candidate) => candidate.id === id);
+            if (!row || !withCapabilities(r, row).capabilities.write) {
+              errors.push({ id, code: 'not_found' });
+            } else {
+              row.weight = weight!;
+              row.version += 1;
+              done.push({ id, version_id: `new-${id}` });
+            }
+          }
+          return { done, errors };
+        }
         const want = action === 'quarantine' ? 'active' : 'quarantined';
         const targets = fixture.rows.filter((row) => ids.includes(row.id));
         if (targets.some((row) => !withCapabilities(r, row).capabilities[action === 'quarantine' ? 'quarantine' : 'unquarantine'])) {

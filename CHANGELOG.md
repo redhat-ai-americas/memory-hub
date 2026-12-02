@@ -359,6 +359,7 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   restore it. Versions show weight and writer, the newest 100 load with the
   page and older ones on demand (`GET /api/memory/{id}/versions`); linked
   entities, lifecycle state and open requests are shown.
+- Content moderation (#729): bulk weight changes use the shared memory operation; failed selections remain selected for review.
 - Memory browser (#712): a Timeline view counts the table's tab, search and
   filters per day, week or month (`GET /api/memories/timeline`), and a bar
   narrows the table to its period. Rows show their lifecycle state and open

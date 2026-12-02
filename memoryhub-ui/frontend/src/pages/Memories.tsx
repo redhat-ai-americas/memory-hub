@@ -96,7 +96,8 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
   const [columns, setColumns] = useState<Column[]>(() => readCols(isAdmin));
   const [moreWriters, setMoreWriters] = useState(false);
   const [moreDomains, setMoreDomains] = useState(false);
-  const [modal, setModal] = useState<null | 'write' | 'relate' | 'delete' | 'quarantine' | 'release'>(null);
+  const [modal, setModal] = useState<null | 'write' | 'relate' | 'delete' | 'quarantine' | 'release' | 'weight'>(null);
+  const [weightValue, setWeightValue] = useState('0.70');
   // A row action works on that row alone, whatever is selected.
   const [rowTarget, setRowTarget] = useState<MemoryRow | null>(null);
   const [rowDelete, setRowDelete] = useState<MemoryRow | null>(null);
@@ -156,9 +157,10 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
    */
   const runBulk = async (body: Parameters<typeof api.bulk>[0], done: string) => {
     const res = await api.bulk(body);
-    if (res.errors.length) toast(`${res.errors.length} failed: ${res.errors[0].detail}`, 'err');
+    if (res.errors.length) toast(`${res.done.length} changed; ${res.errors.length} failed: ${res.errors[0].detail ?? res.errors[0].code ?? 'Unavailable'}`, 'err');
     else if (res.done.length) toast(done);
-    setSelected(new Set());
+    // Keep failed items selected so they can be inspected or retried.
+    setSelected(new Set(res.errors.map((item) => item.id)));
     reload();
     refreshCounts();
   };
@@ -522,6 +524,11 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                         Release
                       </button>
                     )}
+                    {state.tab !== 'deleted' && state.tab !== 'quarantined' && (
+                      <button type="button" className="btn bl" disabled={!selectionCanWrite} title={!selectionCanWrite ? 'Write access is required for every selected memory.' : undefined} onClick={() => setModal('weight')}>
+                        Set weight
+                      </button>
+                    )}
                     {state.tab !== 'deleted' && (
                       <button type="button" className="btn bl danger" disabled={!selectionCanDelete} title={!selectionCanDelete ? 'Delete needs authorship, or project admin, for every selected memory.' : undefined} onClick={() => setModal('delete')}>
                         Delete
@@ -873,6 +880,16 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
         />
       )}
       {hardDelete && <HardDeleteRequestModal memory={hardDelete} onClose={() => setHardDelete(null)} onDone={moderated} />}
+      {modal === 'weight' && (
+        <ConfirmModal title={`Set weight for ${ids.length} ${ids.length === 1 ? 'memory' : 'memories'}?`}
+          confirmLabel="Set weight" confirmDisabled={weightValue.trim() === '' || !Number.isFinite(Number(weightValue)) || Number(weightValue) < 0 || Number(weightValue) > 1}
+          onClose={() => setModal(null)}
+          onConfirm={() => runBulk({ action: 'weight', ids, weight: Number(weightValue) }, `Weight updated for ${fmtInt(ids.length)} ${ids.length === 1 ? 'memory' : 'memories'}.`)}>
+          <p>This creates a new version of each selected memory and records the change in the audit log.</p>
+          <div className="f"><label htmlFor="bulk-weight">Weight (0–1)</label>
+            <input id="bulk-weight" className="in" type="number" min="0" max="1" step="0.01" value={weightValue} onChange={(e) => setWeightValue(e.target.value)} /></div>
+        </ConfirmModal>
+      )}
       {(modal === 'delete' || rowDelete) && (
         <ConfirmModal
           title={rowDelete ? 'Delete memory?' : `Delete ${ids.length} ${ids.length === 1 ? 'memory' : 'memories'}?`}
