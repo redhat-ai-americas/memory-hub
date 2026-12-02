@@ -58,15 +58,17 @@ test('memory insights load audited access, usage and recorded source on demand',
   expectClean(bff, errors);
 });
 
-test('an administrator cannot request individual access activity', async ({ page }) => {
+test('an administrator cannot request individual access or usage activity', async ({ page }) => {
   const mock = memoryPage('admin', 'quarantined');
   const bff = await mockBff(page, 'admin', undefined, [mock]);
   const errors = watch(page);
   await page.goto(`/#/memory/${PAGE_ID}`);
   await expect(page.getByRole('tab', { name: 'Access log' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Usage' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Source' }).click();
   await expect(page.getByText('Not available')).toBeVisible();
   expect(mock.calls.some((call) => call.includes('/access-log'))).toBe(false);
+  expect(mock.calls.some((call) => call.includes('/usage'))).toBe(false);
   expectClean(bff, errors);
 });
 
