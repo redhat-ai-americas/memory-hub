@@ -26,6 +26,7 @@ from memoryhub_core.exceptions import IdentityConflictError
 from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.human_identity import HumanIdentity
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.role import RoleAssignment
 from memoryhub_core.queries.identities import load_human_grants
 from memoryhub_core.services import identities as identity_service
@@ -195,6 +196,26 @@ async def test_agent_role_grants_are_tenant_scoped_audited_and_admin_only(auth):
     assert removed.status_code == 200 and removed.json() == {"changed": True, "items": []}
     assert [e.event_type for e in await _events(auth, "identity.role_assigned", "identity.role_revoked")] == [
         "identity.role_assigned", "identity.role_revoked"]
+
+
+async def test_role_directory_counts_only_current_undeleted_memories_in_tenant(auth):
+    http, act_as = auth["http"], auth["act_as"]
+    async with auth["sessions"]() as db:
+        db.add(RoleAssignment(tenant_id=TENANT, user_id="svc-bot", role_name="researcher", assigned_by="admin"))
+        for tenant, current, deleted in (
+            (TENANT, True, False), (TENANT, False, False), (TENANT, True, True),
+            ("other-tenant", True, False),
+        ):
+            db.add(MemoryNode(
+                logical_id=uuid.uuid4(), content="Role note", stub="Role note", scope="role",
+                scope_id="researcher", owner_id="svc-bot", tenant_id=tenant,
+                is_current=current, deleted_at=NOW if deleted else None, weight=0.7,
+            ))
+        await db.commit()
+    act_as("admin", "admin")
+    roles = (await http.get("/api/roles")).json()["roles"]
+    researcher = next(role for role in roles if role["name"] == "researcher")
+    assert researcher == {"name": "researcher", "members": 1, "memories": 1}
 
 
 async def test_failed_role_audit_rolls_back_the_grant(auth, monkeypatch):
