@@ -283,6 +283,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   grant access to matching role-scope memories; they do not change dashboard,
   project or OpenShift permissions. Mutations and audit share one transaction
   (#726).
+- Connect and verification endpoints return deployment URLs and a person's
+  linked agents, check current auth and grants, and keep per-person history in
+  the audit log. Agent-host checks are reported as not run (#721).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
