@@ -1,7 +1,7 @@
 from datetime import datetime
 
 import sqlalchemy as sa
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -82,6 +82,48 @@ class AgentOwnerBinding(Base):
     tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     client_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     owner: Mapped[str] = mapped_column(String(255), nullable=False)
+
+
+class TenantSettingsDocument(Base):
+    """Read the tenant policy owned by Core; auth never changes this row."""
+
+    __tablename__ = "memoryhub_tenant_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    values: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class TrustedIssuer(Base):
+    """Tenant-owned signing keys for an externally issued exchange token."""
+
+    __tablename__ = "trusted_issuers"
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "issuer", name="uq_trusted_issuers_tenant_issuer"),)
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, server_default=sa.text("uuid_generate_v4()"))
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    issuer: Mapped[str] = mapped_column(String(2048), nullable=False)
+    audience: Mapped[str] = mapped_column(String(255), nullable=False)
+    jwks: Mapped[dict] = mapped_column(JSON, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("false"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class AuthAuditEvent(Base):
+    """Insert-only mapping for the shared audit table, owned by Core migrations."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    driver_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    scope: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_metadata: Mapped[dict | None] = mapped_column("metadata", JSON, nullable=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
 
 
 class RefreshToken(Base):

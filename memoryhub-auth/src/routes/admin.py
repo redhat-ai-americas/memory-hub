@@ -11,10 +11,12 @@ from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import stage_issuer_event
 from src.config import settings
 from src.database import get_session
 from src.entitlements import EntitlementUnavailableError
-from src.models import AgentOwnerBinding, ApiKey, HumanIdentity, KeyAuditEvent, OAuthClient, RefreshToken
+from src.errors import OAuthError
+from src.models import AgentOwnerBinding, ApiKey, HumanIdentity, KeyAuditEvent, OAuthClient, RefreshToken, TrustedIssuer
 from src.people import IdentityChanged, current_uid
 from src.queries import active_client_for_key, service_keys_page
 from src.routes.token import revoke_person_sessions, revoke_tokens
@@ -26,6 +28,8 @@ from src.schemas import (
     ClientResponse,
     CreateApiKeyRequest,
     CreateClientRequest,
+    CreateTrustedIssuerRequest,
+    DisableTrustedIssuerRequest,
     EndSessionsRequest,
     EndSessionsResponse,
     RevokeApiKeyRequest,
@@ -35,18 +39,14 @@ from src.schemas import (
     UpdateClientRequest,
     VerifyApiKeyRequest,
     VerifyApiKeyResponse,
+    VerifyTrustedIssuerRequest,
 )
+from src.tenant_policy import client_policy, validate_client_scopes
+from src.trusted_issuers import validate_jwks, validate_proof
 
 log = logging.getLogger("memoryhub-auth.routes.admin")
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-DEFAULT_API_KEY_LIFETIME_DAYS = 90
-
-
-def _api_key_expiry(days: int | None) -> datetime:
-    return datetime.now(UTC) + timedelta(days=days or DEFAULT_API_KEY_LIFETIME_DAYS)
-
 
 async def require_admin_key(
     x_admin_key: str | None = Header(default=None),
@@ -55,6 +55,86 @@ async def require_admin_key(
     admin_key = os.environ.get("AUTH_ADMIN_KEY", "")
     if not admin_key or not x_admin_key or x_admin_key != admin_key:
         raise HTTPException(status_code=401, detail="Invalid or missing admin key")
+
+
+def _issuer_view(row: TrustedIssuer) -> dict:
+    return {"id": row.id, "issuer": row.issuer, "audience": row.audience,
+            "key_ids": [key["kid"] for key in row.jwks["keys"]],
+            "active": row.active, "verified_at": row.verified_at}
+
+
+@router.get("/issuers", dependencies=[Depends(require_admin_key)])
+async def list_issuers(tenant_id: str, session: AsyncSession = Depends(get_session)) -> list[dict]:
+    rows = (await session.execute(select(TrustedIssuer).where(
+        TrustedIssuer.tenant_id == tenant_id).order_by(TrustedIssuer.created_at.desc(), TrustedIssuer.id)
+    )).scalars().all()
+    return [_issuer_view(row) for row in rows]
+
+
+@router.get("/client-policy", dependencies=[Depends(require_admin_key)])
+async def get_client_policy(tenant_id: str, session: AsyncSession = Depends(get_session)) -> dict:
+    policy = await client_policy(session, tenant_id)
+    return {"connection_methods": policy.connection_methods,
+            "key_lifetime_days": policy.key_lifetime_days,
+            "key_lifetime_max_days": policy.key_lifetime_max_days}
+
+
+@router.post("/issuers", status_code=201, dependencies=[Depends(require_admin_key)])
+async def create_issuer(body: CreateTrustedIssuerRequest,
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    try:
+        validate_jwks(body.jwks)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    row = TrustedIssuer(id=str(uuid.uuid4()), tenant_id=body.tenant_id, issuer=body.issuer,
+                        audience=body.audience, jwks=body.jwks, active=False,
+                        created_at=datetime.now(UTC))
+    session.add(row)
+    stage_issuer_event(session, actor_id=body.actor_id, tenant_id=body.tenant_id,
+                       event_type="auth.issuer_added", issuer=body.issuer)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="Issuer already registered") from exc
+    return _issuer_view(row)
+
+
+async def _tenant_issuer(session: AsyncSession, issuer_id: str, tenant_id: str) -> TrustedIssuer:
+    row = (await session.execute(select(TrustedIssuer).where(
+        TrustedIssuer.id == issuer_id, TrustedIssuer.tenant_id == tenant_id,
+    ).with_for_update())).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Issuer not found")
+    return row
+
+
+@router.post("/issuers/{issuer_id}/verify", dependencies=[Depends(require_admin_key)])
+async def verify_issuer(issuer_id: str, body: VerifyTrustedIssuerRequest,
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    row = await _tenant_issuer(session, issuer_id, body.tenant_id)
+    try:
+        validate_proof(body.proof_token, row)
+    except OAuthError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=422, detail="Issuer proof token is invalid") from exc
+    row.verified_at = datetime.now(UTC)
+    row.active = True
+    stage_issuer_event(session, actor_id=body.actor_id, tenant_id=body.tenant_id,
+                       event_type="auth.issuer_verified", issuer=row.issuer)
+    await session.commit()
+    return _issuer_view(row)
+
+
+@router.post("/issuers/{issuer_id}/disable", dependencies=[Depends(require_admin_key)])
+async def disable_issuer(issuer_id: str, body: DisableTrustedIssuerRequest,
+                         session: AsyncSession = Depends(get_session)) -> dict:
+    row = await _tenant_issuer(session, issuer_id, body.tenant_id)
+    row.active = False
+    stage_issuer_event(session, actor_id=body.actor_id, tenant_id=body.tenant_id,
+                       event_type="auth.issuer_disabled", issuer=row.issuer)
+    await session.commit()
+    return _issuer_view(row)
 
 
 def _client_to_response(client: OAuthClient, owner: str | None = None) -> ClientResponse:
@@ -71,6 +151,7 @@ def _client_to_response(client: OAuthClient, owner: str | None = None) -> Client
         updated_at=client.updated_at,
         owner=owner,
         last_used_at=client.last_used_at,
+        api_key_expires_at=client.api_key_expires_at,
     )
 
 
@@ -125,6 +206,8 @@ async def create_client(
     body: CreateClientRequest,
     session: AsyncSession = Depends(get_session),
 ) -> ClientCreatedResponse:
+    policy = await client_policy(session, body.tenant_id)
+    validate_client_scopes(body.default_scopes, body.identity_type)
     # Check for duplicate client_id
     existing = await session.execute(
         select(OAuthClient).where(OAuthClient.client_id == body.client_id)
@@ -140,9 +223,8 @@ async def create_client(
         plaintext_secret.encode(), bcrypt.gensalt()
     ).decode()
 
-    api_key = "mh-dev-" + secrets.token_hex(8)
-    api_key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-    api_key_expires_at = _api_key_expiry(body.api_key_lifetime_days)
+    api_key = "mh-dev-" + secrets.token_hex(8) if policy.allows_keys() else None
+    api_key_hash = hashlib.sha256(api_key.encode()).hexdigest() if api_key else None
 
     now = datetime.now(UTC)
     client = OAuthClient(
@@ -158,7 +240,7 @@ async def create_client(
         created_at=now,
         updated_at=now,
         api_key_hash=api_key_hash,
-        api_key_expires_at=api_key_expires_at,
+        api_key_expires_at=(now + timedelta(days=policy.key_days(body.api_key_lifetime_days))) if api_key else None,
     )
     session.add(client)
     if body.owner is not None:
@@ -229,6 +311,7 @@ async def update_client(
     if body.active is not None:
         client.active = body.active
     if body.default_scopes is not None:
+        validate_client_scopes(body.default_scopes, client.identity_type)
         client.default_scopes = body.default_scopes
     if body.redirect_uris is not None:
         client.redirect_uris = body.redirect_uris
@@ -261,14 +344,20 @@ async def rotate_secret(
     client = result.scalar_one_or_none()
     if client is None:
         raise HTTPException(status_code=404, detail=f"Client '{client_id}' not found")
+    policy = await client_policy(session, client.tenant_id)
+    if not policy.allows_oauth():
+        raise HTTPException(status_code=403, detail="OAuth credentials are disabled for this tenant")
 
     plaintext_secret = secrets.token_urlsafe(32)
     client.client_secret_hash = bcrypt.hashpw(
         plaintext_secret.encode(), bcrypt.gensalt()
     ).decode()
-    api_key = "mh-dev-" + secrets.token_hex(8)
-    client.api_key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-    client.api_key_expires_at = _api_key_expiry(api_key_lifetime_days)
+    api_key = "mh-dev-" + secrets.token_hex(8) if policy.allows_keys() else None
+    client.api_key_hash = hashlib.sha256(api_key.encode()).hexdigest() if api_key else None
+    client.api_key_expires_at = (
+        datetime.now(UTC) + timedelta(days=policy.key_days(api_key_lifetime_days))
+        if api_key else None
+    )
     client.updated_at = datetime.now(UTC)
     await session.commit()
 
@@ -299,10 +388,13 @@ async def rotate_api_key(
     client = result.scalar_one_or_none()
     if client is None:
         raise HTTPException(status_code=404, detail=f"Client '{client_id}' not found")
+    policy = await client_policy(session, client.tenant_id)
+    if not policy.allows_keys():
+        raise HTTPException(status_code=403, detail="API keys are disabled for this tenant")
 
     api_key = "mh-dev-" + secrets.token_hex(8)
     client.api_key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-    client.api_key_expires_at = _api_key_expiry(api_key_lifetime_days)
+    client.api_key_expires_at = datetime.now(UTC) + timedelta(days=policy.key_days(api_key_lifetime_days))
     client.updated_at = datetime.now(UTC)
     await session.commit()
 
@@ -386,13 +478,17 @@ async def create_api_key(
     session: AsyncSession = Depends(get_session),
 ) -> ApiKeyCreatedResponse:
     client = await _scoped_client(session, client_id, tenant_id, owner)
+    policy = await client_policy(session, client.tenant_id)
+    if not policy.allows_keys():
+        raise HTTPException(status_code=403, detail="API keys are disabled for this tenant")
+    lifetime = policy.key_days(body.expires_in_days)
     plaintext = KEY_PREFIX + secrets.token_urlsafe(24)
     now = datetime.now(UTC)
     key = ApiKey(
         id=str(uuid.uuid4()), client_id=client.client_id, tenant_id=client.tenant_id,
         key_hash=hashlib.sha256(plaintext.encode()).hexdigest(), prefix=plaintext[:12], label=body.label,
         created_by=body.created_by, created_at=now,
-        expires_at=now + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
+        expires_at=now + timedelta(days=lifetime),
     )
     session.add(key)
     _stage_key_audit(session, key=key, client=client, event_type="identity.key_issued",
@@ -449,6 +545,8 @@ async def verify_api_key(
     if found is None:
         raise HTTPException(status_code=404, detail="No active client in this tenant holds that key")
     client, _key = found
+    if not (await client_policy(session, client.tenant_id)).allows_keys():
+        raise HTTPException(status_code=404, detail="No active client in this tenant holds that key")
     return VerifyApiKeyResponse(client_id=client.client_id, identity_type=client.identity_type)
 # --- People: explicit end of sessions and blocking (#744) -------------------
 

@@ -16,6 +16,7 @@ from src.entitlements import enabled as entitlements_enabled
 from src.errors import OAuthError
 from src.models import AgentOwnerBinding, AuthSession, OAuthClient, RefreshToken
 from src.people import IdentityChanged, verify_person
+from src.tenant_policy import client_policy
 from src.token_exchange import (
     lookup_exchange_client,
     parse_service_account,
@@ -23,6 +24,7 @@ from src.token_exchange import (
     validate_subject_token,
 )
 from src.tokens import create_access_token, create_refresh_token
+from src.trusted_issuers import trusted_subject_token
 
 log = logging.getLogger("memoryhub-auth.routes.token")
 
@@ -164,6 +166,9 @@ async def _authenticate_client(
     if client is None:
         raise OAuthError(401, "invalid_client", "Unknown or inactive client")
 
+    if not (await client_policy(session, client.tenant_id)).allows_oauth():
+        raise OAuthError(401, "invalid_client", "OAuth credentials are disabled for this tenant")
+
     if not bcrypt.checkpw(client_secret.encode(), client.client_secret_hash.encode()):
         raise OAuthError(401, "invalid_client", "Invalid client secret")
 
@@ -183,6 +188,8 @@ async def _lookup_client(client_id: str, session: AsyncSession) -> OAuthClient:
     client = result.scalar_one_or_none()
     if client is None:
         raise OAuthError(401, "invalid_client", "Unknown or inactive client")
+    if not (await client_policy(session, client.tenant_id)).allows_oauth():
+        raise OAuthError(401, "invalid_client", "OAuth credentials are disabled for this tenant")
     client.last_used_at = datetime.now(UTC)
     return client
 
@@ -480,11 +487,19 @@ async def _handle_token_exchange(
             f"Unsupported subject_token_type: {subject_token_type}",
         )
 
-    token_info = await validate_subject_token(subject_token)
-    namespace, sa_name = parse_service_account(token_info["username"])
-    tenant_id = await resolve_tenant(namespace)
-
     client = await lookup_exchange_client(client_id, session)
+    if not (await client_policy(session, client.tenant_id)).allows_oauth():
+        raise OAuthError(401, "invalid_client", "OAuth credentials are disabled for this tenant")
+    token_info = await trusted_subject_token(session, client.tenant_id, subject_token)
+    if token_info is None:
+        token_info = await validate_subject_token(subject_token)
+        namespace, sa_name = parse_service_account(token_info["username"])
+        tenant_id = await resolve_tenant(namespace)
+        if tenant_id != client.tenant_id:
+            raise OAuthError(401, "invalid_grant", "Subject token tenant does not match the client")
+    else:
+        namespace, sa_name = parse_service_account(token_info["username"])
+        tenant_id = client.tenant_id
     scopes = _resolve_scopes(scope, client)
     await _require_responsible_person(client, session)
 

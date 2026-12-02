@@ -39,18 +39,38 @@ class ClientResponse(BaseModel):
     # The person the client belongs to (dashboard owner binding), if any.
     owner: str | None = None
     last_used_at: datetime | None = None
+    api_key_expires_at: datetime | None = None
+
+
+class CreateTrustedIssuerRequest(BaseModel):
+    tenant_id: str = Field(min_length=1, max_length=255)
+    issuer: str = Field(min_length=1, max_length=2048, pattern=r"^https://")
+    audience: str = Field(min_length=1, max_length=255)
+    jwks: dict
+    actor_id: str = Field(min_length=1, max_length=255)
+
+
+class VerifyTrustedIssuerRequest(BaseModel):
+    tenant_id: str = Field(min_length=1, max_length=255)
+    proof_token: str = Field(min_length=1)
+    actor_id: str = Field(min_length=1, max_length=255)
+
+
+class DisableTrustedIssuerRequest(BaseModel):
+    tenant_id: str = Field(min_length=1, max_length=255)
+    actor_id: str = Field(min_length=1, max_length=255)
 
 
 class ClientCreatedResponse(ClientResponse):
     client_secret: str  # plaintext, shown once
-    api_key: str  # plaintext, shown once
+    api_key: str | None = None  # plaintext, shown once when keys are enabled
     api_key_expires_at: datetime | None = None
 
 
 class SecretRotatedResponse(BaseModel):
     client_id: str
     client_secret: str  # plaintext, shown once
-    api_key: str  # also regenerated, shown once
+    api_key: str | None = None  # also regenerated when keys are enabled
     api_key_expires_at: datetime | None = None
 
 
@@ -75,7 +95,7 @@ class ValidateApiKeyResponse(BaseModel):
 class CreateApiKeyRequest(BaseModel):
     label: str = Field(min_length=1, max_length=255)
     created_by: str = Field(min_length=1, max_length=255)
-    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class RevokeApiKeyRequest(BaseModel):
