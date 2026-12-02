@@ -142,6 +142,20 @@ test('asks to join a project as a viewer and asks for a deleted memory back', as
   expectClean(bff, errors);
 });
 
+test('a project access link opens the shared request form with its kind selected', async ({ page }) => {
+  const requests = requestsFixture('user');
+  const bff = await mockBff(page, 'user', withJoinableProject, [requests]);
+  const errors = watch(page);
+  await page.goto('/#/review?kind=project_access&new=1');
+  const dialog = page.getByRole('dialog', { name: 'New request' });
+  await expect(dialog.getByLabel('What do you need?')).toHaveValue('project_access');
+  await expect(dialog.getByLabel('Project', { exact: true }).locator('option')).toHaveText(['Choose a project', 'nova-p']);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).not.toHaveURL(/new=1/);
+  expectClean(bff, errors);
+});
+
 test('withdraws an open request and keeps it under Withdrawn', async ({ page }) => {
   const requests = requestsFixture('user');
   const bff = await mockBff(page, 'user', undefined, [requests]);
