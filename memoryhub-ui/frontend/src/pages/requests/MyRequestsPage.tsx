@@ -149,9 +149,8 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
           />
           <div>
             <b>You can submit and withdraw, not decide.</b> Only your own
-            submissions are listed here. While a request is open, its reviewer
-            can read the submitted version of that one memory, and the read
-            appears in My activity.
+            submissions are listed here. A Platform Admin sees only the request
+            metadata for personal memories. Their content stays private.
           </div>
         </div>
         {invitations.data && invitations.data.items.length > 0 && <section className="card" aria-label="Invitations to propose publication">
@@ -307,7 +306,7 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
           onConfirm={async () => {
             await requestsApi.withdrawRequest(withdrawing.id);
             toast(
-              "Request withdrawn. The reviewer can no longer open the submitted record.",
+              "Request withdrawn. It is no longer open for review.",
             );
             changed();
           }}
@@ -460,7 +459,7 @@ const HowRequestsMove: React.FC = () => (
         <span className="n">1</span>You submit
       </li>
       <li className="now">
-        <span className="n">2</span>A reviewer reads this record only
+        <span className="n">2</span>A Platform Admin reviews the request
       </li>
       <li>
         <span className="n">3</span>Decision and reason
