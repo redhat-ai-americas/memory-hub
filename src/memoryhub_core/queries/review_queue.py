@@ -1,8 +1,9 @@
 """Review queue reads: the requests a reviewer may decide, and their history.
 
 Every read applies ``Access.review_request_clause`` in SQL, so a reviewer
-never receives a request they may not decide, and an Admin never receives a
-request about a personal memory (#667). Contradiction reports are listed in
+never receives a request they may not decide. Personal memories are never
+loaded into the review response, even when an Admin may decide publication
+at the owner's request (#667). Contradiction reports are listed in
 the queue through their own query and keep their own review path (#738).
 """
 
@@ -84,12 +85,13 @@ async def reviewable_request(db: AsyncSession, access: Access, request_id: uuid.
     )).scalar_one_or_none()
 
 
-async def request_memories(db: AsyncSession, tenant: str, requests: list[ReviewRequest]) -> dict:
-    """The memory of each request, in any state. Callers pass reviewable requests only."""
-    ids = {r.memory_id for r in requests if r.memory_id is not None}
+async def request_memories(db: AsyncSession, access: Access, requests: list[ReviewRequest]) -> dict:
+    """Load only memories that the reviewer may see in a review response."""
+    ids = {r.memory_id for r in requests if r.memory_id is not None and r.memory_scope != "user"}
     if not ids:
         return {}
-    rows = await db.execute(select(MemoryNode).where(MemoryNode.id.in_(ids), MemoryNode.tenant_id == tenant))
+    rows = await db.execute(select(MemoryNode).where(MemoryNode.id.in_(ids),
+                                                     access.content_clause(MemoryNode)))
     return {node.id: node for node in rows.scalars()}
 
 

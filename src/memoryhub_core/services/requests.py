@@ -11,10 +11,9 @@ commits.
 request asks for (promotion, membership, moderation, restore) is applied by
 the service that owns it, in the same transaction, by the review queue.
 
-Every request must have a reviewer (``Access.can_decide_request``). An Admin
-never reviews anything about a personal memory (#667), so a personal memory
-is published to a project (reviewed by that project's admins) rather than
-straight to organizational scope, and only shared memories can be asked
+Every request must have a reviewer (``Access.can_decide_request``). A platform
+Admin may decide an owner's request to publish a personal memory without
+receiving its content or metadata (#667). Only shared memories can be asked
 back from quarantine or deletion.
 """
 
@@ -250,7 +249,8 @@ async def _promotable_memory(session, access: Access, memory_id, target_scope, p
     if node.scope not in PROMOTION_ORDER or PROMOTION_ORDER.index(node.scope) >= PROMOTION_ORDER.index(target_scope):
         raise RequestValidationError(f"A {node.scope} memory cannot move to {target_scope} scope")
     if node.scope == "user" and target_scope != "project":
-        # A separate request promotes the resulting shared copy to organizational scope.
+        # The first publication step is to a project; organizational promotion
+        # requires a separately reviewed request from shared scope.
         raise RequestValidationError("Share a personal memory with a project first; the project can publish it further")
     if target_scope == "project":
         if not project:

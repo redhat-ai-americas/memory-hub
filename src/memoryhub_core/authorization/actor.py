@@ -8,9 +8,9 @@ hands Core an ``ActorContext``:
   what may administer projects;
 - MCP (``for_agent``): the agent identity from its verified token; the
   ``memory:admin`` scope is what may administer projects;
-- the review queue (``for_reviewer``): the reviewer, once
-  ``Access.can_decide_request`` has authorized the decision; a project's
-  managers decide access requests to it whatever their platform role.
+- the review queue (``for_reviewer``): a platform Admin, once
+  ``Access.can_decide_request`` has authorized the decision; project
+  membership is still checked under the project lock.
 
 Being allowed to administer is only the transport's half of the rule. Core
 always rechecks the actor's live project role (owner or project manager)
