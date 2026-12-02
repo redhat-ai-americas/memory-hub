@@ -209,7 +209,9 @@ async def test_sso_invitation_round_trip_and_replay_is_denied(env, monkeypatch):
         assert created.status_code == 201, created.text
         code = created.json()["code"]
         listing = (await http.get("/api/accounts/invites")).json()
-        assert len(listing["items"]) == 1 and "code" not in listing["items"][0]
+        assert len(listing["items"]) == 1
+        assert "code" not in listing["items"][0]
+        assert "created_by" not in listing["items"][0]
         accepted = await http.post("/api/invitations/accept", json={"code": code})
         assert accepted.status_code == 200, accepted.text
         assert accepted.json() == {"accepted": True, "role": "user"}
