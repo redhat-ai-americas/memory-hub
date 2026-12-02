@@ -85,21 +85,26 @@ def _memory(access: Access, node: MemoryNode | None) -> dict | None:
 
 
 def _item(access: Access, request: ReviewRequest, node: MemoryNode | None) -> dict:
-    memory = _memory(access, node)
+    personal = request.memory_scope == "user" and access.principal.role == "admin"
+    memory = None if personal else _memory(access, node)
     if request.kind == "project_access":
         title = f"Join project {request.project_id}"
+    elif personal:
+        title = "Personal memory promotion request"
     else:
         title = (memory or {}).get("stub") or "Memory not available"
     return {
         "kind": request.kind, "id": str(request.id), "title": title, "state": request.state,
-        "outcome": request.outcome, "requested_by": request.requested_by, "requested_at": request.created_at,
-        "reason": request.reason, "memory_id": str(request.memory_id) if request.memory_id else None,
-        "memory_scope": request.memory_scope, "memory_scope_id": request.memory_scope_id,
+        "outcome": request.outcome, "requested_by": None if personal else request.requested_by,
+        "requested_at": None if personal else request.created_at,
+        "reason": None if personal else request.reason,
+        "memory_id": str(request.memory_id) if request.memory_id and not personal else None,
+        "memory_scope": request.memory_scope, "memory_scope_id": None if personal else request.memory_scope_id,
         "target_scope": request.target_scope, "target_scope_id": request.target_scope_id,
         "project": request.project_id, "project_role": request.project_role,
         "assigned_to": request.assigned_to, "assigned_at": request.assigned_at,
         "decided_by": request.decided_by, "decided_at": request.decided_at,
-        "decision_reason": request.decision_reason, "can_decide": request.state == "open",
+        "decision_reason": None if personal else request.decision_reason, "can_decide": request.state == "open",
         "memory": memory,
     }
 
@@ -135,7 +140,7 @@ async def review_queue_list(
     if want_requests:
         total, rows = await queue_queries.queue(db, access, kinds=request_kinds or None, state=state,
                                                 assigned=assigned, project=project, page=page, per_page=per_page)
-    nodes = await queue_queries.request_memories(db, access.principal.tenant_id, rows)
+    nodes = await queue_queries.request_memories(db, access, rows)
     open_reports = await queue_queries.open_contradictions(db, access)
     contradictions = []
     if (not kind or "contradiction" in kind) and state == "open" and assigned is None:
@@ -179,7 +184,7 @@ async def review_assign(request_id: uuid.UUID, body: AssignBody, db: DbDep, acce
         await db.rollback()
         raise
     await db.refresh(request)
-    nodes = await queue_queries.request_memories(db, access.principal.tenant_id, [request])
+    nodes = await queue_queries.request_memories(db, access, [request])
     return _item(access, request, nodes.get(request.memory_id))
 
 
