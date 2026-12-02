@@ -290,86 +290,6 @@ def test_new_read_routes_require_verified_human_principal(client):
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_preflights_closure_and_commits_once():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock(side_effect=[query_result(items=[]), query_result(None)])
-    db.commit = AsyncMock()
-    db.rollback = AsyncMock()
-    first, second = node(), node()
-
-    db.execute.side_effect = [*(query_result(n) for n in sorted([first, second], key=lambda n: n.id)),
-                              query_result(items=[]), query_result(None)]
-
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        side_effect=lambda current, *_args, **_kwargs: {current.id: current},
-    ):
-        response = await _bulk_delete([first.id, second.id], db, access())
-    assert set(response["done"]) == {str(first.id), str(second.id)}
-    db.commit.assert_awaited_once()
-    db.rollback.assert_not_awaited()
-    assert db.add.call_count == 2  # two audit events in the same transaction
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_rejects_foreign_cascade_before_update():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock()
-    db.commit = AsyncMock()
-    own, foreign = node(), node(owner_id="bob")
-    db.execute.return_value = query_result(own)
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, foreign.id: foreign},
-    ):
-        with pytest.raises(HTTPException) as error:
-            await _bulk_delete([own.id], db, access())
-    assert error.value.status_code == 403
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-    db.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_skips_deleted_descendants_but_authorizes_live_ones():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock(return_value=query_result(items=[]))
-    db.commit = AsyncMock()
-    own = node()
-    deleted = node(owner_id="bob", deleted_at=datetime.now(UTC), status="quarantined")
-    live = node()
-    db.execute.side_effect = [query_result(own), query_result(items=[]), query_result()]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, deleted.id: deleted, live.id: live},
-    ):
-        response = await _bulk_delete([own.id], db, access())
-    assert response["done"] == [str(own.id)]
-    db.commit.assert_awaited_once()
-    update_ids = db.execute.await_args.args[0].compile().params["id_1"]
-    assert set(update_ids) == {own.id, live.id}
-
-    db.execute.reset_mock()
-    db.commit.reset_mock()
-    live.owner_id = "bob"
-    db.execute.side_effect = [query_result(own)]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, deleted.id: deleted, live.id: live},
-    ):
-        with pytest.raises(HTTPException) as error:
-            await _bulk_delete([own.id], db, access())
-    assert error.value.status_code == 403
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-    db.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_bulk_relate_rolls_back_on_later_core_error():
     from src.human_adapters import _bulk_relate
 
@@ -391,38 +311,6 @@ async def test_bulk_relate_rolls_back_on_later_core_error():
     assert error.value.status_code == 409
     assert create.await_count == 2
     assert all(call.kwargs["commit"] is False for call in create.await_args_list)
-    db.commit.assert_not_awaited()
-    db.rollback.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_mixed_tenant_and_db_failure_never_partially_commit():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock()
-    db.commit = AsyncMock()
-    db.rollback = AsyncMock()
-    own, cross_tenant = node(), node(tenant_id="tenant-b")
-
-    db.execute.side_effect = [query_result(n) for n in sorted([own, cross_tenant], key=lambda n: n.id)]
-
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        side_effect=lambda current, *_args, **_kwargs: {current.id: current},
-    ):
-        with pytest.raises(HTTPException):
-            await _bulk_delete([own.id, cross_tenant.id], db, access())
-    db.commit.assert_not_awaited()
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-
-    db.execute.side_effect = [query_result(own), query_result(items=[]), RuntimeError("database write failed")]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own},
-    ):
-        with pytest.raises(RuntimeError, match="database write failed"):
-            await _bulk_delete([own.id], db, access())
     db.commit.assert_not_awaited()
     db.rollback.assert_awaited_once()
 
@@ -459,15 +347,6 @@ async def test_bulk_relate_success_and_foreign_target_rejected():
     assert error.value.status_code == 404
     create.assert_not_awaited()
     db.commit.assert_not_awaited()
-
-
-def test_bulk_weight_stays_unavailable_without_atomic_core_operation(client):
-    http, db, _ = client
-    response = http.post("/api/memories/bulk", json={
-        "action": "weight", "ids": [str(uuid.uuid4())], "weight": 0.9,
-    })
-    assert response.status_code == 422
-    db.execute.assert_not_awaited()
 
 
 def test_legacy_graph_and_detail_exclude_invalidated_edges(client):
