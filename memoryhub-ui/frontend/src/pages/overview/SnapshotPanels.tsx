@@ -21,6 +21,38 @@ const Health: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
   </section>;
 };
 
+const MyRequests: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
+  const state = useApi(() => overviewApi.myRequestCounts(), [refreshEpoch]);
+  return <div className="card" aria-label="My open requests">
+    <div className="sm muted kpi-label">My open requests</div>
+    {state.error ? <ErrorState error={state.error} onRetry={state.reload} compact /> : <div className="kpi">{fmtInt(state.data?.counts.open)}</div>}
+    <a className="sm" href={buildHash('/review')}>View my requests</a>
+  </div>;
+};
+
+const AdminGovernance: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
+  const reviews = useApi(() => overviewApi.reviewCounts(), [refreshEpoch]);
+  const quota = useApi(() => overviewApi.quotaUsage(), [refreshEpoch]);
+  const context = useApi(() => overviewApi.contextAssembly(), [refreshEpoch]);
+  const counts = reviews.data?.counts;
+  const total = counts ? Object.values(counts).reduce((sum, count) => sum + count, 0) : null;
+  return <div className="grid-2-1">
+    <section className="card" aria-label="Pending approvals">
+      <div className="ch"><h2 data-h="3">Pending approvals</h2><a className="sm" href={buildHash('/review')}>Review queue</a></div>
+      {reviews.error ? <ErrorState error={reviews.error} onRetry={reviews.reload} compact /> : <>
+        <div className="kpi">{fmtInt(total)}</div>
+        {counts && <p className="sm muted">{Object.entries(counts).filter(([, count]) => count > 0).map(([kind, count]) => `${kind.replace(/_/g, ' ')} ${count}`).join(' · ') || 'No approvals waiting'}</p>}
+        {Boolean(counts?.enterprise) && <div className="alert" role="status">Enterprise approval needs review</div>}
+      </>}
+    </section>
+    <section className="card" aria-label="Governance usage">
+      <div className="ch"><h2 data-h="3">Governance &amp; context</h2><a className="sm" href={buildHash('/settings')}>Tenant settings</a></div>
+      {quota.error ? <ErrorState error={quota.error} onRetry={quota.reload} compact /> : <p className="sm">Tenant quota: {quota.data ? `${fmtInt(quota.data.used)} / ${quota.data.limit == null ? 'No limit' : fmtInt(quota.data.limit)}` : '…'}</p>}
+      {context.error ? <ErrorState error={context.error} onRetry={context.reload} compact /> : <p className="sm">Context assembled: {context.data?.runs ? `${fmtInt(Math.round(context.data.avg.tokens))} tokens per search, ${fmtInt(context.data.runs)} visible samples` : context.data ? 'No visible search samples' : '…'}</p>}
+    </section>
+  </div>;
+};
+
 const GettingStarted: React.FC<{ memories: number; searches: number; used: number }> = ({ memories, searches, used }) => {
   const toast = useToast();
   const { data, error, reload, setData } = useApi(() => preferencesApi.myPrefs(), []);
@@ -43,7 +75,7 @@ const GettingStarted: React.FC<{ memories: number; searches: number; used: numbe
 
 /** Shared Core overview aggregates, projected differently for people and admins. */
 const SnapshotPanels: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
-  const { role, reviewCount } = useApp();
+  const { role } = useApp();
   const [days, setDays] = useState<Days>(7);
   const { data, error, loading, reload } = useApi(() => overviewApi.snapshot(days), [days, refreshEpoch], 60000);
   const user = role === 'user';
@@ -53,7 +85,7 @@ const SnapshotPanels: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) =>
       <div className="card"><div className="sm muted kpi-label">New visible memories · 7 days</div><div className="kpi">{data ? fmtInt(data.memories.new_7d) : '—'}</div><div className="sm muted">Previous 7 days: {fmtInt(data?.memories.previous_7d)}</div></div>
       <div className="card"><div className="sm muted kpi-label">{user ? 'Your agents’ searches · 24 hours' : 'Service searches · 24 hours'}</div><div className="kpi">{data ? fmtInt(data.searches.last_24h) : '—'}</div><div className="sm muted">{user ? 'Your own activity only' : 'Unbound services and your actions only'}</div></div>
       {user && <div className="card"><div className="sm muted kpi-label">Agent use of your memories</div><div className="kpi">{usage?.use_rate == null ? '—' : `${Math.round(usage.use_rate * 100)}%`}</div><div className="sm muted">{usage ? `${fmtInt(usage.used)} used · ${fmtInt(usage.skipped)} skipped` : 'No measured use yet'}</div></div>}
-      {!user && <div className="card"><div className="sm muted kpi-label">Open contradiction reviews</div><div className="kpi">{fmtInt(reviewCount)}</div><a className="sm" href={buildHash('/review')}>Open review queue</a></div>}
+      {user && <MyRequests refreshEpoch={refreshEpoch} />}
     </div>
     <div className="grid-2-1">
       <section className="card span-2" aria-label="Operation trends">
@@ -65,6 +97,7 @@ const SnapshotPanels: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) =>
       </section>
     </div>
     <div className="grid-2-1">{user ? data && <GettingStarted memories={data.memories.current} searches={data.searches.last_24h} used={usage?.used ?? 0} /> : <Health refreshEpoch={refreshEpoch} />}</div>
+    {!user && <AdminGovernance refreshEpoch={refreshEpoch} />}
   </>;
 };
 

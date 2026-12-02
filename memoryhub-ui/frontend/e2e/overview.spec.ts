@@ -9,6 +9,7 @@ test('person sees only own activity and can dismiss getting started', async ({ p
   await expect(page.getByRole('region', { name: 'Operation trends' })).toContainText('Memory operations');
   await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('robotics');
   await expect(page.getByRole('region', { name: 'Getting started' })).toBeVisible();
+  await expect(page.getByLabel('My open requests')).toContainText('2');
   await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByRole('region', { name: 'Getting started' })).toHaveCount(0);
   expect(bff.calls).toContain('PATCH /api/me/prefs');
@@ -27,6 +28,9 @@ test('admin sees service-only trend and component health without agent-use figur
   await expect(health.locator('dd').nth(0)).toHaveText('Healthy');
   await expect(health.locator('dd').nth(1)).toHaveText('Unavailable');
   await expect(health.locator('dd').nth(2)).toHaveText('Healthy');
+  await expect(page.getByLabel('Pending approvals')).toContainText('4');
+  await expect(page.getByLabel('Governance usage')).toContainText('12 / 20');
+  await expect(page.getByLabel('Governance usage')).toContainText('420 tokens per search');
   await page.getByRole('group', { name: 'Activity range' }).getByRole('button', { name: '30d' }).click();
   expect(bff.calls).toContain('GET /api/overview');
   expect(bff.unknown).toEqual([]);
