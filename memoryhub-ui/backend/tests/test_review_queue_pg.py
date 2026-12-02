@@ -219,8 +219,9 @@ async def test_assignment(req):
     act_as("bob")
     taken = await http.post(f"/api/review/{request_id}/assign", json={"take": True})
     assert taken.json()["assigned_to"] == "bob"
-    assert [i["id"] for i in (await http.get("/api/review", params={"assigned": "me"})).json()["items"]] == [
-        str(request_id)]
+    assigned_page = (await http.get("/api/review", params={"assigned": "me"})).json()
+    assert [i["id"] for i in assigned_page["items"]] == [str(request_id)]
+    assert assigned_page["assigned_to_me"] == 1
     assert (await http.get("/api/review", params={"assigned": "unassigned"})).json()["items"] == []
     act_as("carol")
     assert (await http.post(f"/api/review/{request_id}/assign", json={"take": True})).status_code == 404
@@ -228,7 +229,9 @@ async def test_assignment(req):
         await review_queue.assign(db, ERIN, request_id, take=False)
         await db.commit()
     act_as("bob")
-    assert (await http.get("/api/review", params={"assigned": "unassigned"})).json()["items"][0]["assigned_to"] is None
+    unassigned_page = (await http.get("/api/review", params={"assigned": "unassigned"})).json()
+    assert unassigned_page["items"][0]["assigned_to"] is None
+    assert unassigned_page["assigned_to_me"] == 0
     await _decide(req, BOB, request_id, approve=False)
     assert (await http.post(f"/api/review/{request_id}/assign", json={"take": True})).status_code == 409
     events = [e.event_type for e in await _rows(req, AuditLog, AuditLog.event_type.like("request.%"))]

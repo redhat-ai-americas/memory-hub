@@ -71,6 +71,12 @@ async def open_counts(db: AsyncSession, access: Access) -> dict[str, int]:
     return counts
 
 
+async def assigned_to_me_count(db: AsyncSession, access: Access) -> int:
+    """Open, reviewable requests currently assigned to this reviewer."""
+    stmt = _filtered(access, state="open", assigned="me")
+    return (await db.execute(stmt.with_only_columns(func.count()).order_by(None))).scalar_one()
+
+
 async def reviewable_request(db: AsyncSession, access: Access, request_id: uuid.UUID):
     """One request the reviewer may decide, in any state, or None."""
     return (await db.execute(
