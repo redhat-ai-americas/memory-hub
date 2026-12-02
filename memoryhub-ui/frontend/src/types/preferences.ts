@@ -29,7 +29,7 @@ export interface BehaviorProfile extends BehaviorBody {
 
 export interface MyPrefs {
   write: { default_scope: 'user' | 'project' | 'campaign' | 'role'; default_weight: number };
-  dreaming: { enabled: boolean };
+  dreaming: { enabled: boolean; fade_after_days: number };
   /** One field for onboarding state (#711 reads and dismisses it). */
   onboarding: { dismissed: boolean };
   behavior: BehaviorProfile;

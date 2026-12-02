@@ -125,12 +125,15 @@ const Preferences: React.FC = () => {
                         When off, Dreaming extracts nothing from conversations your agents take part in, whoever starts the run.
                       </span>
                     </span>
-                    <Switch on={p.dreaming.enabled} onChange={(on) => setP({ ...p, dreaming: { enabled: on } })} label="Turn my agents' conversations into memories" />
+                    <Switch on={p.dreaming.enabled} onChange={(on) => setP({ ...p, dreaming: { ...p.dreaming, enabled: on } })} label="Turn my agents' conversations into memories" />
                   </div>
                   {me?.labs && <div className="row">
                     <span><b className="sm">Suggest fading a memory after</b>
-                      <span className="hint" style={{ display: 'block' }}>This reference setting is available when the Dreaming worker enforces a per-person fade period.</span></span>
-                    <input className="in auto" aria-label="Dreaming fade days" type="number" value={30} disabled style={{ width: 90 }} />
+                      <span className="hint" style={{ display: 'block' }}>Applies to your personal memories. Shared memories follow the tenant policy.</span></span>
+                    <input className="in auto" aria-label="Dreaming fade days" type="number" min={1} max={365}
+                      value={p.dreaming.fade_after_days}
+                      onChange={(e) => setP({ ...p, dreaming: { ...p.dreaming, fade_after_days: Number(e.target.value) } })}
+                      style={{ width: 90 }} />
                   </div>}
                 </section>
 

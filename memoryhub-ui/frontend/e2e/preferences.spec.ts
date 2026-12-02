@@ -137,7 +137,22 @@ test('Dreaming opt-out saves on its own; a refused save keeps the edits and says
   await save(page).click();
   await expect(page.getByText('Preferences saved.')).toBeVisible();
   await expect(save(page)).toBeDisabled();
-  expect(bodies).toEqual([{ dreaming: { enabled: false } }, { dreaming: { enabled: false } }]);
+  expect(bodies).toEqual([{ dreaming: { enabled: false, fade_after_days: 30 } }, { dreaming: { enabled: false, fade_after_days: 30 } }]);
+  expectClean(bff, errors);
+});
+
+test('Personal fade period is editable and persists through the preferences API', async ({ page }) => {
+  const bff = await mockBff(page, 'user', (key, payload) =>
+    key === 'GET /api/me' ? { ...(payload as object), labs: true } : payload,
+  );
+  const errors = watch(page);
+  await page.goto('/#/preferences');
+  const fade = page.getByRole('spinbutton', { name: 'Dreaming fade days' });
+  await fade.fill('45');
+  await save(page).click();
+  await expect(save(page)).toBeDisabled();
+  await page.reload();
+  await expect(fade).toHaveValue('45');
   expectClean(bff, errors);
 });
 
