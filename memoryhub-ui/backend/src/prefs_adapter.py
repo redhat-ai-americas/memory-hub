@@ -177,6 +177,14 @@ def _settings_body(values: dict, row, settings: Settings, tenant_id: str) -> dic
     }
 
 
+@router.get("/api/admin/quota-usage")
+async def quota_usage(db: DbDep, access: AccessDep):
+    try:
+        return await user_prefs.tenant_quota_usage(db, access)
+    except SettingsForbiddenError as exc:
+        raise _http(exc) from None
+
+
 @router.get("/api/settings")
 @router.get("/api/admin/settings")
 async def get_tenant_settings(db: DbDep, access: AccessDep, settings: SettingsDep):

@@ -27,14 +27,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.agent_owner import AgentOwner
-from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
+from memoryhub_core.queries import quotas
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.curation.scanner import scan_content
 
@@ -454,18 +454,21 @@ async def enforce_memory_quota(
         limit = quota["default_project_quota"]
     if limit is None or (scope == "project" and not scope_id):
         return
-    stmt = select(func.count()).select_from(MemoryNode).where(
-        MemoryNode.tenant_id == tenant_id,
-        MemoryNode.deleted_at.is_(None),
-        MemoryNode.is_current.is_(True),
-        MemoryNode.parent_id.is_(None),
-    )
-    if scope == "project":
-        stmt = stmt.where(MemoryNode.scope == "project", MemoryNode.scope_id == scope_id)
-    used = (await db.execute(stmt)).scalar_one()
+    used = await quotas.current_roots(db, tenant_id, project=scope_id if scope == "project" else None)
     if used >= limit:
         kind = "project" if scope == "project" else "tenant"
         raise TenantQuotaExceededError(f"The {kind} memory quota of {limit} records has been reached")
+
+
+async def tenant_quota_usage(db: AsyncSession, access: Access) -> dict:
+    """Report the same count used by tenant quota enforcement, without owner breakdowns."""
+    _require_admin(access)
+    tenant_id = access.principal.tenant_id
+    policy = await tenant_policy(db, tenant_id)
+    limit = policy["quotas"]["tenant_memory_quota"]
+    used = await quotas.current_roots(db, tenant_id)
+    return {"used": used, "limit": limit,
+            "remaining": max(0, limit - used) if limit is not None else None}
 
 
 def _require_admin(access: Access) -> None:

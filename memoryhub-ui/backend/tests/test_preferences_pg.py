@@ -70,6 +70,24 @@ async def _events(env, event_type):
                                  .order_by(AuditLog.id))).scalars().all()
 
 
+async def test_tenant_quota_usage_matches_the_write_guard(prefs_env):
+    http, act_as = prefs_env["http"], prefs_env["act_as"]
+    first = await prefs_env["seed"]("First quota root")
+    await prefs_env["new_version"](first.id, "Updated quota root")
+    await prefs_env["seed"]("Second quota root", scope="user")
+    assert (await http.get("/api/admin/quota-usage")).status_code == 403
+
+    act_as("admin", "admin")
+    saved = await http.patch("/api/admin/settings", json={"quotas": {"tenant_memory_quota": 2}})
+    assert saved.status_code == 200, saved.text
+    usage = await http.get("/api/admin/quota-usage")
+    assert usage.status_code == 200, usage.text
+    assert usage.json() == {"used": 2, "limit": 2, "remaining": 0}
+    async with prefs_env["sessions"]() as db:
+        with pytest.raises(user_prefs.TenantQuotaExceededError):
+            await user_prefs.enforce_memory_quota(db, tenant_id=TENANT, scope="organizational", scope_id=None)
+
+
 # ------------------------------------------------------------------ preferences
 
 
