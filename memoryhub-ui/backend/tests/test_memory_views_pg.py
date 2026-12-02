@@ -26,11 +26,12 @@ from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import ProjectMembership
+from memoryhub_core.models.schemas import MemoryNodeUpdate
 from memoryhub_core.services import memory_views
 from memoryhub_core.services import requests as request_service
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.exceptions import MemoryNotFoundError
-from memoryhub_core.services.memory import delete_memory, get_memory_history
+from memoryhub_core.services.memory import delete_memory, get_memory_history, update_memory
 from sqlalchemy import delete, select, update
 
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - shared fixtures
@@ -431,3 +432,95 @@ async def test_a_contradiction_is_reported_by_someone_who_may_change_the_memory(
     page = (await http.get(f"/api/memory/{note.id}/context")).json()
     assert [c["observed_behavior"] for c in page["contradictions"]] == ["Used 12 Nm"]
     assert page["memory"]["capabilities"]["report_contradiction"] is True
+
+
+async def test_bulk_weight_versions_visible_items_and_reports_hidden_items(views):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("A project observation")
+    hidden = await _raw(views, content="Other tenant observation", scope="project",
+                        scope_id="atlas-p", owner="alice", tenant=OTHER_TENANT)
+    act_as("carol")
+    response = await http.post("/api/memories/bulk", json={
+        "action": "weight", "ids": [str(note.id), str(hidden.id)], "weight": 0.2,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["done"]) == 1 and body["done"][0]["id"] == str(note.id)
+    assert body["errors"] == [{"id": str(hidden.id), "code": "not_found"}]
+    versions = await _rows(views, MemoryNode, MemoryNode.logical_id == note.logical_id)
+    assert sorted((v.version, v.weight, v.is_current) for v in versions) == [
+        (1, note.weight, False), (2, 0.2, True),
+    ]
+    event = (await _rows(views, AuditLog, AuditLog.event_type == "memory.update"))[-1]
+    assert event.memory_id == note.id and event.event_metadata == {"bulk": True, "weight": 0.2}
+
+
+async def test_bulk_weight_rolls_back_versions_when_audit_fails(views, monkeypatch):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("A weight change")
+    act_as("carol")
+    monkeypatch.setattr("memoryhub_core.services.memory_moderation.stage_event", _broken_audit)
+    assert not await _ok(http.post("/api/memories/bulk", json={
+        "action": "weight", "ids": [str(note.id)], "weight": 0.2,
+    }))
+    versions = await _rows(views, MemoryNode, MemoryNode.logical_id == note.logical_id)
+    assert [(v.version, v.is_current) for v in versions] == [(1, True)]
+
+
+async def test_weight_version_without_commit_rolls_back_and_session_can_be_reused(views):
+    note = await views["seed"]("Original weight")
+    async with views["sessions"]() as db:
+        await update_memory(note.id, MemoryNodeUpdate(weight=0.2), db,
+                            MockEmbeddingService(), commit=False)
+        in_transaction = (await db.execute(select(MemoryNode).where(
+            MemoryNode.logical_id == note.logical_id))).scalars().all()
+        assert len(in_transaction) == 2
+        await db.rollback()
+        after = (await db.execute(select(MemoryNode).where(
+            MemoryNode.logical_id == note.logical_id))).scalars().all()
+        assert len(after) == 1 and after[0].is_current is True
+        await update_memory(note.id, MemoryNodeUpdate(weight=0.3), db,
+                            MockEmbeddingService(), commit=False)
+        await db.commit()
+    final = await _rows(views, MemoryNode, MemoryNode.logical_id == note.logical_id)
+    assert sorted((row.version, row.weight) for row in final) == [(1, note.weight), (2, 0.3)]
+
+
+async def test_bulk_delete_reports_each_hidden_item_without_blocking_visible_deletes(views):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("Remove this project note")
+    hidden = await _raw(views, content="Other tenant note", scope="project",
+                        scope_id="atlas-p", owner="alice", tenant=OTHER_TENANT)
+    act_as("alice")
+    result = await http.post("/api/memories/bulk", json={
+        "action": "delete", "ids": [str(note.id), str(hidden.id)],
+    })
+    assert result.status_code == 200, result.text
+    assert result.json() == {"done": [str(note.id)],
+                             "errors": [{"id": str(hidden.id), "code": "not_found"}]}
+    assert (await _rows(views, MemoryNode, MemoryNode.id == note.id))[0].deleted_at is not None
+    assert (await _rows(views, MemoryNode, MemoryNode.id == hidden.id))[0].deleted_at is None
+
+
+async def test_bulk_delete_rolls_back_when_audit_insert_fails(views, monkeypatch):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("Keep if audit fails")
+    act_as("alice")
+    monkeypatch.setattr("memoryhub_core.services.memory_moderation.stage_event", _broken_audit)
+    assert not await _ok(http.post("/api/memories/bulk", json={
+        "action": "delete", "ids": [str(note.id)],
+    }))
+    assert (await _rows(views, MemoryNode, MemoryNode.id == note.id))[0].deleted_at is None
+
+
+async def test_redacted_memory_detail_hides_source(views):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("Sensitive project note")
+    await _set(views, [note.id], source="import")
+    async with views["sessions"]() as db:
+        await delete_memory(note.id, db, tenant_id=TENANT)
+    act_as("admin", "admin")
+    result = await http.get(f"/api/memory/{note.id}/context")
+    assert result.status_code == 200, result.text
+    assert result.json()["memory"]["redacted"] is True
+    assert result.json()["memory"]["source"] is None

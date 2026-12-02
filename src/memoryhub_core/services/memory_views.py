@@ -625,7 +625,7 @@ async def memory_detail(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
         "tenant_id": tenant,
         "domains": [] if hidden else (seed.domains or []),
         "content_type": seed.content_type,
-        "source": seed.source,
+        "source": None if hidden else seed.source,
         "metadata": None if hidden else seed.metadata_,
         "upstream_trust_level": seed.upstream_trust_level,
         "relevant_until": seed.relevant_until,
