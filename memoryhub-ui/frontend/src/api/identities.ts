@@ -33,7 +33,7 @@ export const identitiesApi = {
   identities: (filters: { status?: IdentityStatus; type?: IdentityType } = {}) =>
     get<IdentitiesResponse>(`/identities${qs(filters)}`),
   identity: (clientId: string) => get<IdentityDetail>(`/identities/${enc(clientId)}`),
-  roleScopes: () => get<{ items: string[] }>('/roles'),
+  roleScopes: () => get<{ items: string[]; roles?: { name: string; members: number }[] }>('/roles'),
   identityRoles: (clientId: string) => get<{ items: string[] }>(`/identities/${enc(clientId)}/roles`),
   assignIdentityRole: (clientId: string, role: string) =>
     put<{ changed: boolean; items: string[] }>(`/identities/${enc(clientId)}/roles/${enc(role)}`, {}),
