@@ -96,6 +96,9 @@ export interface AuditResponse {
   event_types: string[];
   operations: Record<string, string>;
   denied_total: number;
+  /** Aggregated in Core over the entire filtered selection, before paging. */
+  by_actor?: { actor_id: string; count: number; last: string }[];
+  other_actor_events?: number;
   /** Denied tab only: user actions vs. permission checks the dashboard made while loading pages. */
   origin_counts?: { user_action: number; dashboard_check: number } | null;
   /** #667: operations on user memories an admin may not see (super-users see all). */

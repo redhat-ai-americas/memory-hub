@@ -123,6 +123,11 @@ export function createAuditMock({ retentionDays = 365 }: { retentionDays?: numbe
       const page = Number(q.get('page') ?? 1);
       const perPage = Number(q.get('per_page') ?? 50);
       const eventTypes = [...new Set(inWindow.map((e) => e.event_type))].sort();
+      const byActor = new Map<string, { count: number; last: string }>();
+      rows.forEach((e) => {
+        const found = byActor.get(e.actor_id);
+        byActor.set(e.actor_id, { count: (found?.count ?? 0) + 1, last: found?.last ?? e.timestamp });
+      });
       return {
         items: rows.slice((page - 1) * perPage, page * perPage),
         total: rows.length,
@@ -131,6 +136,10 @@ export function createAuditMock({ retentionDays = 365 }: { retentionDays?: numbe
         event_types: eventTypes,
         operations: Object.fromEntries(eventTypes.map((t) => [t, LABEL[t] ?? t])),
         denied_total: inWindow.filter((e) => e.decision === 'denied').length,
+        by_actor: [...byActor.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 10)
+          .map(([actor_id, details]) => ({ actor_id, ...details })),
+        other_actor_events: Math.max(0, rows.length - [...byActor.values()]
+          .sort((a, b) => b.count - a.count).slice(0, 10).reduce((sum, value) => sum + value.count, 0)),
         origin_counts: null,
         hidden_user_operations: 0,
         retention_days: days,

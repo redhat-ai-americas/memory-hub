@@ -109,6 +109,7 @@ const ActivityLog: React.FC<{ route: HashRoute }> = ({ route }) => {
     return { name: e.actor_id, note: 'on your request or memory' };
   };
   const filtered = Boolean(filters.type || filters.decision);
+  const actorMax = Math.max(1, ...(data?.by_actor ?? []).map((row) => row.count));
 
   return (
     <div className="body">
@@ -188,6 +189,22 @@ const ActivityLog: React.FC<{ route: HashRoute }> = ({ route }) => {
               )}
             </section>
             <aside className="col-side" style={{ flex: '1 1 300px' }}>
+              <section className="card" aria-labelledby="actor-h">
+                <h2 data-h="3" id="actor-h">By actor · {period.short}</h2>
+                <p className="sm muted" style={{ margin: '6px 0 12px' }}>The full filtered period, including events on later pages.</p>
+                {!data?.by_actor?.length ? <p className="sm muted">No activity in this selection.</p> : data.by_actor.map((row) => (
+                  <div key={row.actor_id} className="evrow" style={{ display: 'block' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="sm">{row.actor_id === self ? 'You' : row.actor_id}{mine.has(row.actor_id) && row.actor_id !== self ? ' · your agent' : ''}</span>
+                      <b className="sm">{fmtInt(row.count)}</b>
+                    </div>
+                    <div aria-hidden="true" style={{ height: 6, borderRadius: 3, background: '#e7e7e7', marginTop: 5 }}>
+                      <span style={{ display: 'block', height: '100%', width: `${Math.round(row.count / actorMax * 100)}%`, borderRadius: 3, background: '#0066cc' }} />
+                    </div>
+                  </div>
+                ))}
+                {!!data?.other_actor_events && <p className="sm muted">Other actors: {fmtInt(data.other_actor_events)} events</p>}
+              </section>
               <section className="card" aria-labelledby="bw-h">
                 <div className="ch">
                   <h2 data-h="3" id="bw-h">
