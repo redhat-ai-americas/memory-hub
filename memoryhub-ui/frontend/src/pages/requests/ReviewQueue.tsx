@@ -58,12 +58,14 @@ export const ReviewQueue: React.FC<{
   route: HashRoute;
   view: QueueView;
   prefix?: string;
+  allowedKinds?: ReviewKind[];
+  showKindFilter?: boolean;
   onChanged?: () => void;
-}> = ({ route, view, prefix = "", onChanged }) => {
+}> = ({ route, view, prefix = "", allowedKinds = REVIEW_KINDS, showKindFilter = true, onChanged }) => {
   const { refreshCounts } = useApp();
   const p = (name: string) => `${prefix}${name}`;
   const rawKind = route.params.get(p("kind"));
-  const kind = REVIEW_KINDS.includes(rawKind as ReviewKind)
+  const kind = allowedKinds.includes(rawKind as ReviewKind)
     ? (rawKind as ReviewKind)
     : "";
   const requestedPage = Number(route.params.get(p("page")) ?? "1");
@@ -77,10 +79,10 @@ export const ReviewQueue: React.FC<{
       requestsApi.reviewQueue({
         state: view === "decided" ? "decided" : "open",
         assigned: view === "mine" ? "me" : undefined,
-        kind: kind ? [kind] : REVIEW_KINDS,
+        kind: kind ? [kind] : allowedKinds,
         page,
       }),
-    [view, kind, page],
+    [view, kind, page, allowedKinds.join(",")],
     30000,
   );
   const setParams = (changes: Record<string, string | undefined>) => {
@@ -105,7 +107,7 @@ export const ReviewQueue: React.FC<{
 
   return (
     <>
-      <div className="filters">
+      {showKindFilter && <div className="filters">
         <Seg<ReviewKind | "">
           label="Request type"
           value={kind}
@@ -114,7 +116,7 @@ export const ReviewQueue: React.FC<{
           }
           options={[
             { value: "", label: "All types" },
-            ...REVIEW_KINDS.filter(
+            ...allowedKinds.filter(
               (k) => !data || data.counts[k] > 0 || k === kind,
             ).map((k) => ({
               value: k,
@@ -125,7 +127,7 @@ export const ReviewQueue: React.FC<{
             })),
           ]}
         />
-      </div>
+      </div>}
       {error && !data ? (
         <div className="card">
           <ErrorState
@@ -150,7 +152,7 @@ export const ReviewQueue: React.FC<{
                   view === "decided"
                     ? "Nothing decided yet"
                     : view === "mine"
-                      ? "Nothing taken"
+                      ? "Nothing assigned to you"
                       : "Nothing to review"
                 }
               >

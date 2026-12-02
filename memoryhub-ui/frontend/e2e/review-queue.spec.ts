@@ -38,7 +38,11 @@ test.describe('admin: Review queue', () => {
     const errors = watch(page);
     await page.goto('/#/review');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Review queue');
-    await expect(tabs(page).getByRole('tab', { name: /Requests\s*4/ })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: 'Assigned to me' })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: /Promotions/ })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: 'Enterprise approvals' })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: 'Quarantine follow-ups' })).toBeVisible();
+    await expect(tabs(page).getByRole('tab', { name: /Hard-delete requests/ })).toBeVisible();
     await expect(tabs(page).getByRole('tab', { name: /Contradictions\s*1/ })).toBeVisible();
     await expect(page.locator('button[data-review]')).toHaveCount(4);
     await expect(item(page, reviewIds.promotion)).toContainText('Promotion · mchen');
@@ -50,8 +54,8 @@ test.describe('admin: Review queue', () => {
     await expect(detail(page)).toContainText('Gripper torque limit is 11.5 N·m. Full text.');
     await expect(detail(page).getByRole('region', { name: 'History' })).toContainText('Opened by a reviewer · dosei');
 
-    await page.getByRole('group', { name: 'Request type' }).getByRole('button', { name: 'Hard delete (2)' }).click();
-    await expect(page).toHaveURL(/kind=hard_delete/);
+    await tabs(page).getByRole('tab', { name: /Hard-delete requests/ }).click();
+    await expect(page).toHaveURL(/tab=hard_delete/);
     await expect(page.locator('button[data-review]')).toHaveCount(2);
     await item(page, reviewIds.hardDelete).click();
     await expect(detail(page).getByRole('heading')).toHaveText('Leaked token in a note');
@@ -68,15 +72,15 @@ test.describe('admin: Review queue', () => {
     await detail(page).getByRole('button', { name: 'Take', exact: true }).click();
     await expect(detail(page)).toContainText('Taken by you');
     await expect(item(page, reviewIds.promotion)).toContainText('taken by you');
-    await tabs(page).getByRole('tab', { name: 'Taken by me' }).click();
-    await expect(page.locator('button[data-review]')).toHaveCount(1);
+    await tabs(page).getByRole('tab', { name: 'Assigned to me' }).click();
+    await expect(item(page, reviewIds.promotion)).toBeVisible();
     await item(page, reviewIds.promotion).click();
     await detail(page).getByLabel('Reason (the requester sees it)').fill('Applies to every arm');
     const decision = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/review/${reviewIds.promotion}/decision`));
     await detail(page).getByRole('button', { name: 'Approve and promote' }).click();
     expect((await decision).postDataJSON()).toEqual({ decision: 'approve', comment: 'Applies to every arm' });
-    await expect(page.getByText('Nothing taken')).toBeVisible();
-    await tabs(page).getByRole('tab', { name: 'Decided' }).click();
+    await expect(item(page, reviewIds.promotion)).toHaveCount(0);
+    await tabs(page).getByRole('tab', { name: 'History' }).click();
     await item(page, reviewIds.promotion).click();
     await expect(detail(page)).toContainText('Approved');
     await expect(detail(page)).toContainText('Applies to every arm');
