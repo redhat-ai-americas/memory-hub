@@ -4,19 +4,15 @@ import { copyText, ErrorState, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash } from '@/hooks/useHashRoute';
 
-const FORMATS = [
-  { value: 'claude-code', label: 'Claude Code' },
-  { value: 'agents-md', label: 'AGENTS.md host' },
-  { value: 'system-prompt', label: 'System prompt' },
-] as const;
-
 /** Setup commands use the deployment's public endpoints; secrets stay on the host. */
 const ConnectPage: React.FC = () => {
   const toast = useToast();
   const { data, error, loading, reload } = useApi(connectApi.info, []);
-  const [format, setFormat] = useState<string>('claude-code');
+  const [selectedFormat, setFormat] = useState<string>('');
   const [project, setProject] = useState('');
-  const commands = useMemo(() => data ? [
+  const format = data?.formats.some((item) => item.value === selectedFormat)
+    ? selectedFormat : (data?.formats[0]?.value ?? '');
+  const commands = useMemo(() => data && format ? [
     `memoryhub login --url ${data.mcp_url} --auth-url ${data.auth_url} --client-id <your-agent-client-id>`,
     `memoryhub config init --format ${format}${project ? ` --project ${project}` : ''}`,
   ].join('\n') : '', [data, format, project]);
@@ -26,8 +22,8 @@ const ConnectPage: React.FC = () => {
         <h2 data-h="3">Supported hosts</h2>
         <p className="sm muted">These formats have generated setup instructions. A successful connection still needs verification on the agent host.</p>
         <div className="scroll"><table className="tbl mid"><thead><tr><th>Host</th><th>Setup format</th><th>Status</th></tr></thead>
-          <tbody>{FORMATS.map((item) => <tr key={item.value}>
-            <td>{item.label}</td><td className="mono">{item.value}</td><td>Instructions available · host check not run</td>
+          <tbody>{data.formats.map((item) => <tr key={item.value}>
+            <td>{item.label}</td><td className="mono">{item.value}</td><td>{item.host_checks_available ? 'Host check available' : 'Instructions available · host check not run'}</td>
           </tr>)}</tbody></table></div>
       </section>
       <section className="card">
@@ -43,8 +39,8 @@ const ConnectPage: React.FC = () => {
       <section className="card">
         <h2 data-h="3">Set up</h2>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <label>Host format <select className="in auto" value={format} onChange={(e) => setFormat(e.target.value)}>
-            {FORMATS.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+          <label>Host format <select className="in auto" value={format} onChange={(e) => setFormat(e.target.value)} disabled={data.formats.length === 0}>
+            {data.formats.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
           </select></label>
           <label>Project <select className="in auto" value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">Personal scope only</option>

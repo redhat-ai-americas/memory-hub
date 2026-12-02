@@ -4,6 +4,7 @@ export interface ConnectInfo {
   tenant: string;
   agents: string[];
   projects: string[];
+  formats: { value: string; label: string; host_checks_available: boolean }[];
 }
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'not_run';
