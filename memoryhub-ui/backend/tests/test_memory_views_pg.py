@@ -178,6 +178,35 @@ async def test_the_timeline_counts_the_browser_selection(views):
     assert (await http.get("/api/memories/timeline", params={"bucket": "year"})).status_code == 422
 
 
+async def test_timeline_points_share_browser_visibility_and_redaction(views):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    visible = await seed("Visible Atlas memory")
+    private = await seed("Alice's private memory", scope="user", owner="alice", actor="alice")
+    await _raw(views, content="Bob's private memory")
+    hidden_content = await _raw(
+        views, content="Borealis project secret", scope="project", scope_id="borealis-p", owner="bob",
+    )
+
+    user = await http.get("/api/memories/timeline/points", params={"scope": "project"})
+    assert user.status_code == 200, user.text
+    assert {item["id"] for item in user.json()["items"]} == {str(visible.id)}
+    assert user.json()["total"] == 1
+
+    act_as("admin", "admin")
+    admin = await http.get("/api/memories/timeline/points", params={"tab": "all"})
+    assert admin.status_code == 200, admin.text
+    items = {item["id"]: item for item in admin.json()["items"]}
+    assert str(private.id) not in items
+    assert str(hidden_content.id) in items
+    assert items[str(hidden_content.id)]["redacted"] is True
+    assert items[str(hidden_content.id)]["stub"] == "Content hidden"
+    assert items[str(hidden_content.id)]["owner_id"] is None
+    assert items[str(hidden_content.id)]["domains"] == []
+    assert admin.json()["total"] == len(items)
+    assert (await http.get("/api/memories/timeline/points", params={"actor": "alice"})).status_code == 403
+    assert (await http.get("/api/memories/timeline/points", params={"max_items": 1501})).status_code == 422
+
+
 async def test_semantic_browser_ranks_vectors_and_reuses_the_visible_selection_for_timeline_and_export(views):
     http, seed = views["http"], views["seed"]
     matching = await seed("gripper torque calibration")
