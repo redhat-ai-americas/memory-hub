@@ -12,6 +12,7 @@ from memoryhub_core.models.conversation import (
     PurgeLog,
 )
 from memoryhub_core.models.curation import CuratorRule
+from memoryhub_core.models.dashboard_invite import DashboardInvite
 from memoryhub_core.models.human_identity import HumanIdentity
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import Project, ProjectMembership
@@ -84,6 +85,7 @@ __all__ = [
     "ConversationThreadRead",
     "CurationResult",
     "CuratorRule",
+    "DashboardInvite",
     "HumanIdentity",
     "CuratorRuleCreate",
     "CuratorRuleRead",

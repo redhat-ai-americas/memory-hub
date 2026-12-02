@@ -35,10 +35,11 @@ Admin; see the trust boundary in the design.
 
 How a request is checked:
 
-1. `oauth-proxy` signs the person in (scopes `user:info user:check-access`),
-   refuses anyone without `use` (`--openshift-sar`), and forwards
-   `X-Forwarded-User` and the person's token (`X-Forwarded-Access-Token`)
-   on loopback.
+1. `oauth-proxy` signs the person in (scopes `user:info user:check-access`)
+   and forwards `X-Forwarded-User` and the person's token
+   (`X-Forwarded-Access-Token`) on loopback. The BFF checks the dashboard
+   role on protected APIs. An invited person can reach the invitation
+   acceptance flow before receiving a dashboard role.
 2. The BFF accepts identity headers only from loopback, exactly one of each,
    reads `users/~` with the token and requires the name to match.
 3. It checks `admin`, then `use` with a `SelfSubjectAccessReview`
@@ -76,9 +77,17 @@ are not expanded.
 The dashboard may grant, change, or revoke an individual person's direct
 access through `/api/accounts/grants/{username}`. It only changes bindings
 it created itself; group grants and operator-created bindings remain under
-the CLI and `oc`. Granting a named user is the invitation flow in RBAC mode:
-the user can sign in after their OpenShift identity exists. No invite code is
-issued. An administrator cannot revoke or demote their own grant. The Core
+the CLI and `oc`. Administrators can also issue a seven-day, single-use
+invitation addressed to a specific SSO username. The code is stored only as
+a hash and returned once, when the link is created. The person signs in
+through OpenShift and accepts it before receiving the dashboard User role.
+The BFF verifies the durable OpenShift identity and refuses a recycled
+username or a disabled profile before writing the grant. Invitations can
+be revoked while open. The claim and result are audited in Core; Kubernetes
+and PostgreSQL cannot share a transaction, so an interrupted claim can be
+retried after a short lease and the grant operation is idempotent.
+
+An administrator cannot revoke or demote their own grant. The Core
 service records a durable audit intent before the Kubernetes change and a
 result event afterward; the Kubernetes audit log independently records the
 RoleBinding operation. PostgreSQL and Kubernetes do not share a transaction.
@@ -169,7 +178,7 @@ fails. In order:
    MEMORYHUB_UI_ROLE_SOURCE=lists scripts/deploy-full.sh
    ```
    or per component: `MEMORYHUB_UI_ROLE_SOURCE=lists memoryhub-ui/deploy/deploy.sh`
-   (BFF reads the lists; the proxy's access check is removed) and
+   (BFF reads the lists; the proxy still authenticates SSO) and
    `MEMORYHUB_UI_ROLE_SOURCE=lists make -C memoryhub-auth deploy`
    (`AUTH_ENTITLEMENT_MODE=off`: no role check at sign-in or refresh;
    rotation families, reuse detection and the session age still apply).

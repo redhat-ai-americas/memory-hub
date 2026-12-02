@@ -205,6 +205,10 @@ class OpenShiftRbac:
     def _key(self, digest: str) -> tuple[str, str, str]:
         return (digest, self.tenant, self.namespace)
 
+    def invalidate(self, digest: str) -> None:
+        """Drop a cached denial after an invitation grants access."""
+        self._decisions.pop(self._key(digest), None)
+
     def _cached(self, digest: str) -> _Decision | None:
         key = self._key(digest)
         decision = self._decisions.get(key)
