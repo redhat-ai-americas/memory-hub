@@ -177,7 +177,9 @@ async def test_agent_role_grants_are_tenant_scoped_audited_and_admin_only(auth):
     assert added.status_code == 200, added.text
     assert added.json() == {"changed": True, "items": ["researcher"]}
     assert (await http.put("/api/identities/alice-agent/roles/researcher")).json()["changed"] is False
-    assert "secret" not in (await http.get("/api/roles")).json()["items"]
+    directory = (await http.get("/api/roles")).json()
+    assert "secret" not in directory["items"]
+    assert next(role["members"] for role in directory["roles"] if role["name"] == "researcher") >= 1
     act_as("alice")
     assert (await http.get("/api/identities/alice-agent/roles")).json()["items"] == ["researcher"]
     assert (await http.put("/api/identities/alice-agent/roles/other")).status_code == 403
