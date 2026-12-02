@@ -7,7 +7,6 @@ export function browseParams(p: URLSearchParams): BrowseParams {
   return {
     tab: p.get('tab') || 'current',
     q,
-    // The BFF matches text (or ID / owner with mode=metadata); it has no semantic browse.
     mode: p.get('mode') || 'text',
     scope: list('scope'),
     actor: list('actor'),
@@ -20,8 +19,7 @@ export function browseParams(p: URLSearchParams): BrowseParams {
     branch_type: p.get('branch') || undefined,
     flag: list('flag'),
     entity: p.get('entity') || undefined,
-    // Browse has no relevance ranking in the BFF; old 'relevance' links sort by last update.
-    sort: p.get('sort') && p.get('sort') !== 'relevance' ? p.get('sort')! : 'updated',
+    sort: q && p.get('mode') === 'semantic' ? 'relevance' : p.get('sort') || 'updated',
     order: 'desc',
     page: Number(p.get('page') || 1),
     per_page: Number(p.get('per') || 20),
