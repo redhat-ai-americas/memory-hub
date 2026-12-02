@@ -92,10 +92,12 @@ class FakeAuth:
             kid = f"k{len(self.keys) + 1}"
             self.keys[kid] = {"id": kid, "client_id": cid, "prefix": f"mh-key-{kid}", "label": json_body["label"],
                               "created_by": json_body["created_by"], "created_at": NOW.isoformat(),
-                              "last_used_at": NOW.isoformat(), "revoked_at": None, "api_key": f"secret-{kid}"}
+                              "last_used_at": NOW.isoformat(), "revoked_at": None, "revoked_by": None,
+                              "api_key": f"secret-{kid}"}
             return _json(self.keys[kid])
         key = self.keys[parts[4]]
         key["revoked_at"] = NOW.isoformat()
+        key["revoked_by"] = json_body["revoked_by"]
         return _json({k: v for k, v in key.items() if k != "api_key"})
 
 
@@ -247,9 +249,35 @@ async def test_stand_alone_keys(auth):
     assert (await http.post("/api/clients/alice-agent/keys", json={"label": "x"})).status_code == 404
     revoked = await http.post("/api/clients/alice-agent/keys/k1/revoke")
     assert revoked.status_code == 200 and revoked.json()["revoked_at"] is not None
+    assert revoked.json()["revoked_by"] == "admin"  # the Admin's own action
     events = await _events(auth, "identity.key_issued", "identity.key_revoked")
     assert [(e.event_type, e.actor_id, e.owner_id, e.event_metadata["prefix"]) for e in events] == [
         ("identity.key_issued", "alice", "alice", "mh-key-k1"), ("identity.key_revoked", "admin", "alice", "mh-key-k1")]
+
+
+async def test_an_admin_never_learns_a_user_agents_owner_from_its_keys(auth):
+    """#667/#738: key history of a user agent does not name its person to an Admin."""
+    http, act_as = auth["http"], auth["act_as"]
+    act_as("alice")
+    assert (await http.post("/api/clients/alice-agent/keys", json={"label": "laptop"})).status_code == 201
+    assert (await http.post("/api/clients/alice-agent/keys", json={"label": "ci"})).status_code == 201
+    assert (await http.post("/api/clients/alice-agent/keys/k2/revoke")).json()["revoked_by"] == "alice"
+    act_as("admin", "admin")
+    seen = {k["id"]: k for k in (await http.get("/api/clients/alice-agent/keys")).json()["items"]}
+    assert [(k["created_by"], k["revoked_by"], k["last_used_at"]) for k in seen.values()] == [
+        (None, None, None), (None, None, None)]
+    revoked = (await http.post("/api/clients/alice-agent/keys/k1/revoke")).json()
+    assert (revoked["created_by"], revoked["revoked_by"]) == (None, "admin")
+    # The owner still sees the full history, and an Admin sees a service identity's in full.
+    act_as("alice")
+    mine = {k["id"]: k for k in (await http.get("/api/clients/alice-agent/keys")).json()["items"]}
+    assert (mine["k1"]["created_by"], mine["k1"]["revoked_by"], mine["k2"]["revoked_by"]) == ("alice", "admin", "alice")
+    auth["fake"].keys["k9"] = {"id": "k9", "client_id": "svc-bot", "prefix": "mh-key-k9", "label": "cluster",
+                               "created_by": "admin", "created_at": NOW.isoformat(), "last_used_at": NOW.isoformat(),
+                               "revoked_at": None, "revoked_by": None, "api_key": "secret-k9"}
+    act_as("admin", "admin")
+    service = (await http.get("/api/clients/svc-bot/keys")).json()["items"]
+    assert [(k["created_by"], k["last_used_at"] is not None) for k in service] == [("admin", True)]
 
 
 async def test_suspending_and_resuming_an_identity_is_audited(auth):
