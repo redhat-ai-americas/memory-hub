@@ -131,7 +131,7 @@ def _insight(kind: str, title: str, detail: str, nodes: list, action: dict,
 
 
 async def _suggestions(db: AsyncSession, access: Access, nodes: list, enabled: dict,
-                       policy: dict) -> list[dict]:
+                       policy: dict, total_memories: int) -> list[dict]:
     now = datetime.now(UTC)
     result = []
     by_id = {node.id: node for node in nodes}
@@ -190,15 +190,17 @@ async def _suggestions(db: AsyncSession, access: Access, nodes: list, enabled: d
                 if len(result) >= 100:
                     break
 
-    if enabled["themes"] and policy["curation"]["compaction"] != "off":
+    # The tenant trigger concerns the full visible corpus, not the bounded
+    # sample used to build a review. A large configured value must stay large.
+    if (enabled["themes"] and policy["curation"]["compaction"] != "off"
+            and total_memories >= policy["curation"]["size_trigger_records"]):
         groups = defaultdict(list)
         for node in nodes:
             if access.can_read(node):
                 for domain in node.domains or []:
                     groups[domain].append(node)
-        threshold = max(3, min(20, policy["curation"]["size_trigger_records"]))
         for domain, group in groups.items():
-            if len(group) < threshold:
+            if len(group) < 3:
                 continue
             selected = group[:8]
             result.append(_insight(
@@ -241,8 +243,8 @@ async def run_now(db: AsyncSession, access: Access, *, trigger: str = "manual",
     policy = await user_prefs.tenant_policy(db, tenant)
     current = await settings(db, access)
     started = time.monotonic()
-    nodes = (await knowledge_queries.dream_memories(db, access))[:500]
-    insights = await _suggestions(db, access, nodes, current["kinds"], policy)
+    nodes, total_memories = await knowledge_queries.dream_memories(db, access)
+    insights = await _suggestions(db, access, nodes[:500], current["kinds"], policy, total_memories)
     row = DreamRun(id=uuid.uuid4(), tenant_id=tenant, user_id=person, trigger=trigger,
                    reviewed=len(nodes), insights=insights,
                    duration_ms=round((time.monotonic() - started) * 1000))

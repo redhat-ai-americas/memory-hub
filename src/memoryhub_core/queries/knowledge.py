@@ -107,15 +107,17 @@ async def page_memories(db: AsyncSession, access: Access, *, kind: str, subject:
 
 
 async def dream_memories(db: AsyncSession, access: Access, *, limit: int = 501):
+    """Return the bounded review sample and the full visible memory count."""
     _user(access)
     stmt = (
-        select(MemoryNode)
+        select(MemoryNode, func.count().over())
         .where(access.clause(MemoryNode), MemoryNode.is_current.is_(True),
                MemoryNode.deleted_at.is_(None), MemoryNode.parent_id.is_(None))
         .order_by(MemoryNode.updated_at.desc(), MemoryNode.id)
         .limit(limit)
     )
-    return (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).all()
+    return [node for node, _total in rows], rows[0][1] if rows else 0
 
 
 async def shared_memories(db: AsyncSession, access: Access, *, text: str = "", scope: str = "",
