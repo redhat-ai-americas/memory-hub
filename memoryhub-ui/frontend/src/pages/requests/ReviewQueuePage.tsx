@@ -60,7 +60,7 @@ const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
             value={tab}
             onChange={setTab}
             tabs={[
-              { value: "assigned", label: "Assigned to me" },
+              { value: "assigned", label: "Assigned to me", count: counts.data?.assigned_to_me ?? null },
               { value: "promotions", label: "Promotions", count: c ? c.promotion + c.shared_knowledge : null },
               {
                 value: "contradictions",

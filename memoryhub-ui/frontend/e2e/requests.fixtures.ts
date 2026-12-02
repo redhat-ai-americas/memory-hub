@@ -195,7 +195,8 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
       );
       const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
       const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? '50'));
-      return { items: items.slice((page - 1) * perPage, page * perPage).map(view), contradictions: [], total: items.length, page, per_page: perPage, counts: reviewCounts(), viewer };
+      return { items: items.slice((page - 1) * perPage, page * perPage).map(view), contradictions: [], total: items.length, page, per_page: perPage, counts: reviewCounts(),
+        assigned_to_me: reviews.filter((r) => r.state === 'open' && r.assigned_to === viewer).length, viewer };
     }
     const m = path.match(/^\/api\/review\/([^/]+)(\/assign|\/decision)?$/);
     const r = m && reviews.find((x) => x.id === decodeURIComponent(m[1]));
