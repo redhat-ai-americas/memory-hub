@@ -54,6 +54,7 @@ DOMAIN_LABELS = {
     "entity": "Entities",
     "retrieval": "Retrieval checks",
     "access": "Dashboard access",
+    "connection": "Connection checks",
 }
 
 _EVENTS = (
@@ -135,6 +136,7 @@ _EVENTS = (
     EventType("access.invitation_claimed", REQUESTER, "Dashboard invitation claimed"),
     EventType("access.invitation_accepted", REQUESTER, "Dashboard invitation accepted"),
     EventType("access.invitation_failed", REQUESTER, "Dashboard invitation grant failed"),
+    EventType("connection.checked", ACTOR, "Connection checked"),
     # Saved retrieval checks and their runs
     EventType("retrieval.check_saved", ACTOR, "Retrieval check saved"),
     EventType("retrieval.check_updated", ACTOR, "Retrieval check updated"),
