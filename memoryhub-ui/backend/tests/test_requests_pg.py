@@ -35,9 +35,6 @@ from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - sh
 async def req(env):
     async with env["sessions"]() as db:
         await db.execute(text("delete from review_requests where tenant_id = :t"), {"t": TENANT})
-        # audit_log is append-only under forced RLS: DELETE silently removes no rows.
-        # The integration database is dedicated to this suite, so reset it explicitly.
-        await db.execute(text("truncate audit_log"))
         await db.execute(text("delete from project_memberships where project_id in ('borealis-p', 'vault-p')"))
         await db.execute(text("delete from projects where name in ('borealis-p', 'vault-p')"))
         db.add(Project(name="borealis-p", tenant_id=TENANT, created_by="bob"))
