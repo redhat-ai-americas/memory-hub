@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.config import MinIOSettings, ValkeySettings
-from memoryhub_core.exceptions import LifecycleConflictError
+from memoryhub_core.exceptions import EmbeddingContentTooLargeError, EmbeddingServiceError, LifecycleConflictError
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_ROLE_LABELS, Project
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate, RelationshipCreate, RelationshipType
@@ -161,12 +161,26 @@ def get_embedding_service(settings: SettingsDep) -> HttpEmbeddingService:
 EmbeddingDep = Annotated[HttpEmbeddingService, Depends(get_embedding_service)]
 
 
-def get_optional_embedding(settings: SettingsDep) -> HttpEmbeddingService | None:
-    """Allow non-publishing review decisions without an embedding service."""
+def get_browse_embedding(settings: SettingsDep) -> HttpEmbeddingService | None:
+    """Leave text and metadata browsing usable without an embedding server."""
     return _cached_embedding_service(settings.embedding_url) if settings.embedding_url else None
 
 
-OptionalEmbeddingDep = Annotated[HttpEmbeddingService | None, Depends(get_optional_embedding)]
+BrowseEmbeddingDep = Annotated[HttpEmbeddingService | None, Depends(get_browse_embedding)]
+OptionalEmbeddingDep = BrowseEmbeddingDep
+
+
+async def browse_query_embedding(query: str | None, mode: str, embedding_service) -> list[float] | None:
+    if not query or not query.strip() or mode != "semantic":
+        return None
+    if embedding_service is None:
+        raise HTTPException(status_code=503, detail="Embedding service is not configured")
+    try:
+        return await embedding_service.embed(query.strip())
+    except EmbeddingContentTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except EmbeddingServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
 
 
 def _record_human_audit(
@@ -594,6 +608,7 @@ def _human_can_see_content(access: AccessDep, memory: MemoryNode) -> bool:
 async def browse_memories(
     db: DbDep,
     access: AccessDep,
+    embedding_service: BrowseEmbeddingDep,
     tab: Literal["current", "all", "quarantined", "deleted"] = "current",
     q: str | None = None,
     mode: Literal["semantic", "text", "metadata"] = "semantic",
@@ -614,16 +629,18 @@ async def browse_memories(
     per_page: int = Query(20, ge=1, le=100),
 ):
     """Read existing memories with the same human scope as other BFF reads."""
+    embedding = await browse_query_embedding(q, mode, embedding_service)
     return await memory_views.browse(
         db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
                              created_from, created_to, branch_type, flag, entity),
-        sort=sort, order=order, page=page, per_page=per_page,
+        sort=sort, order=order, page=page, per_page=per_page, query_embedding=embedding,
     )
 
 
 def _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
              created_from, created_to, branch_type, flag, entity) -> MemoryFilters:
-    return MemoryFilters(tab=tab, q=q, mode=mode, scope=scope, actor=actor, project=project, domain=domain,
+    return MemoryFilters(tab=tab, q=q.strip() or None if q else None, mode=mode, scope=scope, actor=actor,
+                         project=project, domain=domain,
                          min_weight=min_weight, max_weight=max_weight, created_from=created_from,
                          created_to=created_to, branch_type=branch_type, flag=flag, entity=entity)
 
