@@ -23,21 +23,23 @@ def check_visibility(access: Access):
     )
 
 
-async def checks(db: AsyncSession, access: Access) -> list[SavedRetrievalQuery]:
+async def checks(db: AsyncSession, access: Access, *, surface: str = "search") -> list[SavedRetrievalQuery]:
     stmt = (
         select(SavedRetrievalQuery)
-        .where(SavedRetrievalQuery.tenant_id == access.principal.tenant_id, check_visibility(access))
+        .where(SavedRetrievalQuery.tenant_id == access.principal.tenant_id,
+               SavedRetrievalQuery.surface == surface, check_visibility(access))
         .order_by(SavedRetrievalQuery.updated_at.desc(), SavedRetrievalQuery.id)
     )
     return list((await db.execute(stmt)).scalars())
 
 
 async def check_by_id(
-    db: AsyncSession, access: Access, check_id: uuid.UUID, *, lock=False
+    db: AsyncSession, access: Access, check_id: uuid.UUID, *, lock=False, surface: str = "search"
 ) -> SavedRetrievalQuery | None:
     stmt = select(SavedRetrievalQuery).where(
         SavedRetrievalQuery.id == check_id,
         SavedRetrievalQuery.tenant_id == access.principal.tenant_id,
+        SavedRetrievalQuery.surface == surface,
         check_visibility(access),
     )
     if lock:

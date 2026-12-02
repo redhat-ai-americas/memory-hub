@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.queries import retrieval_ops as operations_queries
-from memoryhub_core.services import retrieval_ops
+from memoryhub_core.services import retrieval_ops, saved_browse
 from memoryhub_core.services.search import MAX_RESULTS
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +45,19 @@ class SavedQueryPatch(BaseModel):
     expected: list[uuid.UUID] | None = Field(default=None, max_length=100)
     visibility: Literal["private", "project"] | None = None
     project: str | None = Field(default=None, max_length=255)
+
+
+class SavedBrowseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
+    filters: saved_browse.BrowseFilters
+
+
+class SavedBrowseRename(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
 
 
 def _problem(exc: Exception) -> HTTPException:
@@ -117,6 +130,37 @@ async def delete_saved_query(check_id: uuid.UUID, db: DbDep, access: AccessDep):
         await retrieval_ops.delete_query(db, access, check_id)
     except (retrieval_ops.CheckNotFoundError, retrieval_ops.CheckAccessError) as exc:
         raise _problem(exc) from None
+
+
+@router.get("/api/browse/saved-queries")
+async def saved_browse_queries(db: DbDep, access: AccessDep):
+    return {"items": await saved_browse.list_queries(db, access)}
+
+
+@router.post("/api/browse/saved-queries", status_code=201)
+async def save_browse_query(body: SavedBrowseBody, db: DbDep, access: AccessDep):
+    try:
+        return await saved_browse.save_query(db, access, name=body.name, filters=body.filters)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.patch("/api/browse/saved-queries/{query_id}")
+async def rename_browse_query(query_id: uuid.UUID, body: SavedBrowseRename, db: DbDep, access: AccessDep):
+    try:
+        return await saved_browse.rename_query(db, access, query_id, body.name)
+    except saved_browse.BrowseQueryNotFoundError:
+        raise HTTPException(status_code=404, detail="Saved query not found") from None
+
+
+@router.delete("/api/browse/saved-queries/{query_id}", status_code=204)
+async def delete_browse_query(query_id: uuid.UUID, db: DbDep, access: AccessDep):
+    try:
+        await saved_browse.delete_query(db, access, query_id)
+    except saved_browse.BrowseQueryNotFoundError:
+        raise HTTPException(status_code=404, detail="Saved query not found") from None
 
 
 async def _visible_checks(db: AsyncSession, access: AccessDep):

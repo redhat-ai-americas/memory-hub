@@ -71,6 +71,54 @@ async def test_saved_check_uses_shared_search_and_runs_can_be_compared(ops):
     assert [job["id"] for job in same_run["items"]] == [jobs["items"][0]["id"]]
 
 
+async def test_saved_browse_filters_are_private_and_separate_from_retrieval_checks(ops):
+    response = await ops["http"].post("/api/browse/saved-queries", json={
+        "name": "My project notes",
+        "filters": {"tab": "current", "mode": "semantic", "q": "lighthouse", "project": "atlas-p"},
+    })
+    assert response.status_code == 201, response.text
+    item = response.json()
+    query_id = item["id"]
+    assert item["filters"]["mode"] == "semantic"
+    listed = (await ops["http"].get("/api/browse/saved-queries")).json()["items"]
+    assert [row["id"] for row in listed] == [query_id]
+    assert (await ops["http"].get("/api/saved-queries")).json()["items"] == []
+    wrong_surface = await ops["http"].patch(f"/api/saved-queries/{query_id}", json={"name": "Wrong surface"})
+    assert wrong_surface.status_code == 404
+
+    ops["act_as"]("bob")
+    assert (await ops["http"].get("/api/browse/saved-queries")).json()["items"] == []
+    stolen = await ops["http"].patch(f"/api/browse/saved-queries/{query_id}", json={"name": "Stolen"})
+    assert stolen.status_code == 404
+    ops["act_as"]("root")
+    assert (await ops["http"].get("/api/browse/saved-queries")).json()["items"] == []
+    rejected = await ops["http"].post("/api/browse/saved-queries", json={
+        "name": "Actor filter", "filters": {"actor": ["alice"]},
+    })
+    assert rejected.status_code == 403
+
+    ops["act_as"]("alice")
+    renamed = await ops["http"].patch(f"/api/browse/saved-queries/{query_id}", json={"name": "Renamed"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "Renamed"
+    assert (await ops["http"].delete(f"/api/browse/saved-queries/{query_id}")).status_code == 204
+    assert (await ops["http"].get("/api/browse/saved-queries")).json()["items"] == []
+
+
+async def test_saved_browse_audit_failure_rolls_back_insert(ops):
+    from memoryhub_core.services import saved_browse
+
+    def broken_audit(db, **kwargs):
+        db.add(AuditLog(
+            event_type=None, actor_id="alice", driver_id="alice", scope="session", owner_id="alice",
+            decision="allowed", tenant_id=TENANT,
+        ))
+
+    with patch.object(saved_browse, "stage_event", side_effect=broken_audit):
+        with pytest.raises(Exception, match="not-null|NotNullViolation|NOT NULL"):
+            await ops["http"].post("/api/browse/saved-queries", json={"name": "Atomic", "filters": {}})
+    assert (await ops["http"].get("/api/browse/saved-queries")).json()["items"] == []
+
+
 async def test_personal_checks_and_search_health_are_invisible_to_another_person_and_admin(ops):
     memory = await ops["seed"]("lighthouse beacon calibration", scope="user")
     check_id = await _save(ops, expected=[str(memory.id)])
