@@ -26,3 +26,19 @@ async def active_usernames(db: AsyncSession, tenant_id: str) -> set[str]:
         HumanIdentity.disabled_at.is_(None),
     ))
     return set(rows.scalars().all())
+
+
+async def tenant_profiles(db: AsyncSession, tenant_id: str) -> list[HumanIdentity]:
+    """Return profiles without memory or activity joins."""
+    rows = await db.execute(select(HumanIdentity).where(
+        HumanIdentity.tenant_id == tenant_id,
+    ).order_by(HumanIdentity.username))
+    return list(rows.scalars().all())
+
+
+async def locked_profile(db: AsyncSession, tenant_id: str, profile_id: str) -> HumanIdentity | None:
+    rows = await db.execute(select(HumanIdentity).where(
+        HumanIdentity.tenant_id == tenant_id,
+        HumanIdentity.id == profile_id,
+    ).with_for_update())
+    return rows.scalar_one_or_none()

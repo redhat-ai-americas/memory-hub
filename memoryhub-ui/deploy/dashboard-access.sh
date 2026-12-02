@@ -103,7 +103,11 @@ apply_roles() {
   "rules": [{"apiGroups": ["memoryhub.io"], "resources": ["dashboard"], "verbs": ["use", "admin"]}]},
  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
   "metadata": {"name": "memoryhub-ui-access-reader", "labels": {"app.kubernetes.io/part-of": "memoryhub"}},
-  "rules": [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["get", "list"]}]},
+  "rules": [
+    {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["get", "list", "create", "delete"]},
+    {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"],
+     "resourceNames": ["$USER_ROLE", "$ADMIN_ROLE"], "verbs": ["bind"]}
+  ]},
  {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
   "metadata": {"name": "memoryhub-ui-access-reader", "labels": {"app.kubernetes.io/part-of": "memoryhub"}},
   "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "memoryhub-ui-access-reader"},
