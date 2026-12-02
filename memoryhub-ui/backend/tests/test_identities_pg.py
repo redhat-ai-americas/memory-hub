@@ -29,6 +29,7 @@ from memoryhub_core.services import identities as identity_service
 from sqlalchemy import delete, select, text
 
 from src.config import get_settings
+from src.identity_views import identity_view
 from src.main import app
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - shared fixtures
 
@@ -36,6 +37,14 @@ PEOPLE = "alice,bob,carol,dana"
 ADMIN = Access(principal=Principal("admin", "admin", TENANT))
 ADMIN2 = Access(principal=Principal("admin2", "admin", TENANT))
 NOW = datetime.now(UTC)
+
+
+def test_admin_cannot_infer_personal_agent_status_from_revocation():
+    view = identity_view(ADMIN, {
+        "client_id": "alice-agent", "identity_type": "user", "owner": "alice",
+        "active": False, "created_at": NOW.isoformat(),
+    })
+    assert view["status"] is None
 
 
 class FakeAuth:
