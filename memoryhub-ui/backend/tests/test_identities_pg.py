@@ -81,6 +81,16 @@ class FakeAuth:
         parts = path.strip("/").split("/")
         if path == "/admin/clients":
             return _json([self._client(cid, owners) for cid in visible])
+        if path.startswith("/admin/service-keys?"):
+            assert tenant_id == TENANT
+            keys = [
+                {**{k: v for k, v in key.items() if k != "api_key"},
+                 "client_name": self.clients[key["client_id"]].get("client_name", key["client_id"]),
+                 "client_active": True}
+                for key in self.keys.values()
+                if self.clients[key["client_id"]]["identity_type"] == "service"
+            ]
+            return _json({"items": keys, "total": len(keys), "limit": 50, "offset": 0})
         if path == "/admin/verify-api-key":
             found = [k for k in self.keys.values() if k["api_key"] == json_body["api_key"]]
             if not found:
@@ -287,6 +297,29 @@ async def test_an_admin_never_learns_a_user_agents_owner_from_its_keys(auth):
     act_as("admin", "admin")
     service = (await http.get("/api/clients/svc-bot/keys")).json()["items"]
     assert [(k["created_by"], k["last_used_at"] is not None) for k in service] == [("admin", True)]
+
+
+async def test_service_key_directory_excludes_personal_agents_before_counting(auth):
+    http, act_as = auth["http"], auth["act_as"]
+    auth["fake"].keys["personal"] = {
+        "id": "personal", "client_id": "alice-agent", "prefix": "mh-key-p", "label": "laptop",
+        "created_by": "alice", "created_at": NOW.isoformat(), "last_used_at": NOW.isoformat(),
+        "revoked_at": None, "revoked_by": None, "api_key": "secret-personal",
+    }
+    auth["fake"].keys["service"] = {
+        "id": "service", "client_id": "svc-bot", "prefix": "mh-key-s", "label": "runner",
+        "created_by": "bob", "created_at": NOW.isoformat(), "last_used_at": NOW.isoformat(),
+        "revoked_at": None, "revoked_by": None, "api_key": "secret-service",
+    }
+    act_as("admin", "admin")
+    response = await http.get("/api/clients/service-keys")
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1 and [key["id"] for key in page["items"]] == ["service"]
+    assert page["items"][0]["created_by"] is None
+    assert "api_key" not in page["items"][0]
+    act_as("alice")
+    assert (await http.get("/api/clients/service-keys")).status_code == 403
 
 
 async def test_suspending_and_resuming_an_identity_is_audited(auth):

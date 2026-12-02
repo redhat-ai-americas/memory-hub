@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
 from src.models import AgentOwnerBinding, ApiKey, OAuthClient
-from src.queries import active_client_for_key
+from src.queries import active_client_for_key, service_keys_page
 from src.schemas import (
     ApiKeyCreatedResponse,
     ApiKeyResponse,
@@ -24,6 +24,8 @@ from src.schemas import (
     CreateClientRequest,
     RevokeApiKeyRequest,
     SecretRotatedResponse,
+    ServiceKeyResponse,
+    ServiceKeysPage,
     UpdateClientRequest,
     VerifyApiKeyRequest,
     VerifyApiKeyResponse,
@@ -293,6 +295,22 @@ async def rotate_api_key(
 # ---------------------------------------------------------------------------
 
 KEY_PREFIX = "mh-key-"
+
+
+@router.get("/service-keys", dependencies=[Depends(require_admin_key)])
+async def list_service_keys(
+    tenant_id: str = Query(min_length=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_session),
+) -> ServiceKeysPage:
+    total, rows = await service_keys_page(session, tenant_id, limit=limit, offset=offset)
+    return ServiceKeysPage(
+        items=[ServiceKeyResponse(**_key_to_response(key).model_dump(),
+                                  client_name=client.client_name, client_active=client.active)
+               for key, client in rows],
+        total=total, limit=limit, offset=offset,
+    )
 
 
 async def _scoped_client(session: AsyncSession, client_id: str, tenant_id: str | None, owner: str | None):
