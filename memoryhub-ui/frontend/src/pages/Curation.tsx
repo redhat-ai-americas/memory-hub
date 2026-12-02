@@ -232,7 +232,7 @@ const Curation: React.FC<{ route: HashRoute }> = ({ route }) => {
                             </td>
                             <td className="mono sm">{r.tier}</td>
                             <td className="sm">{actionLabel(r.action)}</td>
-                            <td title={matches.data?.available ? undefined : 'The MCP server does not record rule names in audit events yet'}>
+                            <td title={matches.data?.available ? undefined : 'Run a batch scan to calculate organization rule hits.'}>
                               {matches.data?.available ? fmtInt(matches.data.counts[r.name] ?? 0) : '—'}
                             </td>
                           </tr>
@@ -621,18 +621,18 @@ const PolicyCard: React.FC = () => {
           <dt>Age trigger</dt>
           <dd>{p.age_trigger_days} days unused</dd>
           <dt>Size trigger</dt>
-          <dd>&gt; {fmtInt(p.size_trigger_records)} records in a project</dd>
+          <dd>&gt; {fmtInt(p.size_trigger_records)} records in a project · Not applied yet</dd>
           <dt>Auto-quarantine threshold</dt>
           <dd>Policy score ≥ {p.auto_quarantine_score.toFixed(2)}</dd>
           <dt>Compaction</dt>
           <dd>
             {COMPACTION[p.compaction]}
-            {p.compaction !== 'off' && p.compaction_preview ? ' · preview required' : ''}
+            {p.compaction !== 'off' && p.compaction_preview ? ' · preview required' : ''} · Not applied yet
           </dd>
           <dt>Keep provenance &amp; history</dt>
-          <dd>{PROVENANCE[p.keep_provenance]}</dd>
+          <dd>{PROVENANCE[p.keep_provenance]} · Not applied yet</dd>
           <dt>Approval for org compaction</dt>
-          <dd>{p.org_compaction_approval ? 'Required' : 'Not required'}</dd>
+          <dd>{p.org_compaction_approval ? 'Required' : 'Not required'} · Not applied yet</dd>
         </dl>
       )}
       <p className="sm muted" style={{ marginTop: 14 }}>
@@ -689,7 +689,7 @@ const PolicyModal: React.FC<{ initial: CurationPolicy; onClose: () => void; onSa
         </div>
         <div className="f">
           <label htmlFor="psz">Size trigger · records in a project</label>
-          <input id="psz" className="in" type="number" min={100} step={100} value={p.size_trigger_records} onChange={(e) => set('size_trigger_records', Number(e.target.value))} />
+          <input id="psz" className="in" type="number" min={100} step={100} value={p.size_trigger_records} disabled title="Not applied yet" onChange={(e) => set('size_trigger_records', Number(e.target.value))} />
         </div>
         <div className="f">
           <label htmlFor="paq">Auto-quarantine · policy score ≥</label>
@@ -697,7 +697,7 @@ const PolicyModal: React.FC<{ initial: CurationPolicy; onClose: () => void; onSa
         </div>
         <div className="f">
           <label htmlFor="pcm">Compaction</label>
-          <select id="pcm" className="in" value={p.compaction} onChange={(e) => set('compaction', e.target.value as CurationPolicy['compaction'])}>
+          <select id="pcm" className="in" value={p.compaction} disabled title="Not applied yet" onChange={(e) => set('compaction', e.target.value as CurationPolicy['compaction'])}>
             <option value="off">Off</option>
             <option value="suggest">Suggest</option>
             <option value="auto">Automatic</option>
@@ -705,19 +705,19 @@ const PolicyModal: React.FC<{ initial: CurationPolicy; onClose: () => void; onSa
         </div>
         <div className="f">
           <label htmlFor="ppv">Keep provenance &amp; history</label>
-          <select id="ppv" className="in" value={p.keep_provenance} onChange={(e) => set('keep_provenance', e.target.value as CurationPolicy['keep_provenance'])}>
+          <select id="ppv" className="in" value={p.keep_provenance} disabled title="Not applied yet" onChange={(e) => set('keep_provenance', e.target.value as CurationPolicy['keep_provenance'])}>
             <option value="always">Always</option>
             <option value="90d">90 days</option>
             <option value="never">Not kept</option>
           </select>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
-          <Switch on={p.compaction_preview} label="Preview required" onChange={(v) => set('compaction_preview', v)} />
-          Preview required before compaction
+          <Switch on={p.compaction_preview} label="Preview required" onChange={(v) => set('compaction_preview', v)} disabled />
+          Preview required before compaction · Not applied yet
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
-          <Switch on={p.org_compaction_approval} label="Approval for org compaction" onChange={(v) => set('org_compaction_approval', v)} />
-          Approval for org compaction
+          <Switch on={p.org_compaction_approval} label="Approval for org compaction" onChange={(v) => set('org_compaction_approval', v)} disabled />
+          Approval for org compaction · Not applied yet
         </div>
       </div>
     </Modal>
