@@ -64,7 +64,7 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     () => (openId ? requestsApi.myRequest(openId) : Promise.resolve(null)),
     [openId],
   );
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(route.params.get("new") === "1");
   const [withdrawing, setWithdrawing] = useState<MyRequest | null>(null);
 
   const setParams = (changes: Record<string, string | undefined>) => {
@@ -254,13 +254,14 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
 
       {creating && (
         <NewRequestModal
-          onClose={() => setCreating(false)}
+          initialKind={route.params.get("kind") === "project_access" ? "project_access" : undefined}
+          onClose={() => { setCreating(false); if (route.params.has("new")) setParams({ new: undefined }); }}
           onCreated={() =>
-            tab === "open" ? reload() : setParams({ tab: undefined })
+            tab === "open" ? reload() : setParams({ tab: undefined, new: undefined })
           }
           onOpenExisting={(id) => {
             setCreating(false);
-            setParams({ id, tab: undefined });
+            setParams({ id, tab: undefined, new: undefined });
           }}
         />
       )}
