@@ -177,7 +177,7 @@ const Overview: React.FC = () => {
               />
             </div>
 
-            <SnapshotPanels mcpHealthy={Boolean(data?.stats.mcp_health)} refreshEpoch={snapshotRefresh} />
+            <SnapshotPanels refreshEpoch={snapshotRefresh} />
 
             <div className="grid-2-1">
               <div className="card span-2">

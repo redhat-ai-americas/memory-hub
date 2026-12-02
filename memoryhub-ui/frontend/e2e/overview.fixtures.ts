@@ -1,12 +1,16 @@
 import type { BffFixture, Role } from './fixtures';
 
 export default (role: Role): BffFixture => ({
-  routes: [['GET', /^\/api\/overview$/], ['GET', /^\/api\/search\/health$/]],
+  routes: [['GET', /^\/api\/overview$/], ['GET', /^\/api\/operations\/component-health$/]],
   respond: (_viewer, _method, path, url) => {
-    if (path === '/api/search/health') return {
-      embedding: { configured: true, available: true, error: null },
-      reranker: { configured: false, available: false, error: null }, retrieval: 'vector',
-    };
+    if (path === '/api/operations/component-health') return { items: [
+      { key: 'database', name: 'Dashboard database', status: 'healthy', detail: null, latency_ms: 2 },
+      { key: 'mcp', name: 'MCP', status: 'down', detail: null, latency_ms: 3 },
+      { key: 'auth', name: 'Auth service', status: 'healthy', detail: null, latency_ms: 2 },
+      { key: 'embedding', name: 'Embedding', status: 'healthy', detail: null, latency_ms: 5 },
+      { key: 'reranker', name: 'Reranker', status: 'not_configured', detail: null, latency_ms: null },
+      { key: 'jobs', name: 'Background jobs', status: 'idle', detail: 'No visible jobs', latency_ms: null },
+    ] };
     const days = Number(url.searchParams.get('days') ?? 7);
     return {
       range_days: days, visibility: role === 'admin' ? 'service_and_self' : 'own',

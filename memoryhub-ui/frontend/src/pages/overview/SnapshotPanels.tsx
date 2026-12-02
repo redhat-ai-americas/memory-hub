@@ -10,17 +10,14 @@ import { errorMessage, fmtInt } from '@/utils/format';
 
 type Days = 1 | 7 | 30;
 
-const Health: React.FC<{ mcpHealthy: boolean }> = ({ mcpHealthy }) => {
-  const { data, error, reload } = useApi(() => overviewApi.searchHealth(), []);
-  const status = (configured: boolean, available: boolean) => !configured ? 'Not configured' : available ? 'Healthy' : 'Unavailable';
+const Health: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
+  const { data, error, reload } = useApi(() => overviewApi.componentHealth(), [refreshEpoch], 30000);
+  const status = { healthy: 'Healthy', degraded: 'Degraded', down: 'Unavailable', not_configured: 'Not configured', idle: 'Idle' };
   return <section className="card" aria-label="Component health">
     <div className="ch"><h2 data-h="3">Component health</h2><a className="sm" href={buildHash('/quality')}>Retrieval operations</a></div>
-    <dl><dt>Dashboard database</dt><dd>Healthy</dd><dt>MCP</dt><dd>{mcpHealthy ? 'Healthy' : 'Unavailable'}</dd></dl>
-    {error ? <ErrorState error={error} onRetry={reload} /> : data ? <dl>
-      <dt>Embedding</dt><dd>{status(data.embedding.configured, data.embedding.available)}</dd>
-      <dt>Reranker</dt><dd>{status(data.reranker.configured, data.reranker.available)}</dd>
-      <dt>Retrieval</dt><dd>{data.retrieval === 'vector' ? 'Vector' : 'Text fallback'}</dd>
-    </dl> : <p className="sm muted">Checking search components…</p>}
+    {error ? <ErrorState error={error} onRetry={reload} /> : data ? <dl>{data.items.map((item) =>
+      <React.Fragment key={item.key}><dt>{item.name}</dt><dd title={item.detail ?? undefined}>{status[item.status]}</dd></React.Fragment>,
+    )}</dl> : <p className="sm muted">Checking components…</p>}
   </section>;
 };
 
@@ -45,7 +42,7 @@ const GettingStarted: React.FC<{ memories: number; searches: number; used: numbe
 };
 
 /** Shared Core overview aggregates, projected differently for people and admins. */
-const SnapshotPanels: React.FC<{ mcpHealthy: boolean; refreshEpoch: number }> = ({ mcpHealthy, refreshEpoch }) => {
+const SnapshotPanels: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) => {
   const { role, reviewCount } = useApp();
   const [days, setDays] = useState<Days>(7);
   const { data, error, loading, reload } = useApi(() => overviewApi.snapshot(days), [days, refreshEpoch], 60000);
@@ -67,7 +64,7 @@ const SnapshotPanels: React.FC<{ mcpHealthy: boolean; refreshEpoch: number }> = 
         {data?.categories.length ? <ul>{data.categories.map((item) => <li key={item.name}><a href={buildHash('/memories', { domain: item.name })}>{item.name}</a> · {fmtInt(item.memory_count)}</li>)}</ul> : <p className="sm muted">No categories in visible memories.</p>}
       </section>
     </div>
-    <div className="grid-2-1">{user ? data && <GettingStarted memories={data.memories.current} searches={data.searches.last_24h} used={usage?.used ?? 0} /> : <Health mcpHealthy={mcpHealthy} />}</div>
+    <div className="grid-2-1">{user ? data && <GettingStarted memories={data.memories.current} searches={data.searches.last_24h} used={usage?.used ?? 0} /> : <Health refreshEpoch={refreshEpoch} />}</div>
   </>;
 };
 
