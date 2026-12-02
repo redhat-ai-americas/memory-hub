@@ -15,6 +15,38 @@ function err(e: unknown, fallback: string) {
   };
 }
 
+
+const PROJECT_SCOPE_REQUIRED =
+  "project_id is required when scope is 'project'. " +
+  "Pass project_id, set defaults.projectId in the plugin config, " +
+  "or write with scope='user' if this memory is personal.";
+
+function resolveWriteContext(
+  requestedScope: string | undefined,
+  requestedProjectId: string | undefined,
+  defaults: { scope: string; projectId?: string },
+): { scope: string; projectId?: string; error?: string } {
+  const scope = requestedScope ?? defaults.scope;
+  const trimmed =
+    typeof requestedProjectId === "string" ? requestedProjectId.trim() : "";
+  const projectId = trimmed || defaults.projectId?.trim() || undefined;
+  if (scope === "project" && !projectId) {
+    return { scope, projectId, error: PROJECT_SCOPE_REQUIRED };
+  }
+  return { scope, projectId };
+}
+
+function withApplied(
+  result: unknown,
+  applied: { scope: string; project_id: string | null },
+): unknown {
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    const record = result as Record<string, unknown>;
+    return { ...record, applied: record.applied ?? applied };
+  }
+  return { result, applied };
+}
+
 /**
  * The six MemoryHub tools, keyed by tool name as opencode registers them.
  * Every body maps its params onto the MCP server's multiplexed
@@ -174,6 +206,12 @@ export function createTools(
           .describe(
             "Scope: user (default), project, campaign, role, organizational, enterprise",
           ),
+        project_id: z
+          .string()
+          .optional()
+          .describe(
+            "Project identifier; required when scope is project",
+          ),
         weight: z
           .number()
           .min(0)
@@ -203,7 +241,14 @@ export function createTools(
       },
       async execute(args) {
         try {
-          const scope = args.scope ?? config.defaults.scope;
+          const { scope, projectId, error } = resolveWriteContext(
+            args.scope,
+            args.project_id,
+            config.defaults,
+          );
+          if (error) {
+            return err(new Error(error), "Write failed");
+          }
 
           const options: Record<string, unknown> = {};
           if (args.weight !== undefined) options.weight = args.weight;
@@ -218,14 +263,17 @@ export function createTools(
             scope,
             options,
           };
-          if (config.defaults.projectId) {
-            callParams.project_id = config.defaults.projectId;
+          if (projectId) {
+            callParams.project_id = projectId;
           }
 
           const result = await withSession(() =>
             mcpClient.callMemory("write", callParams),
           );
-          return ok("MemoryHub write", result);
+          return ok(
+            "MemoryHub write",
+            withApplied(result, { scope, project_id: projectId ?? null }),
+          );
         } catch (e) {
           return err(e, "Write failed");
         }

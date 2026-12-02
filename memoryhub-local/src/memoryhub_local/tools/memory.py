@@ -380,6 +380,12 @@ async def _do_write(content, scope, project_id, opts):
     from memoryhub_local.services.memory import create_memory
 
     _require("write", "content", content)
+    if scope == "project" and (not isinstance(project_id, str) or not project_id.strip()):
+        raise ToolError(
+            "project_id is required when scope is 'project'. "
+            "Set it to your project identifier from your agent configuration, "
+            "or write with scope='user' if this memory is personal."
+        )
     scope = scope or "user"
     state = get_state()
     async with state.session_factory() as session:
@@ -412,6 +418,10 @@ async def _do_write(content, scope, project_id, opts):
                 "similar_count": 0,
                 "nearest_score": None,
                 "flags": [],
+            },
+            "applied": {
+                "scope": scope,
+                "project_id": project_id if scope in {"project", "campaign"} else None,
             },
         }
 

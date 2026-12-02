@@ -216,6 +216,7 @@ describe("tools", () => {
       await tool.execute("tc1", {
         content: "important fact",
         scope: "project",
+        project_id: "proj-1",
         weight: 0.9,
         domains: ["security"],
         metadata: { source: "meeting" },
@@ -225,6 +226,7 @@ describe("tools", () => {
       expect(mcpClient.callMemory).toHaveBeenCalledWith("write", {
         content: "important fact",
         scope: "project",
+        project_id: "proj-1",
         options: {
           weight: 0.9,
           domains: ["security"],
@@ -248,6 +250,64 @@ describe("tools", () => {
         .calls[0];
       expect(callArgs[1].project_id).toBe("proj-1");
       expect(callArgs[1].options.project_id).toBeUndefined();
+    });
+
+    it("rejects a project-scoped write without project context", async () => {
+      const tool = findTool("memoryhub_write");
+      const result = await tool.execute("tc1", {
+        content: "team fact",
+        scope: "project",
+      });
+      expect(mcpClient.callMemory).not.toHaveBeenCalled();
+      expect(result.content[0].text).toContain("project_id is required");
+    });
+
+    it("rejects a blank project_id when scope is project", async () => {
+      const tool = findTool("memoryhub_write");
+      const result = await tool.execute("tc1", {
+        content: "team fact",
+        scope: "project",
+        project_id: "   ",
+      });
+      expect(mcpClient.callMemory).not.toHaveBeenCalled();
+      expect(result.content[0].text).toContain("project_id is required");
+    });
+
+    it("prefers an explicit project_id over the config default", async () => {
+      config.defaults.projectId = "proj-default";
+      (mcpClient.callMemory as ReturnType<typeof vi.fn>).mockResolvedValue({
+        memory: { id: "new-id" },
+        curation: { blocked: false },
+      });
+      const tool = findTool("memoryhub_write");
+      await tool.execute("tc1", {
+        content: "team fact",
+        scope: "project",
+        project_id: "proj-explicit",
+      });
+      const callArgs = (mcpClient.callMemory as ReturnType<typeof vi.fn>).mock
+        .calls[0];
+      expect(callArgs[1].scope).toBe("project");
+      expect(callArgs[1].project_id).toBe("proj-explicit");
+    });
+
+    it("keeps an explicit user-scope write and reports the applied scope", async () => {
+      config.defaults.scope = "project";
+      config.defaults.projectId = "proj-1";
+      (mcpClient.callMemory as ReturnType<typeof vi.fn>).mockResolvedValue({
+        memory: { id: "new-id" },
+        curation: { blocked: false },
+      });
+      const tool = findTool("memoryhub_write");
+      const result = await tool.execute("tc1", {
+        content: "personal fact",
+        scope: "user",
+      });
+      const callArgs = (mcpClient.callMemory as ReturnType<typeof vi.fn>).mock
+        .calls[0];
+      expect(callArgs[1].scope).toBe("user");
+      const payload = JSON.parse(result.content[0].text);
+      expect(payload.applied).toEqual({ scope: "user", project_id: "proj-1" });
     });
   });
 
