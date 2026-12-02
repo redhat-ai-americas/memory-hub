@@ -52,6 +52,7 @@ from memoryhub_core.exceptions import (
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.queries import memories as memory_queries
+from memoryhub_core.queries import personal_sharing as sharing_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries import requests as request_queries
 from memoryhub_core.queries import review_queue as queue_queries
@@ -164,6 +165,11 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
         node = await _memory(session, request, live=True)
         if node.status != "active" or not node.is_current:
             raise RequestValidationError("The memory changed since the request was made; reject it and ask again")
+        owner = None
+        if node.scope == "user":
+            owner = await sharing_queries.consenting_owner(session, node, request.requested_by, lock=True)
+            if owner is None:
+                raise RequestValidationError("The owner no longer permits this promotion")
         if request.target_scope == "project" and request.target_scope_id not in await get_projects_for_user(
                 session, request.requested_by):
             raise RequestValidationError("The requester is no longer a member of the target project")
@@ -171,7 +177,8 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
             raise DecisionUnavailableError("Publishing a memory needs the embedding service")
         promoted = await promote_memory(
             node.id, request.target_scope, session, embedding_service, tenant_id=tenant,
-            promoted_by=request.requested_by, target_scope_id=request.target_scope_id, commit=False,
+            promoted_by=request.requested_by, owner_id=owner,
+            target_scope_id=request.target_scope_id, commit=False,
         )
         return {"published_memory_id": str(promoted.id)}
     if request.kind == "project_access":
