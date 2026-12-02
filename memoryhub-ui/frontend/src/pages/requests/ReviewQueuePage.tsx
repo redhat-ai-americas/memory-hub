@@ -15,6 +15,7 @@ type Tab = "assigned" | "promotions" | "contradictions" | "approvals" | "quarant
 const TABS: Tab[] = ["assigned", "promotions", "contradictions", "approvals", "quarantine", "hard_delete", "history"];
 const PROMOTION_KINDS: ReviewKind[] = ["promotion", "shared_knowledge"];
 const HARD_DELETE_KINDS: ReviewKind[] = ["hard_delete"];
+const RESTORE_KINDS: ReviewKind[] = ["restore"];
 
 const HistoryPreview: React.FC = () => {
   const { data } = useApi(() => requestsApi.reviewQueue({ state: "decided", per_page: 3 }), []);
@@ -68,7 +69,7 @@ const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
                 count: c ? c.contradiction : null,
               },
               { value: "approvals", label: "Enterprise approvals" },
-              { value: "quarantine", label: "Quarantine follow-ups" },
+              { value: "quarantine", label: "Quarantine follow-ups", count: counts.data?.quarantine_followups ?? null },
               { value: "hard_delete", label: "Hard-delete requests", count: c ? c.hard_delete : null },
               { value: "history", label: "History" },
             ]}
@@ -78,7 +79,7 @@ const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
       <div className="body">
         {tab === "contradictions" ? (
           <Contradictions route={route} />
-        ) : tab === "approvals" || tab === "quarantine" ? (
+        ) : tab === "approvals" ? (
           <div className="row-wrap rq-layout"><aside className="rq-list card"><Empty compact title="Workflow not available">This review type is not available from the current backend.</Empty></aside>
             <div className="rq-main"><section className="card rq-detail"><Empty compact title="Nothing to review">The Core review queue needs this decision workflow before items can appear here.</Empty></section></div>
           </div>
@@ -88,7 +89,8 @@ const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
               key={tab}
               route={route}
               view={tab === 'history' ? 'decided' : 'open'}
-              allowedKinds={tab === 'promotions' ? PROMOTION_KINDS : tab === 'hard_delete' ? HARD_DELETE_KINDS : undefined}
+              allowedKinds={tab === 'promotions' ? PROMOTION_KINDS : tab === 'hard_delete' ? HARD_DELETE_KINDS : tab === 'quarantine' ? RESTORE_KINDS : undefined}
+              memoryStatus={tab === 'quarantine' ? 'quarantined' : undefined}
               showKindFilter={false}
               onChanged={() => { counts.reload(); refreshCounts(); }}
             />

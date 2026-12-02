@@ -14,9 +14,11 @@
 import { memoryId, otherMemoryId, reply, type BffFixture, type Role } from './fixtures';
 
 export const deletedMemoryId = '66666666-6666-4666-8666-666666666666';
+export const quarantinedMemoryId = '77777777-7777-4777-8777-777777777777';
 export const reviewIds = {
   promotion: 'b0000000-0000-4000-8000-000000000001',
   restore: 'b0000000-0000-4000-8000-000000000002',
+  quarantineRestore: 'b0000000-0000-4000-8000-000000000008',
   hardDelete: 'b0000000-0000-4000-8000-000000000003',
   ownHardDelete: 'b0000000-0000-4000-8000-000000000004',
   decided: 'b0000000-0000-4000-8000-000000000005',
@@ -81,7 +83,8 @@ const memoryRequest = (id: string, kind: Kind, memory: string, target: string, p
     ...extra,
   });
 
-export function createRequestsMock(role: Role, { lifecycle = true, moreReviews = 0, privatePromotion = false } = {}) {
+export function createRequestsMock(role: Role, { lifecycle = true, moreReviews = 0, privatePromotion = false,
+  quarantineFollowup = false } = {}) {
   const rows: Row[] = [
     memoryRequest(requestIds.openPromotion, 'promotion', memoryId, 'organizational', null, { note: 'Every arm team needs this limit', submitted_at: at(2) }),
     base(requestIds.openAccess, 'project_access', { title: 'Join project orbit-p', project: 'orbit-p', project_role: 'viewer', waiting_for: 'project_owner', to_scope: 'project', to_label: 'orbit-p', submitted_at: at(1) }),
@@ -174,6 +177,14 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
           }),
         ]
       : [];
+  if (role === 'admin' && quarantineFollowup) {
+    reviews.push(review(reviewIds.quarantineRestore, 'restore', 'jlee', {
+      title: 'Held calibration note', reason: 'The quarantine was reviewed', memory_id: quarantinedMemoryId,
+      memory_scope: 'project', memory_scope_id: 'atlas-planner',
+      memory: reviewMemory(quarantinedMemoryId, 'Held calibration note', 'project', 'atlas-planner', { status: 'quarantined' }),
+      requested_at: at(2),
+    }));
+  }
   if (role === 'admin' && privatePromotion) {
     reviews.push(review(reviewIds.privatePromotion, 'promotion', null, {
       title: 'Personal memory promotion request', requested_at: null, reason: null,
@@ -198,13 +209,18 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
       const kinds = url.searchParams.getAll('kind');
       const state = url.searchParams.get('state') ?? 'open';
       const assigned = url.searchParams.get('assigned');
+      const memoryStatus = url.searchParams.get('memory_status');
       const items = reviews.filter(
-        (r) => (!kinds.length || kinds.includes(r.kind)) && (state === 'all' || r.state === state) && (assigned !== 'me' || r.assigned_to === viewer),
+        (r) => (!kinds.length || kinds.includes(r.kind)) && (state === 'all' || r.state === state)
+          && (assigned !== 'me' || r.assigned_to === viewer)
+          && (!memoryStatus || (r.memory as { status?: string } | null)?.status === memoryStatus),
       );
       const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
       const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? '50'));
       return { items: items.slice((page - 1) * perPage, page * perPage).map(view), contradictions: [], total: items.length, page, per_page: perPage, counts: reviewCounts(),
-        assigned_to_me: reviews.filter((r) => r.state === 'open' && r.assigned_to === viewer).length, viewer };
+        assigned_to_me: reviews.filter((r) => r.state === 'open' && r.assigned_to === viewer).length,
+        quarantine_followups: reviews.filter((r) => r.state === 'open' && r.kind === 'restore'
+          && (r.memory as { status?: string } | null)?.status === 'quarantined').length, viewer };
     }
     const m = path.match(/^\/api\/review\/([^/]+)(\/assign|\/decision)?$/);
     const r = m && reviews.find((x) => x.id === decodeURIComponent(m[1]));
@@ -256,7 +272,8 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
 }
 
 /** Every My requests and review-queue route of the BFF; a fresh stateful mock per page. */
-export default function requestsFixture(role: Role, options: { lifecycle?: boolean; moreReviews?: number; privatePromotion?: boolean } = {}): BffFixture & { log: readonly string[] } {
+export default function requestsFixture(role: Role, options: { lifecycle?: boolean; moreReviews?: number; privatePromotion?: boolean;
+  quarantineFollowup?: boolean } = {}): BffFixture & { log: readonly string[] } {
   const mock = createRequestsMock(role, options);
   return {
     routes: [
