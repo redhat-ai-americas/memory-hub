@@ -184,7 +184,7 @@ async def usage_summary(db: AsyncSession, access: Access, days: int, *, top: int
     return {"days": days, **_usage(row), "memories_served": row.memories, "skipped_most": skipped_most}
 
 
-def _own_activity(access: Access):
+def own_activity_clause(access: Access):
     identities = access.identities
     return or_(
         AuditLog.actor_id.in_(identities),
@@ -200,7 +200,7 @@ async def activity(db: AsyncSession, access: Access, *, days: int, event_types: 
         raise ActivityHiddenError("Per-person activity is not available to admins")
     per_page = min(per_page, MAX_PAGE)
     visible = and_(AuditLog.tenant_id == access.principal.tenant_id, AuditLog.timestamp >= since(days),
-                   _own_activity(access))
+                   own_activity_clause(access))
     where = [visible]
     if event_types:
         where.append(AuditLog.event_type.in_(event_types))

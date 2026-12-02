@@ -22,6 +22,7 @@ from src.graph_adapters import router as graph_router
 from src.human_adapters import router as human_router
 from src.identities_adapter import router as identities_router
 from src.memory_context import router as context_router
+from src.overview_adapter import router as overview_router
 from src.prefs_adapter import router as prefs_router
 from src.projects_teams_adapter import router as projects_teams_router
 from src.requests_adapter import router as requests_router
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(audit_router)
     app.include_router(connection_router)
     app.include_router(admin_audit_router)
+    app.include_router(overview_router)
     app.include_router(prefs_router)
 
     # Serve the compiled frontend if dist/ exists (single-container deployment)
