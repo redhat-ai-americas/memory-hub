@@ -251,7 +251,7 @@ def test_export_user_rehydrates_each_row_admin_gets_metadata_csv(client):
     own = node()
     foreign = node(owner_id="bob", content="foreign secret")
     items = [{"id": str(own.id)}, {"id": str(foreign.id)}]
-    with patch("src.export_adapter.browse_memories", new_callable=AsyncMock,
+    with patch("src.export_adapter.memory_views.browse", new_callable=AsyncMock,
                return_value={"items": items, "total": 2}):
         db.execute.side_effect = [query_result(items=[own, foreign])]
         response = http.get("/api/memories/export?mine=true")
@@ -262,7 +262,7 @@ def test_export_user_rehydrates_each_row_admin_gets_metadata_csv(client):
     set_access(access("admin"))
     admin_item = {"id": str(foreign.id), "scope": "user", "scope_id": None,
                   "owner_id": "=CMD()", "status": "active", "redacted": True}
-    with patch("src.export_adapter.browse_memories", new_callable=AsyncMock,
+    with patch("src.export_adapter.memory_views.browse", new_callable=AsyncMock,
                return_value={"items": [admin_item], "total": 1}):
         response = http.get("/api/memories/export")
     assert response.status_code == 200
