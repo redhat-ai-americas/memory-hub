@@ -5,6 +5,7 @@ import { ErrorState, SkLines, Switch, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash } from '@/hooks/useHashRoute';
 import type { BehaviorBody, BehaviorChoice, BehaviorProfile, MyPrefs, MyPrefsResponse, PrefsPatch } from '@/types';
+import type { PromotionSharing } from '@/types/preferences';
 import { errorMessage, fmtInt } from '@/utils/format';
 
 /**
@@ -18,8 +19,12 @@ const Preferences: React.FC = () => {
   const toast = useToast();
   const { me } = useApp();
   const { data, error, loading, reload, setData } = useApi<MyPrefsResponse>(() => preferencesApi.myPrefs(), []);
+  const sharing = useApi<PromotionSharing>(() => preferencesApi.promotionSharing(), []);
   const [p, setP] = useState<MyPrefs | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [memoryId, setMemoryId] = useState('');
+  const [recipient, setRecipient] = useState('');
   useEffect(() => {
     if (data) setP(structuredClone(data.prefs));
   }, [data]);
@@ -35,6 +40,45 @@ const Preferences: React.FC = () => {
       toast(errorMessage(e), 'err');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const setSharing = async (enabled: boolean) => {
+    setSharingBusy(true);
+    try {
+      await preferencesApi.setPromotionSharing(enabled);
+      sharing.reload();
+      toast(enabled ? 'Promotion invitations enabled.' : 'Promotion invitations disabled.');
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+  const invite = async () => {
+    setSharingBusy(true);
+    try {
+      await preferencesApi.inviteToPropose(memoryId.trim(), recipient.trim());
+      setMemoryId('');
+      setRecipient('');
+      sharing.reload();
+      toast('Invitation sent. Only this person can propose publishing this memory.');
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+  const revokeInvitation = async (id: string) => {
+    setSharingBusy(true);
+    try {
+      await preferencesApi.revokePromotionInvitation(id);
+      sharing.reload();
+      toast('Invitation revoked.');
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    } finally {
+      setSharingBusy(false);
     }
   };
 
@@ -143,9 +187,28 @@ const Preferences: React.FC = () => {
                   </h2>
                   <div className="row">
                     <span><b className="sm">Let others propose promoting my memories</b>
-                      <span className="hint" style={{ display: 'block' }}>This control becomes available when promotion requests enforce a person's choice.</span></span>
-                    <Switch on={false} disabled label="Let others propose promoting my memories" />
+                      <span className="hint" style={{ display: 'block' }}>Invite a named person to propose publishing one personal memory to a project. A Platform Admin decides the request. Your other memories stay private.</span></span>
+                    <Switch on={sharing.data?.enabled ?? false} disabled={sharingBusy || !sharing.data}
+                      onChange={setSharing} label="Let others propose promoting my memories" />
                   </div>
+                  {sharing.error && <ErrorState error={sharing.error} onRetry={sharing.reload} />}
+                  {sharing.data?.enabled && <div className="form-stack" style={{ marginTop: 16 }}>
+                    <div className="fg">
+                      <div className="f"><label htmlFor="invite-memory">Personal memory ID</label>
+                        <input id="invite-memory" className="in mono" value={memoryId} onChange={e => setMemoryId(e.target.value)}
+                          placeholder="Copy from Memory detail" /></div>
+                      <div className="f"><label htmlFor="invite-person">Person's sign-in name</label>
+                        <input id="invite-person" className="in" value={recipient} onChange={e => setRecipient(e.target.value)} /></div>
+                    </div>
+                    <button type="button" className="btn bs" disabled={sharingBusy || !memoryId.trim() || !recipient.trim()} onClick={invite}>Send invitation</button>
+                    <p className="hint">Find a memory in <a href={buildHash('/memories', { scope: 'user' })}>Memory browser</a> and copy its ID from the detail page.</p>
+                    {sharing.data.invitations.length > 0 && <div><b className="sm">Active invitations</b>
+                      {sharing.data.invitations.map(invitation => <div className="row" key={invitation.id}>
+                        <span className="sm">{invitation.memory_stub} · {invitation.recipient}</span>
+                        <button type="button" className="btn bg" disabled={sharingBusy} onClick={() => revokeInvitation(invitation.id)}>Revoke</button>
+                      </div>)}
+                    </div>}
+                  </div>}
                   <div className="row">
                     <span><b className="sm">Show me in team pickers</b>
                       <span className="hint" style={{ display: 'block' }}>This control becomes available when project and team directories enforce a person's choice.</span></span>
