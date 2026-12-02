@@ -181,6 +181,8 @@ export interface IdentityView {
 export interface IdentitiesResponse {
   items: IdentityView[];
   stale_after_days: number;
+  /** Auth-owned count of service identity keys; null for a person. */
+  service_api_keys?: number | null;
 }
 
 export interface IdentityActivity {

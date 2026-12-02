@@ -56,6 +56,8 @@ test('admin identity page follows the reference directory layout without exposin
   await expect(page.getByRole('columnheader', { name: 'Acts for' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Last call' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Service identities');
+  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText(/Service API keys\s*1/);
+  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Personal agent keys are excluded');
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
   await expect(row(page, 'claude-code-mchen')).toContainText('Not visible');
   await page.getByRole('tab', { name: /Roles/ }).click();

@@ -246,6 +246,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             clients={data?.items ?? []}
             accounts={accounts.data?.items ?? []}
             roles={roleDirectory.data?.roles ?? []}
+            serviceApiKeys={data?.service_api_keys ?? null}
             view={view}
             selectedId={selectedId}
             clientError={error}
