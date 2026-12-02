@@ -60,6 +60,7 @@ test('admin identity page follows the reference directory layout without exposin
   await expect(row(page, 'claude-code-mchen')).toContainText('Not visible');
   await page.getByRole('tab', { name: /Roles/ }).click();
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
+  await expect(page.getByRole('region', { name: 'Memory roles' }).getByRole('row', { name: /curator/ })).toContainText('2');
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Assign role' }).click();
   const dialog = page.getByRole('dialog', { name: 'Assign memory role' });
