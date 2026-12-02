@@ -17,16 +17,109 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
-from memoryhub_core.exceptions import LifecycleConflictError, MemoryAccessDeniedError, MemoryNotFoundError
+from memoryhub_core.exceptions import (
+    LifecycleConflictError,
+    MemoryAccessDeniedError,
+    MemoryAlreadyDeletedError,
+    MemoryNotFoundError,
+)
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.models.schemas import MemoryNodeUpdate
 from memoryhub_core.queries import memories as memory_queries
+from memoryhub_core.queries import mutations as mutation_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.services.admin import quarantine_memory, restore_memory
 from memoryhub_core.services.audit import stage_event
+from memoryhub_core.services.embeddings import EmbeddingService
+from memoryhub_core.services.memory import prepare_memory_delete, stage_memory_delete, update_memory
 from memoryhub_core.services.memory import report_contradiction as _report_contradiction
 
 QUARANTINE_ACTIONS = {"quarantine": "active", "restore": "quarantined"}
 DEFAULT_REASON = "Dashboard moderation"
+
+
+async def bulk_soft_delete(db: AsyncSession, access: Access, ids: list[uuid.UUID]) -> dict:
+    """Delete each authorized closure and report item errors in one HTTP call.
+
+    Each item uses a savepoint so a denied item cannot partially change its
+    closure. Audit failures are not item errors: they abort the whole request
+    and the caller rolls back every staged deletion.
+    """
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate memory IDs")
+    done = []
+    errors = []
+    for memory_id in sorted(ids):
+        try:
+            async with db.begin_nested():
+                plan = await prepare_memory_delete(
+                    [memory_id], db, access.principal.tenant_id, can_delete=access.can_delete,
+                )
+                node = plan.roots[0]
+                stage_event(
+                    db, actor_id=access.principal.username, tenant_id=access.principal.tenant_id,
+                    event_type="memory.delete", scope=node.scope, owner_id=node.owner_id,
+                    memory_id=node.id, metadata={"deleted_rows": len(plan.nodes), "bulk": True},
+                )
+                await stage_memory_delete(plan, db)
+                await db.flush()
+            done.append(str(memory_id))
+        except MemoryNotFoundError:
+            errors.append({"id": str(memory_id), "code": "not_found"})
+        except MemoryAccessDeniedError:
+            code = "not_found" if access.principal.role == "admin" else "forbidden"
+            errors.append({"id": str(memory_id), "code": code})
+        except (MemoryAlreadyDeletedError, mutation_queries.RelationshipBoundaryError):
+            errors.append({"id": str(memory_id), "code": "conflict"})
+    return {"done": done, "errors": errors}
+
+
+async def bulk_set_weight(
+    db: AsyncSession, access: Access, ids: list[uuid.UUID], weight: float,
+    embedding: EmbeddingService,
+) -> dict:
+    """Version visible memories with one weight and one audited commit.
+
+    Denied and stale items are reported individually. The successful items
+    are staged in the caller's transaction; a write or audit failure aborts
+    the transaction, so no unaudited version becomes visible.
+    """
+    if not 0 <= weight <= 1 or len(set(ids)) != len(ids):
+        raise ValueError("Invalid bulk weight input")
+    tenant = access.principal.tenant_id
+    candidates = []
+    errors = []
+    for memory_id in sorted(ids):
+        node = await memory_queries.get_memory_row(db, memory_id, tenant, lock=True)
+        if node is None or not await project_queries.writable_by_human(db, access, node):
+            errors.append({"id": str(memory_id), "code": "not_found"})
+            continue
+        if node.deleted_at is not None or node.status != "active" or not node.is_current:
+            errors.append({"id": str(memory_id), "code": "conflict"})
+            continue
+        try:
+            await mutation_queries.authorize_version_neighbors(db, access, node)
+        except (mutation_queries.RelationshipBoundaryError, MemoryAccessDeniedError):
+            errors.append({"id": str(memory_id), "code": "conflict"})
+            continue
+        candidates.append(node)
+
+    done = []
+    for node in candidates:
+        if not node.is_current:
+            errors.append({"id": str(node.id), "code": "conflict"})
+            continue
+        stage_event(db, actor_id=access.principal.username, tenant_id=tenant,
+                    event_type="memory.update", scope=node.scope, owner_id=node.owner_id,
+                    memory_id=node.id, metadata={"bulk": True, "weight": weight})
+        version = await update_memory(
+            node.id, MemoryNodeUpdate(weight=weight), db, embedding,
+            actor_id=access.principal.username, driver_id=access.principal.username,
+            commit=False,
+        )
+        done.append({"id": str(node.id), "version_id": str(version.id)})
+    await db.flush()
+    return {"done": done, "errors": errors}
 
 
 async def set_quarantine(

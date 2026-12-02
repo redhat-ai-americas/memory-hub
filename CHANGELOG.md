@@ -219,6 +219,8 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 ### [Unreleased]
 
+- Bulk moderation now supports audited weight versioning and reports per-item
+  delete or weight failures. Redacted memory details omit the source field (#729).
 - My requests endpoints: `GET/POST /api/me/requests`, `GET /api/me/requests/{id}`
   and `POST /api/me/requests/{id}/withdraw` (users only).
 - Review queue endpoints: `GET /api/review`, `GET /api/review/{id}`,
