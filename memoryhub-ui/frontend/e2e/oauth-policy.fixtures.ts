@@ -1,0 +1,37 @@
+import { reply, type BffFixture, type Role } from './fixtures';
+import type { TrustedIssuer } from '../src/types/oauthPolicy';
+
+export function createOauthPolicyMock(role: Role) {
+  const items: TrustedIssuer[] = [];
+  const calls: string[] = [];
+  const fixture: BffFixture = {
+    routes: [
+      ['GET', /^\/api\/clients\/policy$/], ['GET', /^\/api\/clients\/issuers$/],
+      ['POST', /^\/api\/clients\/issuers$/],
+      ['POST', /^\/api\/clients\/issuers\/[^/]+\/verify$/], ['POST', /^\/api\/clients\/issuers\/[^/]+\/disable$/],
+    ],
+    respond: (_role, method, path, _url, body) => {
+      if (path === '/api/clients/policy') return { connection_methods: 'oauth_keys', key_lifetime_days: 90, key_lifetime_max_days: 365, can_create: true, identity_types: ['service'], scopes: ['memory:read:organizational'], default_scopes: ['memory:read:organizational'] };
+      if (role !== 'admin') return reply(403, { detail: 'Only platform admins manage trusted issuers' });
+      if (method === 'GET') return { items };
+      calls.push(`${method} ${path}`);
+      if (path === '/api/clients/issuers') {
+        const input = body as { issuer: string; audience: string; jwks: { keys?: { kid?: string }[] } };
+        const row = { id: `issuer-${items.length + 1}`, issuer: input.issuer, audience: input.audience, key_ids: (input.jwks.keys ?? []).map((key) => key.kid ?? ''), active: false, verified_at: null };
+        items.push(row);
+        return row;
+      }
+      const row = items.find((item) => item.id === path.split('/')[4]);
+      if (!row) return reply(404, { detail: 'Issuer not found' });
+      if (path.endsWith('/verify')) {
+        if ((body as { proof_token: string }).proof_token !== 'signed-proof') return reply(422, { detail: 'Issuer proof token is invalid' });
+        row.active = true;
+        row.verified_at = new Date().toISOString();
+      } else row.active = false;
+      return row;
+    },
+  };
+  return { fixture, calls, items };
+}
+
+export default (role: Role) => createOauthPolicyMock(role).fixture;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '@/api/client';
-import { PageHeader, useApp } from '@/components/Shell';
+import { PageHeader, Tabs, useApp } from '@/components/Shell';
+import { ClientPolicyPanel, TrustedIssuersPanel } from '@/components/ClientPolicy';
 import { renderWelcomeEmail } from '@/components/welcomeEmail';
 import { copyText, Empty, ErrorState, Icon, Modal, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -39,6 +40,7 @@ const REVOKED_TOAST = 'Client deactivated. New OAuth tokens are refused; existin
 const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const { me, role } = useApp();
+  const [tab, setTab] = useState<'clients' | 'policy' | 'issuers'>('clients');
   const focusClient = route.params.get('client');
   const { data, error, loading, reload } = useApi(() => api.clients(), []);
   const [revealed, setRevealed] = useState<Revealed | null>(null);
@@ -88,12 +90,17 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
             : 'The tenant’s OAuth clients. You create service clients that read the scopes you moderate. Secrets and API keys are shown once; nobody can view them later, including you.'
         }
         actions={
-          <button type="button" className="btn bp" disabled={!data || !me?.capabilities.clients.can_create} onClick={() => setCreating(true)}>
+          <button type="button" className="btn bp" style={tab === 'clients' ? undefined : { display: 'none' }} disabled={!data || !me?.capabilities.clients.can_create} onClick={() => setCreating(true)}>
             <Icon.Plus /> {role === 'user' ? 'New OAuth client' : 'New service client'}
           </button>
         }
+        tabs={role === 'admin' ? <Tabs label="OAuth clients" value={tab} onChange={(value) => setTab(value as typeof tab)} tabs={[
+          { value: 'clients', label: 'Clients & keys' },
+          { value: 'policy', label: 'Client policy' },
+          { value: 'issuers', label: 'Trusted issuers' },
+        ]} /> : undefined}
       />
-      <div className="body">
+      <div className="body" style={tab === 'clients' ? undefined : { display: 'none' }}>
         {revealed && <RevealCard revealed={revealed} onDismiss={() => setRevealed(null)} />}
         {data && (
           <div className="filters">
@@ -226,6 +233,9 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
           </div>
         )}
       </div>
+
+      {role === 'admin' && tab === 'policy' && <ClientPolicyPanel />}
+      {role === 'admin' && tab === 'issuers' && <TrustedIssuersPanel />}
 
       {creating && (
         <CreateClientModal
