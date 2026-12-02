@@ -140,10 +140,16 @@ async def test_my_activity_includes_others_only_on_my_requests(env):
     assert sorted((e["actor_id"], e["event_type"]) for e in body["items"]) == [
         ("alice", "memory.write"), ("alice", "memory.write"), ("alice-agent", "memory.search"), ("bob", "request.read")]
     assert body["denied_total"] == 1 and body["operations"]["request.read"] == "Request opened by a reviewer"
+    assert {row["actor_id"]: row["count"] for row in body["by_actor"]} == {
+        "alice": 2, "alice-agent": 1, "bob": 1,
+    }
+    assert body["other_actor_events"] == 0
     denied = (await http.get("/api/audit", params={"decision": "denied"})).json()
     assert denied["total"] == 1
     only = (await http.get("/api/audit", params={"event_type": ["memory.search"]})).json()
     assert [e["actor_id"] for e in only["items"]] == ["alice-agent"]
+    assert only["by_actor"] == [{"actor_id": "alice-agent", "count": 1,
+                                 "last": only["items"][0]["timestamp"]}]
     act_as("carol")
     assert [e["owner_id"] for e in (await http.get("/api/audit")).json()["items"]] == ["carol"]
     act_as("admin", "admin")

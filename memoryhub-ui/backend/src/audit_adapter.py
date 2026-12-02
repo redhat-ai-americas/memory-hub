@@ -158,5 +158,6 @@ async def my_activity(db: DbDep, access: AccessDep, days: Days = 30,
         "event_types": data["event_types"],
         "operations": {t: _label(t) for t in data["event_types"]},
         "denied_total": data["denied_total"], "origin_counts": None, "hidden_user_operations": 0,
+        "by_actor": data["by_actor"], "other_actor_events": data["other_actor_events"],
         "retention_days": days,
     }
