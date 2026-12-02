@@ -218,9 +218,18 @@ async def test_restore_from_quarantine_is_decided_by_a_moderator(req):
         await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
         await db.commit()
     request_id = await _submit(req, ALICE, kind="restore", memory_id=held.id)
+    req["act_as"]("admin", "admin")
+    followups = (await req["http"].get("/api/review", params={
+        "kind": "restore", "memory_status": "quarantined",
+    })).json()
+    assert followups["total"] == followups["quarantine_followups"] == 1
+    assert [item["id"] for item in followups["items"]] == [str(request_id)]
     with pytest.raises(RequestNotFoundError):  # a project admin without the moderator role
         await _decide(req, BOB, request_id)
     await _decide(req, ADMIN, request_id)
+    assert (await req["http"].get("/api/review", params={
+        "kind": "restore", "memory_status": "quarantined",
+    })).json()["quarantine_followups"] == 0
     assert [m.status for m in await _rows(req, MemoryNode, MemoryNode.id == held.id)] == ["active"]
 
 
