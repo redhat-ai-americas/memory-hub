@@ -173,9 +173,9 @@ const TenantOverview: React.FC = () => {
                 href={buildHash("/review", { tab: "contradictions" })}
               />
             </div>
-            <div className="grid-2-1">
+            <div className="tenant-overview-grid">
               <section
-                className="card span-2 ops"
+                className="card ops"
                 aria-label="Memory operations"
               >
                 <div className="ops-head">
@@ -441,8 +441,8 @@ const TenantOverview: React.FC = () => {
                 )}
               </div>
             </section>
-            <div className="grid-2-1">
-              <div className="span-2 stack">
+            <div className="tenant-overview-grid">
+              <div className="stack">
                 <section className="card" aria-label="Recent activity">
                   <div className="ch">
                     <h2 data-h="3">Recent activity</h2>
