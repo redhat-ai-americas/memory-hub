@@ -32,6 +32,10 @@ async def test_connect_guide_and_check_history_are_personal(env):
             guide = (await http.get("/api/connect")).json()
             assert guide["agents"] == ["alice-agent"] and guide["projects"] == ["atlas-p"]
             assert guide["mcp_url"] == "https://mcp.test.invalid/mcp/"
+            assert [item["value"] for item in guide["formats"]] == [
+                "claude-code", "agents-md", "system-prompt",
+            ]
+            assert all(item["host_checks_available"] is False for item in guide["formats"])
             run = await http.post("/api/verify/run")
             assert run.status_code == 200, run.text
             result = run.json()

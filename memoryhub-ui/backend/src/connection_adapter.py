@@ -26,6 +26,11 @@ from src.database import get_db
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+HOST_FORMATS = (
+    {"value": "claude-code", "label": "Claude Code", "host_checks_available": False},
+    {"value": "agents-md", "label": "AGENTS.md host", "host_checks_available": False},
+    {"value": "system-prompt", "label": "System prompt", "host_checks_available": False},
+)
 
 
 def _person(access: Access) -> None:
@@ -49,7 +54,7 @@ async def connect_info(settings: SettingsDep, access: AccessDep):
     _person(access)
     return {"mcp_url": settings.public_mcp_url, "auth_url": settings.public_auth_url,
             "tenant": access.principal.tenant_id, "agents": sorted(access.agents),
-            "projects": sorted(access.human_projects)}
+            "projects": sorted(access.human_projects), "formats": HOST_FORMATS}
 
 
 @router.get("/api/verify")
