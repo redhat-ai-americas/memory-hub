@@ -216,7 +216,14 @@ async def activity(db: AsyncSession, access: Access, *, days: int, event_types: 
     denied = (await db.execute(
         select(func.count()).select_from(AuditLog).where(visible, AuditLog.decision == "denied")
     )).scalar_one()
+    actor_rows = (await db.execute(
+        select(AuditLog.actor_id, func.count().label("count"), func.max(AuditLog.timestamp).label("last"))
+        .where(*where).group_by(AuditLog.actor_id)
+        .order_by(func.count().desc(), AuditLog.actor_id).limit(10)
+    )).all()
+    by_actor = [{"actor_id": actor, "count": count, "last": last} for actor, count, last in actor_rows]
     return {"total": total, "items": list(rows), "event_types": list(event_type_facets), "denied_total": denied,
+            "by_actor": by_actor, "other_actor_events": total - sum(row["count"] for row in by_actor),
             "page": page, "per_page": per_page}
 
 
