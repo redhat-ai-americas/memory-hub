@@ -1,8 +1,21 @@
 import { expect, test } from '@playwright/test';
-import { mockBff } from './fixtures';
+import { mockBff, type BffFixture } from './fixtures';
+
+// Only Overview tests override these shared routes. Other page fixtures own
+// their contracts when the full frontend is assembled.
+const summaryFixture: BffFixture = {
+  routes: [
+    ['GET', /^\/api\/me\/requests$/], ['GET', /^\/api\/review$/], ['GET', /^\/api\/search\/health$/],
+  ],
+  respond: (_role, _method, path) => {
+    if (path === '/api/me/requests') return { counts: { open: 2, decided: 1, withdrawn: 0 }, items: [] };
+    if (path === '/api/review') return { counts: { promotion: 1, project_access: 2, contradiction: 1 }, items: [], total: 4 };
+    return { runs: 3, avg: { tokens: 420 } };
+  },
+};
 
 test('person sees only own activity and can dismiss getting started', async ({ page }) => {
-  const bff = await mockBff(page, 'user');
+  const bff = await mockBff(page, 'user', undefined, [summaryFixture]);
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview');
   await expect(page.getByText('Your agents’ searches · 24 hours')).toBeVisible();
@@ -17,7 +30,7 @@ test('person sees only own activity and can dismiss getting started', async ({ p
 });
 
 test('admin sees service-only trend and component health without agent-use figures', async ({ page }) => {
-  const bff = await mockBff(page, 'admin');
+  const bff = await mockBff(page, 'admin', undefined, [summaryFixture]);
   await page.goto('/#/overview');
   await expect(page.getByText('Service searches · 24 hours')).toBeVisible();
   await expect(page.getByText('Agent use of your memories')).toHaveCount(0);
