@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Integer, and_, func, or_, select, update
-from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.config import AppSettings
@@ -32,6 +31,7 @@ from memoryhub_core.queries import contradictions as contradiction_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
+from memoryhub_core.queries.search import keyword_rows
 from memoryhub_core.services.curation.hits import record_denied_rule_hits, stage_rule_hits
 from memoryhub_core.services.curation.pipeline import run_curation_pipeline
 from memoryhub_core.services.embeddings import EmbeddingService
@@ -1374,18 +1374,7 @@ async def search_memories(
     rank_keyword: dict[uuid.UUID, int] = {}
     if use_keyword:
         try:
-            tsquery = func.plainto_tsquery("english", query)
-            keyword_stmt = (
-                select(
-                    MemoryNode,
-                    func.ts_rank(MemoryNode.search_vector, tsquery).label("kw_rank"),
-                )
-                .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
-                .order_by(sa_text("kw_rank DESC"))
-                .limit(k_recall)
-            )
-            kw_result = await session.execute(keyword_stmt)
-            kw_rows = kw_result.all()
+            kw_rows = await keyword_rows(session, query, filters, k_recall)
 
             existing_ids = {node.id for node in candidate_nodes}
             for rank_idx, row in enumerate(kw_rows, start=1):
@@ -1935,18 +1924,7 @@ async def search_memories_with_focus(
     rank_keyword: dict[uuid.UUID, int] = {}
     if use_keyword_boost:
         try:
-            tsquery = func.plainto_tsquery("english", query)
-            keyword_stmt = (
-                select(
-                    MemoryNode,
-                    func.ts_rank(MemoryNode.search_vector, tsquery).label("kw_rank"),
-                )
-                .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
-                .order_by(sa_text("kw_rank DESC"))
-                .limit(k_recall)
-            )
-            kw_result = await session.execute(keyword_stmt)
-            kw_rows = kw_result.all()
+            kw_rows = await keyword_rows(session, query, filters, k_recall)
 
             existing_ids = {node.id for node in candidate_nodes}
             for rank_idx, row in enumerate(kw_rows, start=1):

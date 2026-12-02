@@ -6,11 +6,12 @@ content leaves Core, so a search never returns a memory the person cannot read.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.queries.memories import memory_rows
 
 
@@ -31,3 +32,26 @@ async def readable(db: AsyncSession, access: Access, ids) -> dict:
         return {}
     rows = await memory_rows(db, ids, access.principal.tenant_id, access=access, content=True)
     return {row.id: row for row in rows if access.can_see_content(row)}
+
+
+async def keyword_rows(db: AsyncSession, query: str, filters, limit: int):
+    """Rank full-text matches using the shared memory search predicates."""
+    tsquery = func.plainto_tsquery("english", query)
+    rank = func.ts_rank(MemoryNode.search_vector, tsquery)
+    result = await db.execute(
+        select(MemoryNode, rank.label("kw_rank"))
+        .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
+        .order_by(rank.desc(), MemoryNode.id)
+        .limit(limit)
+    )
+    return result.all()
+
+
+async def keyword_count(db: AsyncSession, query: str, filters) -> int:
+    """Count full-text matches before the result cut, under the same filters."""
+    tsquery = func.plainto_tsquery("english", query)
+    result = await db.execute(
+        select(func.count()).select_from(MemoryNode)
+        .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
+    )
+    return result.scalar_one()

@@ -273,6 +273,11 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
     ]
     returned = {r["id"]: r for r in results}
     explain = await _explain(db, access, body, trace, returned, allowed, top, nested)
+    next_offset = body.offset + len(page)
+    has_more = bool(page) and next_offset < MAX_RESULTS and (
+        len(top) > next_offset
+        or (retrieved == options.max_results and outcome.total_matching > retrieved)
+    )
     return {
         "run_as": access.principal.username,
         "retrieval": "vector" if outcome.retrieval == "vector" else "text",
@@ -294,10 +299,8 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
         "total_ms": round(retrieval_ms + recheck_ms, 2),
         "total_matching": outcome.total_matching,
         "offset": body.offset,
-        "has_more": outcome.total_matching > body.offset + len(page),
-        "next_offset": (body.offset + len(page)
-                        if outcome.total_matching > body.offset + len(page)
-                        and body.offset + len(page) + 1 <= MAX_RESULTS else None),
+        "has_more": has_more,
+        "next_offset": next_offset if has_more else None,
         "candidates": trace.pool, "omitted_count": max(0, len(top) - body.offset - len(page)),
         "weight_filtered": weight_stubs, "returned": len(results), "full_count": full_count,
         "stub_count": len(results) - full_count, "tokens": used_tokens,

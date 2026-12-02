@@ -17,7 +17,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
@@ -27,7 +26,6 @@ from memoryhub_core.exceptions import (
     EmbeddingServiceUnavailableError,
     ProjectNotFoundError,
 )
-from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.schemas import MemoryNodeRead, MemoryNodeStub, MemoryScope
 from memoryhub_core.queries import search as search_queries
 from memoryhub_core.services.memory import (
@@ -219,23 +217,24 @@ async def run_search(
         outcome.focused = False
         reason = exc.reason if isinstance(exc, EmbeddingServiceUnavailableError) else str(exc)
         outcome.retrieval, outcome.fallback_reason = "keyword", f"embedding service unavailable: {reason}"
-        outcome.results = await keyword_search(session, options, grants, trace=trace)
-    outcome.total_matching = await backend.count(
-        session=session,
-        tenant_id=grants.tenant_id,
-        scope=options.scope,
-        owner_id=options.owner_id,
-        current_only=options.current_only,
-        authorized_scopes=grants.authorized_scopes,
-        campaign_ids=grants.campaign_ids,
-        project_ids=grants.project_ids,
-        role_names=grants.role_names,
-        entity_names=options.entities,
-        content_type=options.content_type,
-        temporal_status=options.temporal_status,
-        source=options.source,
-        exclude_source=options.exclude_source,
-    )
+        outcome.results, outcome.total_matching = await keyword_search(session, options, grants, trace=trace)
+    if outcome.retrieval != "keyword":
+        outcome.total_matching = await backend.count(
+            session=session,
+            tenant_id=grants.tenant_id,
+            scope=options.scope,
+            owner_id=options.owner_id,
+            current_only=options.current_only,
+            authorized_scopes=grants.authorized_scopes,
+            campaign_ids=grants.campaign_ids,
+            project_ids=grants.project_ids,
+            role_names=grants.role_names,
+            entity_names=options.entities,
+            content_type=options.content_type,
+            temporal_status=options.temporal_status,
+            source=options.source,
+            exclude_source=options.exclude_source,
+        )
     # The focused path ranks domains inside the RRF blend; boosting again
     # here would count them twice.
     if options.domains and outcome.results and not outcome.focused:
@@ -310,7 +309,7 @@ async def human_search_grants(db: AsyncSession, access: Access, project: str | N
 
 async def keyword_search(
     session: AsyncSession, options: SearchOptions, grants: SearchGrants, *, trace: SearchTrace | None = None,
-) -> list[Result]:
+) -> tuple[list[Result], int]:
     """Full-text ranking under the same filters, for when embeddings are unavailable."""
     filters = _build_search_filters(
         options.scope, options.owner_id, options.current_only, grants.authorized_scopes, grants.tenant_id,
@@ -319,17 +318,11 @@ async def keyword_search(
         temporal_status=options.temporal_status, source=options.source, exclude_source=options.exclude_source,
     )
     if filters is None:
-        return []
-    tsquery = func.plainto_tsquery("english", options.query)
-    rank = func.ts_rank(MemoryNode.search_vector, tsquery)
-    rows = (await session.execute(
-        select(MemoryNode, rank.label("kw_rank"))
-        .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
-        .order_by(rank.desc(), MemoryNode.id)
-        .limit(options.max_results)
-    )).all()
+        return [], 0
+    matching = await search_queries.keyword_count(session, options.query, filters)
+    rows = await search_queries.keyword_rows(session, options.query, filters, options.max_results)
     if trace is not None:
-        trace.path, trace.pool, trace.keyword_hits = "keyword", len(rows), len(rows)
+        trace.path, trace.pool, trace.keyword_hits = "keyword", matching, matching
         trace.record_order([(node, score) for node, score in rows], options.max_results)
     flags = await _bulk_branch_flags([node.id for node, _ in rows], session)
     threshold = options.effective_weight_threshold
@@ -338,7 +331,7 @@ async def keyword_search(
         has_children, has_rationale, branch_count = flags.get(node.id, (False, False, 0))
         read = node_to_read(node, has_children=has_children, has_rationale=has_rationale, branch_count=branch_count)
         results.append((read if node.weight >= threshold else to_stub(read), float(score)))
-    return results
+    return results, matching
 
 
 def apply_domain_boost(results: list[Result], query_domains: list[str]) -> list[Result]:
