@@ -10,8 +10,8 @@ import { errorMessage, fmtRelative } from '@/utils/format';
 /**
  * Tenant settings (#734): one document per tenant, read by Core, MCP, auth and
  * the BFF (#766). Deployment values are shown read-only and say so. Settings
- * no component reads yet are saved and marked "Not applied yet", so nobody
- * expects a change from them. Every save is audited with old and new values.
+ * no component reads yet are shown read-only and marked "Not applied yet".
+ * Every applied setting save is audited with old and new values.
  */
 const SECTIONS = [
   { id: 'tenant', label: 'Tenant' },
@@ -25,7 +25,7 @@ const SECTIONS = [
   { id: 'models', label: 'Models' },
 ] as const;
 
-/** Values saved for components that do not read them yet (#766). */
+/** Stored values that no component applies yet (#766). */
 export const NOT_APPLIED = new Set([
   'retrieval.rerank',
   'retrieval.cache_optimized_ordering',
@@ -136,7 +136,7 @@ const Settings: React.FC = () => {
       <PageHeader
         title="Tenant settings"
         crumbs={[{ label: 'Tenant settings' }]}
-        description="Settings this tenant controls. Values the deployment fixes are shown locked; settings marked Not applied yet are saved for the components that will read them."
+        description="Settings this tenant controls. Deployment values are locked. Settings marked Not applied yet are read-only until their behavior is implemented."
         actions={
           <>
             {change && (
@@ -583,7 +583,7 @@ const Settings: React.FC = () => {
 
 const Pending: React.FC<{ path?: string }> = ({ path }) =>
   path && NOT_APPLIED.has(path) ? (
-    <span className="lbl g" title="Saved for the component that will read it; today it changes nothing">
+    <span className="lbl g" title="Read-only until a component applies this setting">
       Not applied yet
     </span>
   ) : null;
@@ -593,7 +593,9 @@ const Field: React.FC<{ id: string; label: string; hint?: string; lock?: string;
     <label htmlFor={id}>
       {label} <Pending path={path} />
     </label>
-    {children}
+    {path && NOT_APPLIED.has(path) ? (
+      <fieldset disabled style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>{children}</fieldset>
+    ) : children}
     {lock ? (
       <span className="hint set-lock">
         <Icon.Lock size={12} /> {lock}
@@ -612,7 +614,7 @@ const Check: React.FC<{ label: string; checked: boolean; hint?: string; path?: s
       </span>
       {hint && <span className="hint">{hint}</span>}
     </span>
-    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <input type="checkbox" checked={checked} disabled={Boolean(path && NOT_APPLIED.has(path))} onChange={(e) => onChange(e.target.checked)} />
   </label>
 );
 
