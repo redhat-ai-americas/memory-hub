@@ -1,8 +1,9 @@
 import type {
   ContextPack, ContextPackDetail, DocumentDetail, DocumentRow, KnowledgeIndexItem,
-  KnowledgePage, NavFeatures, PackQuery, SharedKnowledgeResponse,
+  KnowledgePage, NavFeatures, SharedKnowledgeResponse,
 } from '@/types';
 import { BASE, del, enc, get, patch, post, put, qs } from './http';
+import { contextPacksApi } from './contextPacks';
 
 /** Knowledge pages, text documents and context packs share one Core visibility policy. */
 export const knowledgeApi = {
@@ -27,8 +28,7 @@ export const knowledgeApi = {
   packs: () => get<{ items: ContextPack[] }>('/context-packs'),
   pack: (id: string) => get<ContextPackDetail>(`/context-packs/${enc(id)}`),
   packMarkdownUrl: (id: string) => `${BASE}/context-packs/${enc(id)}/markdown`,
-  createPack: (body: { name: string; description?: string; pinned?: string[];
-    queries?: PackQuery[]; token_budget?: number }) => post<{ id: string }>('/context-packs', body),
+  createPack: contextPacksApi.create,
   updatePack: (id: string, body: Partial<Omit<ContextPack, 'id' | 'owner' | 'created_at' |
     'updated_at' | 'last_render' | 'mine' | 'can_edit'>>) => patch<{ ok: boolean }>(`/context-packs/${enc(id)}`, body),
   deletePack: (id: string) => del<void>(`/context-packs/${enc(id)}`),
