@@ -71,6 +71,7 @@ test.describe('admin: Review queue', () => {
     await page.goto(`/#/review?id=${reviewIds.promotion}`);
     await detail(page).getByRole('button', { name: 'Take', exact: true }).click();
     await expect(detail(page)).toContainText('Taken by you');
+    await expect(tabs(page).getByRole('tab', { name: /Assigned to me/ })).toContainText('1');
     await expect(item(page, reviewIds.promotion)).toContainText('taken by you');
     await tabs(page).getByRole('tab', { name: 'Assigned to me' }).click();
     await expect(item(page, reviewIds.promotion)).toBeVisible();

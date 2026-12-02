@@ -69,6 +69,7 @@ export interface ReviewQueueResponse {
   per_page: number;
   /** Open items per kind that the viewer may decide, whatever the filters. */
   counts: Record<ReviewListKind, number>;
+  assigned_to_me: number;
   viewer: string;
 }
 
