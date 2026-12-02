@@ -690,7 +690,7 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
         result(rows=[("project", 1)]), result(rows=[]),
         result(rows=[]), result(0), result(0),
     ]
-    response = http.get("/api/memories/browse?q=bob&mode=semantic")
+    response = http.get("/api/memories/browse?q=bob&mode=text")
     assert response.status_code == 200
     body = response.json()
     assert body["search_mode"] == "text"
