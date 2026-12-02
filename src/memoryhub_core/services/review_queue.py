@@ -121,10 +121,11 @@ async def open_for_review(session: AsyncSession, access: Access, request_id: uui
     request = await queue_queries.reviewable_request(session, access, request_id)
     if request is None:
         raise RequestNotFoundError(request_id)
-    nodes = await queue_queries.request_memories(session, access.principal.tenant_id, [request])
+    nodes = await queue_queries.request_memories(session, access, [request])
     _audit(session, request, "request.read", access)
     await session.flush()
-    return request, nodes.get(request.memory_id), await queue_queries.history(session, request)
+    history = [] if request.memory_scope == "user" else await queue_queries.history(session, request)
+    return request, nodes.get(request.memory_id), history
 
 
 async def decide(

@@ -210,20 +210,20 @@ class Access:
     def can_decide_request(self, request) -> bool:
         """Who reviews a request (``models.requests.ReviewRequest``).
 
-        - Joining a project, or publishing a memory into a project: that
-          project's admins.
+        - Joining a project, or publishing a memory into a project: a
+          platform Admin who also manages that project.
         - Publishing to organizational scope: an Admin with an organizational
           write grant who may also see the memory's content.
         - Restoring or hard-deleting a memory: a moderator of its scope.
 
-        Nobody decides their own request. An Admin never reviews a request
-        about a personal memory, not even its metadata (#667). The review
-        queue lists exactly the requests ``review_request_clause`` selects;
-        keep the two in step.
+        Nobody decides their own request. An Admin can decide an owner's
+        request to publish a personal memory, but the transport must redact
+        that memory and its activity until publication (#667). The review
+        queue lists exactly the requests ``review_request_clause`` selects.
         """
         if request.tenant_id != self.principal.tenant_id or request.requested_by in self.identities:
             return False
-        if self.principal.role == "admin" and request.memory_scope == "user":
+        if self.principal.role != "admin":
             return False
         if request.kind == "project_access":
             return request.project_id in self.human_project_admins
@@ -244,33 +244,32 @@ class Access:
 
     def review_request_clause(self, request):
         """SQL form of ``can_decide_request`` for the review queue."""
+        if self.principal.role != "admin":
+            return false()
         options = [
             and_(request.kind == "project_access", request.project_id.in_(self.human_project_admins)),
             and_(request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "project",
                  request.target_scope_id.in_(self.human_project_admins)),
         ]
-        if self.principal.role == "admin":
-            if "organizational" in self.admin_write_scopes and "project" in self.moderation_scopes:
-                options.append(and_(
-                    request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "organizational",
-                    request.memory_scope == "project", request.memory_scope_id.in_(self.human_projects),
-                ))
-            moderated = []
-            if "project" in self.moderation_scopes:
-                moderated.append(and_(request.memory_scope == "project",
-                                      request.memory_scope_id.in_(self.human_project_admins)))
-            if "organizational" in self.moderation_scopes:
-                moderated.append(and_(request.memory_scope == "organizational",
-                                      request.memory_owner_id.in_(self.identities)))
-            if moderated:
-                options.append(and_(request.kind.in_(MODERATION_REQUESTS), or_(*moderated)))
+        if "organizational" in self.admin_write_scopes and "project" in self.moderation_scopes:
+            options.append(and_(
+                request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "organizational",
+                request.memory_scope == "project", request.memory_scope_id.in_(self.human_projects),
+            ))
+        moderated = []
+        if "project" in self.moderation_scopes:
+            moderated.append(and_(request.memory_scope == "project",
+                                  request.memory_scope_id.in_(self.human_project_admins)))
+        if "organizational" in self.moderation_scopes:
+            moderated.append(and_(request.memory_scope == "organizational",
+                                  request.memory_owner_id.in_(self.identities)))
+        if moderated:
+            options.append(and_(request.kind.in_(MODERATION_REQUESTS), or_(*moderated)))
         clause = and_(
             request.tenant_id == self.principal.tenant_id,
             request.requested_by.not_in(self.identities),
             or_(*options) if options else false(),
         )
-        if self.principal.role == "admin":
-            clause = and_(clause, or_(request.memory_scope.is_(None), request.memory_scope != "user"))
         return clause
 
     def hides_content(self, node: MemoryNode) -> bool:
