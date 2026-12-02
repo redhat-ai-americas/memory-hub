@@ -20,7 +20,13 @@ test('admin sees service-only trend and component health without agent-use figur
   await page.goto('/#/overview');
   await expect(page.getByText('Service searches · 24 hours')).toBeVisible();
   await expect(page.getByText('Agent use of your memories')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Component health' })).toContainText('Embedding');
+  const health = page.getByRole('region', { name: 'Component health' });
+  await expect(health).toContainText('Embedding');
+  await expect(health).toContainText('Auth service');
+  await expect(health).toContainText('Background jobs');
+  await expect(health.locator('dd').nth(0)).toHaveText('Healthy');
+  await expect(health.locator('dd').nth(1)).toHaveText('Unavailable');
+  await expect(health.locator('dd').nth(2)).toHaveText('Healthy');
   await page.getByRole('group', { name: 'Activity range' }).getByRole('button', { name: '30d' }).click();
   expect(bff.calls).toContain('GET /api/overview');
   expect(bff.unknown).toEqual([]);
