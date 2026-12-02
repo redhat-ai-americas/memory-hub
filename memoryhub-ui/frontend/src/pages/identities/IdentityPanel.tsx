@@ -7,6 +7,7 @@ import type { IdentityDetail, IdentityView } from '@/types/identities';
 import { avatarColor, errorMessage, fmtDateTime, fmtInt, initials } from '@/utils/format';
 import { ConfirmModal } from '../common';
 import { ApiKeys } from './ApiKeys';
+import { RoleGrants } from './RoleGrants';
 import { lastUsedText, ownerText, PRIVATE_ACTIVITY, Spark, StatusLabel, TYPE_LABEL } from './shared';
 
 /** One identity: owner binding, the last 24 hours of activity where visible, and its API keys. */
@@ -86,6 +87,7 @@ export const IdentityPanel: React.FC<{ row: IdentityView; onClose: () => void; o
                 onChanged();
               }}
             />
+            <RoleGrants clientId={data.client_id} canManage={role === 'admin'} />
             <ApiKeys identity={data} onChanged={onChanged} />
           </>
         )
