@@ -66,10 +66,11 @@ export const memoriesApi = {
    * (both ends writable), and for admins quarantine / restore from quarantine.
    */
   bulk: (body: {
-    action: 'quarantine' | 'restore' | 'delete' | 'relate';
+    action: 'quarantine' | 'restore' | 'delete' | 'relate' | 'weight';
     ids: string[];
     reason?: string;
+    weight?: number;
     relationship_type?: 'related_to' | 'derived_from' | 'supersedes' | 'conflicts_with';
     target_id?: string;
-  }) => post<{ done: string[]; errors: { id: string; detail: string }[] }>('/memories/bulk', body),
+  }) => post<{ done: (string | { id: string; version_id: string })[]; errors: { id: string; code?: string; detail?: string }[] }>('/memories/bulk', body),
 };
