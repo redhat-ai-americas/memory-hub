@@ -25,6 +25,7 @@ class Principal:
     username: str
     role: str
     tenant_id: str
+    user_id: str | None = None
 
 
 @dataclass
