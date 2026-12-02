@@ -22,7 +22,12 @@ export default (role: Role): BffFixture => {
       if (role === 'admin') return reply(403, { detail: 'Connection checks are personal' });
       if (path === '/api/connect') return { mcp_url: 'https://mcp.memory.test/mcp/',
         auth_url: 'https://auth.memory.test', tenant: 'lumen-eng',
-        agents: ['claude-code-mchen'], projects: ['atlas-planner'] };
+        agents: ['claude-code-mchen'], projects: ['atlas-planner'],
+        formats: [
+          { value: 'claude-code', label: 'Claude Code', host_checks_available: false },
+          { value: 'agents-md', label: 'AGENTS.md host', host_checks_available: false },
+          { value: 'system-prompt', label: 'System prompt', host_checks_available: false },
+        ] };
       if (method === 'GET') return { schema: 'memoryhub.verify/v1', checks: checks.map(({ id, title }) => ({ id, title })),
         categories: [], host_command: null, results };
       const result = { id: `check-${results.length + 1}`, created_at: now, source: 'dashboard',
