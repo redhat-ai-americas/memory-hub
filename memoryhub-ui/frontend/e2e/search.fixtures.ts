@@ -171,11 +171,36 @@ export function searchResponse(username: string, raw: unknown, { retrieval = 've
 /** POST /api/search and GET /api/search/health, picked up by mockBff on its own. */
 export default function searchFixture(role: Role): BffFixture {
   const username = role === 'admin' ? 'dosei' : 'mchen';
+  const saved: Record<string, unknown>[] = [];
   return {
     routes: [
       ['POST', /^\/api\/search$/],
       ['GET', /^\/api\/search\/health$/],
+      ['GET', /^\/api\/saved-queries$/],
+      ['POST', /^\/api\/saved-queries$/],
+      ['PATCH', /^\/api\/saved-queries\/[^/]+$/],
+      ['DELETE', /^\/api\/saved-queries\/[^/]+$/],
     ],
-    respond: (_role, method, path, _url, body) => (path === '/api/search' ? searchResponse(username, body) : searchHealth()),
+    respond: (_role, method, path, _url, body) => {
+      if (path === '/api/search') return searchResponse(username, body);
+      if (path === '/api/search/health') return searchHealth();
+      if (path === '/api/saved-queries' && method === 'GET') return { items: saved, checks: saved.filter((item) => (item.expected as string[]).length > 0).length };
+      if (path === '/api/saved-queries' && method === 'POST') {
+        const draft = body as Record<string, unknown>;
+        const id = `11111111-2222-4333-8444-${String(saved.length + 1).padStart(12, '0')}`;
+        saved.push({ ...draft, id, owner: username, expected: draft.expected ?? [], visibility: draft.visibility ?? 'private',
+          project: draft.project ?? null, mine: true, is_check: false, created_at: '2026-11-30T12:00:00Z', updated_at: '2026-11-30T12:00:00Z', last_result: null });
+        return { id };
+      }
+      const id = path.split('/').at(-1);
+      const index = saved.findIndex((item) => item.id === id);
+      if (method === 'DELETE') { if (index >= 0) saved.splice(index, 1); return undefined; }
+      if (method === 'PATCH' && index >= 0) {
+        Object.assign(saved[index], body);
+        saved[index].is_check = ((saved[index].expected as string[]) ?? []).length > 0;
+        return { ok: true };
+      }
+      return null;
+    },
   };
 }
