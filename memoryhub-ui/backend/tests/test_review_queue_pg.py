@@ -32,6 +32,7 @@ from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import ProjectMembership
 from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.queries import review_queue as queue_queries
+from memoryhub_core.queries import summaries as summary_queries
 from memoryhub_core.services import requests as request_service
 from memoryhub_core.services import review_queue
 from memoryhub_core.services.embeddings import MockEmbeddingService
@@ -149,7 +150,13 @@ async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see
 
 async def test_project_access_approval_adds_the_membership_and_rejection_does_not(req):
     first = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    async with req["sessions"]() as db:
+        assert (await summary_queries.navigation_counts(db, BOB))[1] == 1
+        assert (await summary_queries.navigation_counts(db, ADMIN))[1] == 1
+        assert (await summary_queries.navigation_counts(db, DANA))[1] == 0
     await _decide(req, BOB, first, approve=False)
+    async with req["sessions"]() as db:
+        assert (await summary_queries.navigation_counts(db, BOB))[1] == 0
     assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []
     second = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
     await _decide(req, BOB, second)
