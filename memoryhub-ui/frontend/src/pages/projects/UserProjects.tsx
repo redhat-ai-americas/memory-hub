@@ -50,6 +50,7 @@ const UserProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
       <PageHeader
         title="Projects & teams"
         description="Projects you belong to or may join, your teams and open teams, and the campaigns your projects take part in. What you can do in each is your role there."
+        actions={<a className="btn bs" href={buildHash('/review', { kind: 'project_access', new: '1' })}>Request to join…</a>}
         tabs={
           <Tabs
             label="Kind"
