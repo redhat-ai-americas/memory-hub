@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { connectApi } from '@/api/connect';
 import { copyText, ErrorState, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
+import { buildHash } from '@/hooks/useHashRoute';
 
 const FORMATS = [
   { value: 'claude-code', label: 'Claude Code' },
@@ -21,8 +22,16 @@ const ConnectPage: React.FC = () => {
   ].join('\n') : '', [data, format, project]);
   return <div className="body">
     {error && !data ? <ErrorState error={error} onRetry={reload} /> : loading && !data ? <div className="card"><SkLines lines={5} /></div> : data && <>
+      <section className="card" aria-label="Supported hosts">
+        <h2 data-h="3">Supported hosts</h2>
+        <p className="sm muted">These formats have generated setup instructions. A successful connection still needs verification on the agent host.</p>
+        <div className="scroll"><table className="tbl mid"><thead><tr><th>Host</th><th>Setup format</th><th>Status</th></tr></thead>
+          <tbody>{FORMATS.map((item) => <tr key={item.value}>
+            <td>{item.label}</td><td className="mono">{item.value}</td><td>Instructions available · host check not run</td>
+          </tr>)}</tbody></table></div>
+      </section>
       <section className="card">
-        <h2 data-h="3">Connect an agent</h2>
+        <h2 data-h="3">This MemoryHub</h2>
         <p>Use this deployment’s public endpoints. Sign in and store credentials on the agent host; the dashboard does not collect them.</p>
         <dl className="kv wide">
           <dt>MCP endpoint</dt><dd className="mono">{data.mcp_url}</dd>
@@ -32,7 +41,7 @@ const ConnectPage: React.FC = () => {
         </dl>
       </section>
       <section className="card">
-        <h2 data-h="3">Setup commands</h2>
+        <h2 data-h="3">Set up</h2>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <label>Host format <select className="in auto" value={format} onChange={(e) => setFormat(e.target.value)}>
             {FORMATS.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
@@ -46,6 +55,18 @@ const ConnectPage: React.FC = () => {
         <button className="btn bs" type="button" onClick={async () => toast((await copyText(commands)) ? 'Commands copied.' : 'Could not copy commands.')}>Copy commands</button>
         <p className="hint">The login command prompts for your client secret on your machine. Generated instructions and hooks depend on the selected host format.</p>
       </section>
+      <div className="grid-2-1">
+        <section className="card">
+          <h2 data-h="3">Agent identity</h2>
+          <p className="sm">{data.agents.length ? `${data.agents.length} agent${data.agents.length === 1 ? '' : 's'} linked to you.` : 'Register or link an agent before running setup.'}</p>
+          <a className="sm" href={buildHash('/identities', { view: 'agents' })}>Manage my agents and API keys</a>
+        </section>
+        <section className="card">
+          <h2 data-h="3">What gets remembered</h2>
+          <p className="sm">Your agent can use your personal memories. Project memories require that agent's own project membership. Your never-store preferences apply to new writes.</p>
+          <a className="sm" href={buildHash('/preferences')}>Review preferences and privacy</a>
+        </section>
+      </div>
     </>}
   </div>;
 };

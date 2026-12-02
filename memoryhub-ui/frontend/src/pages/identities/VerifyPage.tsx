@@ -13,6 +13,11 @@ const VerifyPage: React.FC = () => {
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const result: VerificationResult | undefined = data?.results.find((item) => item.id === selected) ?? data?.results[0];
+  const nextSteps = result?.checks.filter((check) => check.status !== 'pass').map((check) => ({
+    id: check.id,
+    title: check.title,
+    action: check.next_action ?? (check.status === 'not_run' ? 'Run this check on the agent host; the dashboard cannot verify host tools or recall.' : check.explanation),
+  })) ?? [];
   const run = async () => {
     setBusy(true);
     try {
@@ -40,11 +45,17 @@ const VerifyPage: React.FC = () => {
         </div>)}
       </> : <p>No check has run yet.</p>}
     </section>
+    {result && <section className="card" aria-label="Next steps">
+      <h2 data-h="3">Next steps</h2>
+      {nextSteps.length ? <ol>{nextSteps.map((step) => <li key={step.id}>
+        <b>{step.title}</b><p className="sm muted">{step.action}</p>
+      </li>)}</ol> : <p className="sm muted">Every check that ran passed. Host-side checks remain separate from the dashboard.</p>}
+    </section>}
     {data && data.results.length > 0 && <section className="card">
-      <h2 data-h="3">Recent checks</h2>
+      <h2 data-h="3">History</h2>
       {data.results.map((item) => <button className="link-btn side-item" type="button" key={item.id}
         onClick={() => setSelected(item.id)} aria-pressed={result?.id === item.id}>
-        {fmtDateTime(item.created_at)} · {item.summary.state}
+        {fmtDateTime(item.created_at)} · {item.summary.state} · {item.summary.pass} passed, {item.summary.not_run} not run
       </button>)}
     </section>}
   </div>;
