@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from memoryhub_core.queries.filters import QueryAccessError, QueryValidationError
 
-from src.accounts_adapter import router as accounts_router
 from src.access_admin import router as access_admin_router
+from src.accounts_adapter import router as accounts_router
 from src.config import get_settings
 from src.csrf import CrossSiteRequestGuard
 from src.export_adapter import router as export_router
