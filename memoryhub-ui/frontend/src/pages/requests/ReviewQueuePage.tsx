@@ -30,8 +30,8 @@ const HistoryPreview: React.FC = () => {
 /**
  * Review queue (#730), for platform admins: promotions to shared scopes,
  * project access, restores and hard deletes they may decide (#749, #750),
- * and contradiction reports. Requests about a personal memory never reach an
- * Admin (#667).
+ * and contradiction reports. An owner's personal-memory publication request
+ * is reviewed without revealing the private source (#667).
  */
 const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const { tenant, refreshCounts } = useApp();

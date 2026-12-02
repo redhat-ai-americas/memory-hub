@@ -25,8 +25,9 @@ export interface ReviewRequestItem {
   title: string;
   state: 'open' | 'decided' | 'withdrawn';
   outcome: 'approved' | 'rejected' | null;
-  requested_by: string;
-  requested_at: string;
+  /** Hidden for a personal memory that its owner asked to publish. */
+  requested_by: string | null;
+  requested_at: string | null;
   /** The requester's reason. */
   reason: string | null;
   memory_id: string | null;

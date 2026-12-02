@@ -174,11 +174,11 @@ export const ReviewQueue: React.FC<{
                   <div className="rq-item-head">
                     <b>{i.title}</b>
                     <span className="sm muted">
-                      {fmtRelative(i.requested_at)}
+                      {i.requested_at ? fmtRelative(i.requested_at) : "Private request"}
                     </span>
                   </div>
                   <div className="sm rq-item-sub">
-                    {REVIEW_KIND[i.kind]} · {i.requested_by}
+                    {REVIEW_KIND[i.kind]} · {i.requested_by ?? "Memory owner"}
                     {i.state === "decided" ? (
                       <>
                         {" "}
@@ -365,7 +365,8 @@ const RequestReview: React.FC<{
         <div>
           <dt className="sm muted">Requested by</dt>
           <dd style={{ margin: 0 }}>
-            {r.requested_by} · {fmtMonthDay(r.requested_at)}
+            {r.requested_by ?? "Memory owner"}
+            {r.requested_at ? ` · ${fmtMonthDay(r.requested_at)}` : ""}
           </dd>
         </div>
         <div>
@@ -399,6 +400,12 @@ const RequestReview: React.FC<{
         <div className="rq-mem">
           <div className="sm muted">Why, in the requester’s words</div>
           <p>{r.reason}</p>
+        </div>
+      )}
+      {r.memory_scope === "user" && !r.memory && (
+        <div className="rq-hidden" role="note">
+          The owner asked to publish a personal memory. Its content, identity,
+          and activity remain private until the request is approved.
         </div>
       )}
       {r.memory &&
@@ -487,7 +494,9 @@ const RequestReview: React.FC<{
       )}
       <section aria-label="History">
         <b className="sm">History</b>
-        {error && !data ? (
+        {r.memory_scope === "user" ? (
+          <p className="sm muted">Private activity is not shown to reviewers.</p>
+        ) : error && !data ? (
           <p className="sm muted">{errorMessage(error)}</p>
         ) : loading && !data ? (
           <SkLines lines={3} />

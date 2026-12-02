@@ -6,8 +6,8 @@
  * deleted or quarantined memory of one's own, withdraw only while open.
  *
  * The review queue (#730, review_adapter.py from #749) shares the mock: an
- * Admin decides promotions, restores and hard deletes; a person who manages
- * atlas-planner decides who joins it. Nobody decides their own request, and
+ * Admin decides promotions, project access, restores and hard deletes.
+ * Nobody decides their own request, and
  * restore and hard-delete decisions answer 501 when the server has no memory
  * lifecycle (#750), which a spec turns on with `{ lifecycle: false }`.
  */
@@ -21,6 +21,7 @@ export const reviewIds = {
   ownHardDelete: 'b0000000-0000-4000-8000-000000000004',
   decided: 'b0000000-0000-4000-8000-000000000005',
   access: 'b0000000-0000-4000-8000-000000000006',
+  privatePromotion: 'b0000000-0000-4000-8000-000000000007',
 };
 export const requestIds = {
   openPromotion: 'a0000000-0000-4000-8000-000000000001',
@@ -80,7 +81,7 @@ const memoryRequest = (id: string, kind: Kind, memory: string, target: string, p
     ...extra,
   });
 
-export function createRequestsMock(role: Role, { lifecycle = true, moreReviews = 0 } = {}) {
+export function createRequestsMock(role: Role, { lifecycle = true, moreReviews = 0, privatePromotion = false } = {}) {
   const rows: Row[] = [
     memoryRequest(requestIds.openPromotion, 'promotion', memoryId, 'organizational', null, { note: 'Every arm team needs this limit', submitted_at: at(2) }),
     base(requestIds.openAccess, 'project_access', { title: 'Join project orbit-p', project: 'orbit-p', project_role: 'viewer', waiting_for: 'project_owner', to_scope: 'project', to_label: 'orbit-p', submitted_at: at(1) }),
@@ -140,12 +141,12 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
   const reviewMemory = (id: string, stub: string, scope: string, scopeId: string | null, extra: Record<string, unknown> = {}) => ({
     id, stub, content: `${stub}. Full text.`, scope, scope_id: scopeId, status: 'active', version: 1, is_current: true, deleted: false, redacted: false, ...extra,
   });
-  type Review = Record<string, unknown> & { id: string; kind: string; state: string; requested_by: string; history: Record<string, unknown>[] };
-  const review = (id: string, kind: string, requestedBy: string, extra: Record<string, unknown>): Review => ({
+  type Review = Record<string, unknown> & { id: string; kind: string; state: string; requested_by: string | null; history: Record<string, unknown>[] };
+  const review = (id: string, kind: string, requestedBy: string | null, extra: Record<string, unknown>): Review => ({
     kind, id, title: '', state: 'open', outcome: null, requested_by: requestedBy, requested_at: at(1), reason: null, memory_id: null,
     memory_scope: null, memory_scope_id: null, target_scope: null, target_scope_id: null, project: null, project_role: null,
     assigned_to: null, assigned_at: null, decided_by: null, decided_at: null, decision_reason: null, can_decide: true, memory: null,
-    history: [{ event_type: 'request.created', actor_id: requestedBy, timestamp: at(1), outcome: null, details: {} }],
+    history: requestedBy ? [{ event_type: 'request.created', actor_id: requestedBy, timestamp: at(1), outcome: null, details: {} }] : [],
     ...extra,
   });
   const reviews: Review[] =
@@ -172,7 +173,14 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
             can_decide: false, memory_scope: 'project', memory_scope_id: 'atlas-planner', target_scope: 'organizational',
           }),
         ]
-      : [review(reviewIds.access, 'project_access', 'jlee', { title: 'Join project atlas-planner', project: 'atlas-planner', project_role: 'viewer', reason: 'I review planner changes' })];
+      : [];
+  if (role === 'admin' && privatePromotion) {
+    reviews.push(review(reviewIds.privatePromotion, 'promotion', null, {
+      title: 'Personal memory promotion request', requested_at: null, reason: null,
+      memory_id: null, memory_scope: 'user', target_scope: 'project', target_scope_id: 'atlas-planner',
+      memory: null,
+    }));
+  }
   for (let i = 0; i < moreReviews; i += 1) {
     reviews.push(review(`c0000000-0000-4000-8000-${String(i).padStart(12, '0')}`, 'promotion', 'jlee', { title: `Additional request ${i + 1}` }));
   }
@@ -204,7 +212,7 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
     if (!m![2]) {
       event(r, 'request.read');
       log.push(`read ${r.id}`);
-      return { ...view(r), history: r.history };
+      return { ...view(r), history: r.memory_scope === 'user' ? [] : r.history };
     }
     if (r.state !== 'open') return fail(409, `Request ${r.id} is ${r.state}`);
     const body = (raw ?? {}) as Record<string, unknown>;
@@ -248,7 +256,7 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
 }
 
 /** Every My requests and review-queue route of the BFF; a fresh stateful mock per page. */
-export default function requestsFixture(role: Role, options: { lifecycle?: boolean; moreReviews?: number } = {}): BffFixture & { log: readonly string[] } {
+export default function requestsFixture(role: Role, options: { lifecycle?: boolean; moreReviews?: number; privatePromotion?: boolean } = {}): BffFixture & { log: readonly string[] } {
   const mock = createRequestsMock(role, options);
   return {
     routes: [
