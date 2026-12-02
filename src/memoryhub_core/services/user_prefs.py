@@ -184,8 +184,8 @@ def validate_prefs(doc: dict) -> dict:
     if template and any(behavior[k] != template[k] for k in template):
         behavior["template"] = "custom"
     fade_days = doc["dreaming"]["fade_after_days"]
-    if type(fade_days) is not int or not 1 <= fade_days <= 365:
-        raise PreferenceError("dreaming.fade_after_days must be an integer from 1 to 365")
+    if type(fade_days) is not int or not 14 <= fade_days <= 365:
+        raise PreferenceError("dreaming.fade_after_days must be an integer from 14 to 365")
     return {
         "write": {"default_scope": _choice(w["default_scope"], WRITE_SCOPES, "write.default_scope"),
                   "default_weight": _weight(w["default_weight"], "write.default_weight")},
