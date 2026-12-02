@@ -1,9 +1,8 @@
-import type { CheckRun, ChecksOverview, OperationsResponse, SavedQuery, SearchHealth } from '@/types';
-import { del, get, patch, post, qs } from './http';
+import type { CheckRun, ChecksOverview, OperationsResponse, SearchHealth } from '@/types';
+import { get, post, qs } from './http';
+import { savedQueriesApi, type SavedQueryDraft } from './savedQueries';
 
-export interface CheckDraft {
-  name: string;
-  request: Record<string, unknown> & { query: string; max_results: number };
+export interface CheckDraft extends SavedQueryDraft {
   expected: string[];
   visibility: 'private' | 'project';
   project: string | null;
@@ -11,10 +10,10 @@ export interface CheckDraft {
 
 /** Retrieval checks and operational history; all ranking remains in Core. */
 export const retrievalApi = {
-  saved: () => get<{ items: SavedQuery[]; checks: number }>('/saved-queries'),
-  create: (body: CheckDraft) => post<{ id: string }>('/saved-queries', body),
-  update: (id: string, body: CheckDraft) => patch<{ ok: boolean }>(`/saved-queries/${encodeURIComponent(id)}`, body),
-  remove: (id: string) => del<void>(`/saved-queries/${encodeURIComponent(id)}`),
+  saved: savedQueriesApi.list,
+  create: savedQueriesApi.create,
+  update: savedQueriesApi.update,
+  remove: savedQueriesApi.remove,
   checks: () => get<ChecksOverview>('/checks'),
   run: (ids?: string[]) => post<CheckRun>(`/checks/run${qs({ ids })}`),
   runDetail: (id: string) => get<CheckRun>(`/checks/runs/${encodeURIComponent(id)}`),
