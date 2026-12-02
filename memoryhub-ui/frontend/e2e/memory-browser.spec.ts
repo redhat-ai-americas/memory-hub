@@ -18,6 +18,21 @@ const rowMenu = async (page: Page, text: string | RegExp) => {
 };
 const bars = (page: Page) => page.getByRole('list', { name: /Memories per/ }).getByRole('listitem');
 
+test('semantic browse sends a relevance-ranked request without changing the text mode default', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?q=gripper');
+  await expect(row(page, 'Gripper torque limit')).toBeVisible();
+  expect(mock.calls.find((call) => call.startsWith('GET /api/memories/browse'))).toContain('mode=text');
+  await page.getByRole('button', { name: 'Search mode' }).click();
+  await page.getByRole('menuitemradio', { name: 'Semantic' }).click();
+  await expect(page).toHaveURL(/mode=semantic/);
+  await expect(page.getByRole('button', { name: 'Sort' })).toContainText('Relevance');
+  expect(mock.calls.filter((call) => call.startsWith('GET /api/memories/browse')).at(-1)).toMatch(/mode=semantic.*sort=relevance/);
+  expectClean(bff, errors);
+});
+
 test('the timeline counts the table’s selection and narrows the table to a period', async ({ page }) => {
   const mock = memoryBrowser('user');
   const bff = await mockBff(page, 'user', undefined, [mock]);

@@ -60,8 +60,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
     page: Number(p.get('page') || 1),
     per: Number(p.get('per') || 20),
   };
-  // The BFF has no relevance ranking for browse (it would sort by last update), so it is not offered.
-  const sort = state.sort && state.sort !== 'relevance' ? state.sort : 'updated';
+  const sort = state.mode === 'semantic' && state.q ? 'relevance' : state.sort || 'updated';
 
   const setParams = (changes: Record<string, string | number | string[] | undefined>, resetPage = true) => {
     const next = new URLSearchParams(p);
@@ -455,6 +454,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 value={state.mode}
                 onChange={(v) => setParams({ mode: v === 'text' ? '' : v })}
                 options={[
+                  { value: 'semantic', label: 'Semantic' },
                   { value: 'text', label: 'Text' },
                   { value: 'metadata', label: 'ID or owner' },
                 ]}
@@ -464,11 +464,13 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 prefix="Sort: "
                 value={sort}
                 onChange={(v) => setParams({ sort: v })}
-                options={[
-                  { value: 'updated', label: 'Last updated' },
-                  { value: 'created', label: 'Created' },
-                  { value: 'weight', label: 'Weight' },
-                ]}
+                options={state.mode === 'semantic' && state.q
+                  ? [{ value: 'relevance', label: 'Relevance' }]
+                  : [
+                    { value: 'updated', label: 'Last updated' },
+                    { value: 'created', label: 'Created' },
+                    { value: 'weight', label: 'Weight' },
+                  ]}
               />
               <Dropdown
                 align="right"
