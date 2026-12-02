@@ -21,7 +21,7 @@ const TABS: Tab[] = ["open", "mine", "decided", "contradictions"];
  * Admin (#667).
  */
 const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
-  const { tenant } = useApp();
+  const { tenant, refreshCounts } = useApp();
   const raw = route.params.get("tab");
   const tab: Tab = TABS.includes(raw as Tab) ? (raw as Tab) : "open";
   const counts = useApi(
@@ -71,7 +71,10 @@ const ReviewQueuePage: React.FC<{ route: HashRoute }> = ({ route }) => {
             key={tab}
             route={route}
             view={tab}
-            onChanged={counts.reload}
+            onChanged={() => {
+              counts.reload();
+              refreshCounts();
+            }}
           />
         )}
       </div>

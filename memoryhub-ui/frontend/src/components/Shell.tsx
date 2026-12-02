@@ -18,7 +18,7 @@ export interface AppState {
   memoryCount: number | null;
   /** True while the tenant has no memories yet (standby mode). */
   standby: boolean;
-  /** Open contradiction reports this admin may resolve (/api/nav-counts review_queue). */
+  /** Open review requests and contradiction reports this reviewer may decide. */
   reviewCount: number;
   refreshCounts: () => void;
 }
