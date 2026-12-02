@@ -42,7 +42,6 @@ from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import (
     create_memory as core_create_memory,
 )
-from memoryhub_core.services.memory import stage_memory_delete
 from memoryhub_core.services.memory import (
     update_memory as core_update_memory,
 )
@@ -55,7 +54,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.authorization import AccessDep
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.deletion import prepare_human_delete
 from src.project_errors import project_errors
 
 router = APIRouter()
@@ -113,11 +111,12 @@ class ReportBody(StrictBody):
 
 
 class BulkBody(StrictBody):
-    action: Literal["quarantine", "restore", "delete", "relate"]
+    action: Literal["quarantine", "restore", "delete", "relate", "weight"]
     ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
     reason: str | None = Field(default=None, max_length=500)
     target_id: uuid.UUID | None = None
     relationship_type: Literal["related_to", "derived_from", "supersedes", "conflicts_with"] | None = None
+    weight: float | None = Field(default=None, ge=0, le=1)
 
 
 class EntityUpdateBody(StrictBody):
@@ -506,10 +505,22 @@ async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: Acce
 
 
 @router.post("/api/memories/bulk")
-async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep):
+async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep, embedding: EmbeddingDep):
     """Apply existing Core transitions only after full-set preflight."""
     if len(set(body.ids)) != len(body.ids):
         raise HTTPException(status_code=422, detail="Duplicate memory IDs")
+    if body.action == "weight":
+        if body.weight is None or body.target_id or body.relationship_type:
+            raise HTTPException(status_code=422, detail="Weight is required without relationship options")
+        try:
+            result = await memory_moderation.bulk_set_weight(db, access, body.ids, body.weight, embedding)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+        return result
+    if body.weight is not None:
+        raise HTTPException(status_code=422, detail="Weight is only accepted for the weight action")
     if body.action == "delete":
         if body.target_id or body.relationship_type:
             raise HTTPException(status_code=422, detail="Unexpected relationship options")
@@ -540,18 +551,21 @@ async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep):
 
 
 async def _bulk_delete(ids: list[uuid.UUID], db: AsyncSession, access: AccessDep) -> dict:
-    """Authorize through Core preflight, then commit one audited transaction."""
-    plan = await prepare_human_delete(db, access, ids)
-    for node in plan.roots:
-        _record_human_audit(db, access, "memory.delete", node.scope, node.owner_id, node.id,
-                            {"deleted_rows": len(plan.nodes), "bulk": True})
+    """Translate Core item errors and commit the audited batch once."""
     try:
-        await stage_memory_delete(plan, db)
+        result = await memory_moderation.bulk_soft_delete(db, access, ids)
+        if not result["done"] and result["errors"]:
+            code = result["errors"][0]["code"]
+            await db.rollback()
+            raise HTTPException(status_code={"not_found": 404, "forbidden": 403, "conflict": 409}[code],
+                                detail="Memory cannot be deleted")
         await db.commit()
+    except HTTPException:
+        raise
     except Exception:
         await db.rollback()
         raise
-    return {"done": [str(node.id) for node in plan.roots], "errors": []}
+    return result
 
 
 async def _bulk_relate(ids: list[uuid.UUID], target_id: uuid.UUID,

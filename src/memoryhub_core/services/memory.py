@@ -502,6 +502,8 @@ async def update_memory(
     s3_adapter: S3StorageAdapter | None = None,
     actor_id: str | None = None,
     driver_id: str | None = None,
+    *,
+    commit: bool = True,
 ) -> MemoryNodeRead:
     """Create a new version of a memory node.
 
@@ -521,6 +523,9 @@ async def update_memory(
     the full content is also uploaded to MinIO; otherwise it remains inline.
     Old chunk children are retired (not deep-copied) since they reflect
     the previous content.
+
+    With ``commit=False`` the version and chunks remain in the caller's
+    transaction. A chunk error then propagates for rollback.
     """
     stmt = select(MemoryNode).where(MemoryNode.id == memory_id)
     result = await session.execute(stmt)
@@ -580,7 +585,7 @@ async def update_memory(
         use_s3 = old_node.storage_type == "s3" and s3_adapter is not None
         embed_text = new_content
 
-    embedding = await embedding_service.embed(embed_text)
+    embedding = await embedding_service.embed(embed_text) if content_changed else old_node.embedding
     stub = generate_stub(
         content=new_content,
         scope=old_node.scope,
@@ -722,7 +727,10 @@ async def update_memory(
         child.is_current = False
         child.expires_at = now + timedelta(days=app_settings.version_retention_days)
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
 
     # Create fresh semantic chunks if the new content is oversized.
     # Uses the same _create_chunk_children helper as create_memory.
@@ -741,8 +749,11 @@ async def update_memory(
                 embedding_service=embedding_service,
                 session=session,
                 now=now,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                raise
             logger.warning(
                 "Failed to create chunks for updated memory %s; "
                 "memory is saved but only prefix is searchable",
