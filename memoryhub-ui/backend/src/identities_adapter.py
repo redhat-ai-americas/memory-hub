@@ -66,8 +66,23 @@ class NewKeyBody(BaseModel):
 
 
 def _key_view(access: Access, client: dict, key: dict) -> dict:
+    """A key as this viewer may see it.
+
+    Last use is the identity's activity, and who issued or revoked a key of a
+    user agent is usually its owner, whose name stays in the auth service
+    (#738). Where the viewer may not see the identity's activity, both are
+    hidden; the viewer's own name is always kept, since it reveals nothing.
+    """
     visible = access.can_see_identity_activity(client["client_id"], client.get("identity_type"))
-    return {**key, "last_used_at": key.get("last_used_at") if visible else None}
+    if visible:
+        return dict(key)
+    me = access.principal.username
+
+    def person(name):
+        return name if name == me else None
+
+    return {**key, "last_used_at": None,
+            "created_by": person(key.get("created_by")), "revoked_by": person(key.get("revoked_by"))}
 
 
 async def _clients(settings: Settings, access: Access) -> list[dict]:
