@@ -74,7 +74,7 @@ const TenantOverview: React.FC = () => {
     data && previous
       ? Math.round(((data.memories.new_7d - previous) / previous) * 100)
       : null;
-  const actors = data?.actor_activity ?? [];
+  const actors = data?.activity_period === period ? data.actor_activity : [];
   const own = actors.filter((a) => a.kind === "self");
   const services = actors.filter((a) => a.kind === "service");
   const actorMax = Math.max(1, ...actors.map((a) => a.writes + a.searches));
