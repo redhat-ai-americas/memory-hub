@@ -32,13 +32,16 @@ def upgrade() -> None:
     op.alter_column("refresh_tokens", "family_id", nullable=False)
     op.alter_column("refresh_tokens", "family_started_at", nullable=False)
     op.create_index("ix_refresh_tokens_family_id", "refresh_tokens", ["family_id"])
-    op.create_index("ix_refresh_tokens_subject", "refresh_tokens", ["tenant_id", "subject"])
+    # Core's OAuth migration already owns ix_refresh_tokens_subject on subject.
+    # Auth needs a tenant-scoped index with a distinct name when both chains
+    # share one PostgreSQL database.
+    op.create_index("ix_auth_refresh_tokens_tenant_subject", "refresh_tokens", ["tenant_id", "subject"])
     op.add_column("auth_sessions", sa.Column("subject_uid", sa.String(255), nullable=True))
 
 
 def downgrade() -> None:
     op.drop_column("auth_sessions", "subject_uid")
-    op.drop_index("ix_refresh_tokens_subject", table_name="refresh_tokens")
+    op.drop_index("ix_auth_refresh_tokens_tenant_subject", table_name="refresh_tokens")
     op.drop_index("ix_refresh_tokens_family_id", table_name="refresh_tokens")
     op.drop_column("refresh_tokens", "subject_uid")
     op.drop_column("refresh_tokens", "family_started_at")
