@@ -16,6 +16,7 @@ import type {
   MyRequest,
   MyRequestKind,
   MyRequestsResponse,
+  ReceivedPromotionInvitation,
   RequestState,
 } from "@/types/requests";
 import { fmtMonthDay } from "@/utils/format";
@@ -37,7 +38,7 @@ const KINDS = Object.keys(REQUEST_KIND) as MyRequestKind[];
  * My requests (#719): everything the viewer submitted — promotions,
  * shared-knowledge submissions, project access and restores (GET
  * /api/me/requests, #748). A person submits and withdraws; a Platform Admin
- * or a project manager decides in the review queue.
+ * decides in the review queue.
  */
 const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
@@ -64,6 +65,10 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     () => (openId ? requestsApi.myRequest(openId) : Promise.resolve(null)),
     [openId],
   );
+  const invitations = useApi<{ items: ReceivedPromotionInvitation[] }>(
+    () => requestsApi.receivedPromotionInvitations(), [], 60000,
+  );
+  const [selectedInvitation, setSelectedInvitation] = useState<ReceivedPromotionInvitation | null>(null);
   const [creating, setCreating] = useState(route.params.get("new") === "1");
   const [withdrawing, setWithdrawing] = useState<MyRequest | null>(null);
 
@@ -94,7 +99,7 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     <>
       <PageHeader
         title="My requests"
-        description="Everything you submitted: promotions, shared-knowledge submissions, project access and restore requests. A Platform Admin or a project manager decides; you follow the status and see the reason."
+        description="Everything you submitted: promotions, shared-knowledge submissions, project access and restore requests. A Platform Admin decides; you follow the status and see the reason."
         actions={
           <button
             type="button"
@@ -149,6 +154,14 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             appears in My activity.
           </div>
         </div>
+        {invitations.data && invitations.data.items.length > 0 && <section className="card" aria-label="Invitations to propose publication">
+          <div className="ch"><h2 data-h="3">Invitations to propose publication</h2></div>
+          <p className="sm muted">An owner invited you to propose publishing one personal memory to a project you belong to. A Platform Admin decides.</p>
+          {invitations.data.items.map(invitation => <div className="row" key={invitation.id}>
+            <span className="sm"><b>{invitation.stub}</b> · from {invitation.owner}</span>
+            <button type="button" className="btn bs" onClick={() => setSelectedInvitation(invitation)}>Propose to a project</button>
+          </div>)}
+        </section>}
         <div className="filters">
           <Seg<MyRequestKind | "">
             label="Request type"
@@ -265,6 +278,10 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
           }}
         />
       )}
+      {selectedInvitation && <NewRequestModal key={selectedInvitation.id} invited initialKind="promotion"
+        initialMemory={{ id: selectedInvitation.memory_id, stub: selectedInvitation.stub, scope: 'user' }}
+        onClose={() => setSelectedInvitation(null)} onCreated={changed}
+        onOpenExisting={id => { setSelectedInvitation(null); setParams({ id, tab: undefined }); }} />}
       {openId && detail.data && !withdrawing && (
         <RequestDetail
           r={detail.data}

@@ -66,7 +66,9 @@ const memoryRequest = (id: string, kind: Kind, memory: string, target: string, p
     ...extra,
   });
 
-export function createRequestsMock(role: Role) {
+export function createRequestsMock(role: Role, invited = false) {
+  const received = invited ? [{ id: 'invite-1', memory_id: otherMemoryId,
+    stub: STUBS[otherMemoryId], content: 'Private planner budget details', owner: 'jlee', created_at: at(0) }] : [];
   const rows: Row[] = [
     memoryRequest(requestIds.openPromotion, 'promotion', memoryId, 'organizational', null, { note: 'Every arm team needs this limit', submitted_at: at(2) }),
     base(requestIds.openAccess, 'project_access', { title: 'Join project orbit-p', project: 'orbit-p', project_role: 'viewer', waiting_for: 'project_owner', to_scope: 'project', to_label: 'orbit-p', submitted_at: at(1) }),
@@ -123,6 +125,7 @@ export function createRequestsMock(role: Role) {
 
   function respond(method: string, path: string, url: URL, raw: unknown): unknown {
     if (role !== 'user') return fail(403, 'Requests are submitted by users');
+    if (path === '/api/me/promotion-invitations/received') return { items: received };
     if (path === '/api/me/requests' && method === 'GET') {
       const state = url.searchParams.get('state');
       return { items: rows.filter((r) => !state || r.state === state), counts: counts() };
@@ -144,14 +147,15 @@ export function createRequestsMock(role: Role) {
 }
 
 /** Every My requests route of the BFF; a fresh stateful mock per page. */
-export default function requestsFixture(role: Role): BffFixture & { log: readonly string[] } {
-  const mock = createRequestsMock(role);
+export default function requestsFixture(role: Role, invited = false): BffFixture & { log: readonly string[] } {
+  const mock = createRequestsMock(role, invited);
   return {
     routes: [
       ['GET', /^\/api\/me\/requests$/],
       ['POST', /^\/api\/me\/requests$/],
       ['GET', /^\/api\/me\/requests\/[^/]+$/],
       ['POST', /^\/api\/me\/requests\/[^/]+\/withdraw$/],
+      ['GET', /^\/api\/me\/promotion-invitations\/received$/],
     ],
     log: mock.log,
     respond: (_role, method, path, url, body) => mock.respond(method, path, url, body),
