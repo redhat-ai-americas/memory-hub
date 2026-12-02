@@ -42,3 +42,12 @@ async def memory_versions(
         return await memory_views.memory_versions(db, access, memory_id, offset=offset, limit=limit)
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail="Memory not found") from None
+
+
+@router.get("/api/memory/{memory_id}/source")
+async def memory_source(memory_id: uuid.UUID, db: DbDep, access: AccessDep):
+    """Return recorded provenance without constructing a second visibility policy."""
+    try:
+        return await memory_views.memory_source(db, access, memory_id)
+    except MemoryNotFoundError:
+        raise HTTPException(status_code=404, detail="Memory not found") from None

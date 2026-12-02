@@ -221,6 +221,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 - Bulk moderation now supports audited weight versioning and reports per-item
   delete or weight failures. Redacted memory details omit the source field (#729).
+- The memory source endpoint returns recorded document, conversation and
+  provenance references through Core memory visibility rules; unavailable
+  references remain empty (#713).
 - My requests endpoints: `GET/POST /api/me/requests`, `GET /api/me/requests/{id}`
   and `POST /api/me/requests/{id}/withdraw` (users only).
 - Review queue endpoints: `GET /api/review`, `GET /api/review/{id}`,
