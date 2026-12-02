@@ -65,6 +65,26 @@ async def role_counts(db: AsyncSession, name: str) -> dict[str, int]:
     return dict(rows)
 
 
+async def project_owners(db: AsyncSession, tenant: str, names: list[str]) -> dict[str, list[str]]:
+    """Current owners for visible projects, batched and tenant constrained."""
+    owners = {name: [] for name in names}
+    if not names:
+        return owners
+    rows = (await db.execute(
+        select(ProjectMembership.project_id, ProjectMembership.user_id)
+        .join(Project, Project.name == ProjectMembership.project_id)
+        .where(
+            Project.tenant_id == tenant,
+            Project.name.in_(names),
+            ProjectMembership.role == "owner",
+        )
+        .order_by(ProjectMembership.project_id, ProjectMembership.user_id)
+    )).all()
+    for name, user_id in rows:
+        owners[name].append(user_id)
+    return owners
+
+
 async def has_memories(db: AsyncSession, tenant: str, name: str) -> bool:
     """Any project memory row at all, deleted or historical versions included."""
     stmt = select(MemoryNode.id).where(
