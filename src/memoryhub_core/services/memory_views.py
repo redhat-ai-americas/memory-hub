@@ -649,3 +649,36 @@ async def memory_detail(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
         "similar": similar,
         "access_count": await read_count(db, seed.id, tenant),
     }
+
+
+async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) -> dict:
+    """Recorded provenance for a memory, with the detail view's visibility rules.
+
+    A source reference is optional: ordinary agent writes have no document or
+    conversation link. The detail projection already redacts metadata and
+    branches for a viewer who may open a removed memory without its content.
+    """
+    detail = await memory_detail(db, access, memory_id)
+    memory = detail["memory"]
+    metadata = memory["metadata"] or {}
+    extraction = metadata.get("extraction_source")
+    if not isinstance(extraction, dict):
+        extraction = {}
+
+    def reference(value: object) -> str | None:
+        return value if isinstance(value, str) and value else None
+
+    return {
+        "source": memory["source"],
+        "upstream_trust_level": memory["upstream_trust_level"],
+        "actor_id": memory["actor_id"],
+        "created_at": memory["created_at"],
+        "document_id": reference(metadata.get("document_id")),
+        "conversation_id": reference(metadata.get("conversation_id")) or reference(extraction.get("thread_id")),
+        "extraction_run_id": reference(metadata.get("extraction_run_id")),
+        "provenance": [
+            {"id": branch["id"], "content": branch["content"], "created_at": branch["created_at"]}
+            for branch in detail["branches"]
+            if branch["branch_type"] == "provenance" and not branch["redacted"]
+        ],
+    }
