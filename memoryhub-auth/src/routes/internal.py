@@ -10,6 +10,7 @@ from src.database import get_session
 from src.queries import active_client_for_key
 from src.routes.token import _require_responsible_person
 from src.schemas import ValidateApiKeyRequest, ValidateApiKeyResponse
+from src.tenant_policy import client_policy
 
 log = logging.getLogger("memoryhub-auth.routes.internal")
 
@@ -40,6 +41,8 @@ async def validate_api_key(
     client, key = found
     # Both OAuth tokens and MCP API keys must recheck the human responsible
     # for a personal agent before a new session can be established.
+    if not (await client_policy(session, client.tenant_id)).allows_keys():
+        raise HTTPException(status_code=401, detail="Invalid API key")
     await _require_responsible_person(client, session)
     if key is not None:
         key.last_used_at = now

@@ -142,7 +142,7 @@ class TestCreateClient:
             "client_name": "Service Agent",
             "identity_type": "service",
             "tenant_id": "tenant-2",
-            "default_scopes": ["memory:read", "memory:write:user"],
+            "default_scopes": ["memory:read:organizational"],
         }
         resp = await client.post(
             "/admin/clients", json=body, headers=ADMIN_HEADERS
@@ -150,7 +150,7 @@ class TestCreateClient:
         assert resp.status_code == 201, resp.text
         data = resp.json()
         assert data["identity_type"] == "service"
-        assert data["default_scopes"] == ["memory:read", "memory:write:user"]
+        assert data["default_scopes"] == ["memory:read:organizational"]
 
     async def test_duplicate_client_id_returns_409(self, client, sample_client):
         body = {
@@ -232,7 +232,7 @@ class TestUpdateClient:
         assert data["active"] is False
 
     async def test_change_scopes(self, client, sample_client):
-        new_scopes = ["memory:read", "memory:write:user", "memory:admin"]
+        new_scopes = ["memory:read", "memory:write:user", "memory:read:project"]
         resp = await client.patch(
             "/admin/clients/test-agent",
             json={"default_scopes": new_scopes},
@@ -240,6 +240,13 @@ class TestUpdateClient:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["default_scopes"] == new_scopes
+
+    async def test_cannot_grant_unassignable_scope(self, client, sample_client):
+        resp = await client.patch(
+            "/admin/clients/test-agent", json={"default_scopes": ["memory:admin"]},
+            headers=ADMIN_HEADERS,
+        )
+        assert resp.status_code == 422
 
     async def test_update_preserves_unchanged_fields(self, client, sample_client):
         resp = await client.patch(

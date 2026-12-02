@@ -262,6 +262,9 @@ Not yet published.
   methods; audit activity is bounded by the tenant retention window (#734).
 - OAuth 2.1 authorization server with PKCE, JWT issuance, LibreChat-compatible
   metadata endpoints.
+- Tenant client policy now governs credential methods, key lifetimes and
+  assignable scopes. Trusted external issuers require pinned public keys and a
+  signed proof before token exchange; issuer changes are audited (#727).
 - Clients record their last use (token issue and API-key use) and admin
   responses carry the owner binding. Stand-alone API keys per client
   (`api_keys`, migration 003): issue, list, revoke, optional expiry and last

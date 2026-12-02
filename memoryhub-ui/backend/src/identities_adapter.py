@@ -68,7 +68,69 @@ class NewKeyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     label: str = Field(min_length=1, max_length=255)
-    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class NewIssuerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str = Field(min_length=1, max_length=2048, pattern=r"^https://")
+    audience: str = Field(min_length=1, max_length=255)
+    jwks: dict
+
+
+class VerifyIssuerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    proof_token: str = Field(min_length=1)
+
+
+def _require_issuer_admin(access: Access) -> None:
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only platform admins manage trusted issuers")
+
+
+@router.get("/api/clients/policy")
+async def client_policy_view(settings: SettingsDep, access: AccessDep):
+    response = await auth_proxy._admin_request(settings, "GET", "/admin/client-policy",
+                                               tenant_id=access.principal.tenant_id)
+    return {**response.json(), **auth_proxy._client_capabilities(access)}
+
+
+@router.get("/api/clients/issuers")
+async def issuer_list(settings: SettingsDep, access: AccessDep):
+    _require_issuer_admin(access)
+    response = await auth_proxy._admin_request(settings, "GET", "/admin/issuers",
+                                               tenant_id=access.principal.tenant_id)
+    return {"items": response.json()}
+
+
+@router.post("/api/clients/issuers", status_code=201)
+async def issuer_create(body: NewIssuerBody, settings: SettingsDep, access: AccessDep):
+    _require_issuer_admin(access)
+    response = await auth_proxy._admin_request(settings, "POST", "/admin/issuers",
+        json_body={**body.model_dump(), "tenant_id": access.principal.tenant_id,
+                   "actor_id": access.principal.username})
+    return response.json()
+
+
+@router.post("/api/clients/issuers/{issuer_id}/verify")
+async def issuer_verify(issuer_id: str, body: VerifyIssuerBody, settings: SettingsDep, access: AccessDep):
+    _require_issuer_admin(access)
+    response = await auth_proxy._admin_request(settings, "POST",
+        f"/admin/issuers/{quote(issuer_id, safe='')}/verify",
+        json_body={"tenant_id": access.principal.tenant_id, "actor_id": access.principal.username,
+                   "proof_token": body.proof_token})
+    return response.json()
+
+
+@router.post("/api/clients/issuers/{issuer_id}/disable")
+async def issuer_disable(issuer_id: str, settings: SettingsDep, access: AccessDep):
+    _require_issuer_admin(access)
+    response = await auth_proxy._admin_request(settings, "POST",
+        f"/admin/issuers/{quote(issuer_id, safe='')}/disable",
+        json_body={"tenant_id": access.principal.tenant_id, "actor_id": access.principal.username})
+    return response.json()
 
 
 async def _known_people(db: AsyncSession, settings: Settings, tenant_id: str) -> set[str]:
