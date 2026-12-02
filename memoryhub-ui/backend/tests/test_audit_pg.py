@@ -86,6 +86,7 @@ async def test_access_log_is_for_the_author_and_project_admins(env):
     assert (await http.get(f"/api/memory/{note.id}/usage")).status_code == 200
     act_as("admin", "admin")
     assert (await http.get(f"/api/memory/{note.id}/access-log")).status_code == 403
+    assert (await http.get(f"/api/memory/{note.id}/usage")).status_code == 403
     act_as("dana")
     assert (await http.get(f"/api/memory/{note.id}/access-log")).status_code == 404
     assert (await http.get(f"/api/memory/{note.id}/usage")).status_code == 404

@@ -89,6 +89,8 @@ async def memory_access_log(memory_id: uuid.UUID, db: DbDep, access: AccessDep, 
 @router.get("/api/memory/{memory_id}/usage")
 async def memory_usage(memory_id: uuid.UUID, db: DbDep, access: AccessDep, days: Days = 30):
     node = await _readable_memory(db, access, memory_id)
+    if not access.sees_individual_activity:
+        raise HTTPException(status_code=403, detail="Individual memory usage is not shown to administrators")
     tenant = access.principal.tenant_id
     ids = await audit_queries.version_ids(db, node.id, tenant)
     usage = await audit_queries.memory_usage(db, ids, tenant, days)
