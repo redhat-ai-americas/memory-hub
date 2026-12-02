@@ -20,6 +20,7 @@ import { Hub, useApp } from '@/components/Shell';
 import { Empty, ErrorState, Icon, Pager, Sk, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, type HashRoute } from '@/hooks/useHashRoute';
+import { Checks, Jobs } from '@/pages/RetrievalOps';
 import type { AuditEvent, AuditResponse, MyReads } from '@/types';
 import { errorMessage, fmtInt, fmtMonthDay, fmtTime } from '@/utils/format';
 
@@ -38,6 +39,7 @@ const EXPORT_PAGES = 25;
 const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const filters = readAuditFilters(route.params, DEFAULT_DAYS);
+  const jobDays = filters.days === 1 || filters.days === 30 ? filters.days : 7;
   const types = useAuditCatalogue();
   const reads = useApi<MyReads>(() => auditApi.myReads(90, 'others'), []);
 
@@ -59,8 +61,8 @@ const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
   const views: { value: View; label: string; render: () => React.ReactNode }[] = [
     { value: 'log', label: 'Activity log', render: () => <ActivityLog route={route} /> },
     { value: 'reads', label: 'Who read my memories', render: () => <WhoRead route={route} /> },
-    { value: 'jobs', label: 'Background jobs', render: () => <RelatedActivity title="Background jobs" /> },
-    { value: 'checks', label: 'Retrieval checks', render: () => <RelatedActivity title="Retrieval checks" /> },
+    { value: 'jobs', label: 'Background jobs', render: () => <div className="body retrieval-ops"><Jobs days={jobDays} /></div> },
+    { value: 'checks', label: 'Retrieval checks', render: () => <div className="body retrieval-ops"><Checks /></div> },
     { value: 'incidents', label: 'Incident notices', render: () => <IncidentNotices reads={reads.data} error={reads.error} loading={reads.loading} reload={reads.reload} /> },
   ];
   return (
@@ -78,13 +80,6 @@ const MyActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
     />
   );
 };
-
-/** Retrieval operations have one owner; the integrated view needs its route and backend. */
-const RelatedActivity: React.FC<{ title: string }> = ({ title }) => <div className="body">
-  <section className="card"><h2 data-h="3">{title}</h2>
-    <p className="sm muted">These records are maintained by Retrieval health &amp; operations. They will appear here when that screen is integrated.</p>
-  </section>
-</div>;
 
 const IncidentNotices: React.FC<{ reads: MyReads | null; error: Error | null; loading: boolean; reload: () => void }> = ({ reads, error, loading, reload }) => {
   const events = (reads?.events ?? []).filter((event) => event.break_glass);

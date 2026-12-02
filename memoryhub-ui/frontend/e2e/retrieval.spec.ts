@@ -2,6 +2,18 @@ import { expect, test } from '@playwright/test';
 import { mockBff } from './fixtures';
 import { createRetrievalMock } from './retrieval.fixtures';
 
+test('My activity shows the same private jobs and checks as retrieval operations', async ({ page }) => {
+  const fixture = createRetrievalMock('user');
+  const bff = await mockBff(page, 'user', undefined, [fixture]);
+  await page.goto('/#/audit?view=jobs');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('My activity');
+  await expect(page.getByRole('tab', { name: 'Background jobs' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Background jobs' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Retrieval checks' }).click();
+  await expect(page.getByText('Beacon ranking')).toBeVisible();
+  expect(bff.unknown).toEqual([]);
+});
+
 test('a person runs a check, compares history and sees a missing expected memory', async ({ page }) => {
   const fixture = createRetrievalMock('user');
   const bff = await mockBff(page, 'user', undefined, [fixture]);
