@@ -92,6 +92,20 @@ export interface NotificationsRead {
   unread: number;
 }
 
+/** Owner-controlled grants; each invitation names one recipient and one private memory. */
+export interface PromotionInvitation {
+  id: string;
+  memory_id: string;
+  memory_stub: string;
+  recipient: string;
+  created_at: string;
+}
+
+export interface PromotionSharing {
+  enabled: boolean;
+  invitations: PromotionInvitation[];
+}
+
 export interface OnboardingStep {
   id: string;
   title: string;
