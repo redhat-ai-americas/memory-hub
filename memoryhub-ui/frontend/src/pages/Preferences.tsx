@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { preferencesApi } from '@/api/preferences';
-import { PageHeader, ROLE_LABEL } from '@/components/Shell';
+import { PageHeader, ROLE_LABEL, useApp } from '@/components/Shell';
 import { ErrorState, SkLines, Switch, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash } from '@/hooks/useHashRoute';
@@ -16,6 +16,7 @@ import { errorMessage, fmtInt } from '@/utils/format';
  */
 const Preferences: React.FC = () => {
   const toast = useToast();
+  const { me } = useApp();
   const { data, error, loading, reload, setData } = useApi<MyPrefsResponse>(() => preferencesApi.myPrefs(), []);
   const [p, setP] = useState<MyPrefs | null>(null);
   const [busy, setBusy] = useState(false);
@@ -126,6 +127,11 @@ const Preferences: React.FC = () => {
                     </span>
                     <Switch on={p.dreaming.enabled} onChange={(on) => setP({ ...p, dreaming: { enabled: on } })} label="Turn my agents' conversations into memories" />
                   </div>
+                  {me?.labs && <div className="row">
+                    <span><b className="sm">Suggest fading a memory after</b>
+                      <span className="hint" style={{ display: 'block' }}>This reference setting is available when the Dreaming worker enforces a per-person fade period.</span></span>
+                    <input className="in auto" aria-label="Dreaming fade days" type="number" value={30} disabled style={{ width: 90 }} />
+                  </div>}
                 </section>
 
                 <section className="card" aria-labelledby="pv-h">
@@ -133,11 +139,20 @@ const Preferences: React.FC = () => {
                     Privacy
                   </h2>
                   <div className="row">
+                    <span><b className="sm">Let others propose promoting my memories</b>
+                      <span className="hint" style={{ display: 'block' }}>This control becomes available when promotion requests enforce a person's choice.</span></span>
+                    <Switch on={false} disabled label="Let others propose promoting my memories" />
+                  </div>
+                  <div className="row">
+                    <span><b className="sm">Show me in team pickers</b>
+                      <span className="hint" style={{ display: 'block' }}>This control becomes available when project and team directories enforce a person's choice.</span></span>
+                    <Switch on={false} disabled label="Show me in team pickers" />
+                  </div>
+                  <div className="row">
                     <span>
                       <b className="sm">Admin access to my personal memories</b>
                       <span className="hint" style={{ display: 'block' }}>
-                        Platform admins see counts, scopes and activity of your personal memories, never what they say. An incident action on one of them is recorded,
-                        and you are notified.
+                        Platform admins cannot inspect your personal memories or your individual activity. Any authorized incident access is recorded and appears in your read history.
                       </span>
                     </span>
                     <span className="lbl g">Always off</span>
