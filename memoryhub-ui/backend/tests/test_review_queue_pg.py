@@ -116,6 +116,7 @@ async def test_a_project_admin_decides_publishing_into_their_project(req):
         act_as(who, role)
         body = (await http.get("/api/review")).json()
         assert body["items"] == [] and body["counts"]["promotion"] == 0, who
+        assert (await http.get("/api/nav-counts")).json()["review_queue"] == 0, who
         assert (await http.get(f"/api/review/{made['id']}")).status_code == 404
         assert (await http.post(f"/api/review/{made['id']}/decision", json={"decision": "approve"})).status_code == 404
 
