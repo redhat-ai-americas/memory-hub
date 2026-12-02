@@ -31,7 +31,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from memoryhub_core.exceptions import IdentityConflictError, IdentityForbiddenError
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries.human_identity import active_usernames
+from memoryhub_core.queries import identity_roles as role_queries
 from memoryhub_core.services import identities as identity_service
+from memoryhub_core.services import identity_roles as role_service
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,6 +48,7 @@ log = logging.getLogger(__name__)
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 Status = Literal["new", "active", "stale", "revoked"]
+RoleName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_.:-]*$")]
 
 
 class OwnerBody(BaseModel):
@@ -139,6 +142,51 @@ async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, acce
     if access.can_see_identity_activity(client_id, client.get("identity_type")):
         activity = await identity_queries.identity_activity(db, access.principal.tenant_id, client_id)
     return {**view, "activity_24h": activity}
+
+
+@router.get("/api/roles")
+async def list_role_scopes(db: DbDep, access: AccessDep):
+    """Named memory roles known in this tenant; these are not dashboard admin roles."""
+    return {"items": await role_queries.role_names(db, access.principal.tenant_id)}
+
+
+@router.get("/api/identities/{client_id}/roles")
+async def identity_roles(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
+    await _client(settings, access, client_id)
+    return {"items": await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)}
+
+
+@router.put("/api/identities/{client_id}/roles/{role}")
+async def assign_identity_role(client_id: str, role: RoleName, db: DbDep, settings: SettingsDep, access: AccessDep):
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only platform admins manage agent role grants")
+    client = await _client(settings, access, client_id)
+    try:
+        changed = await role_service.assign(db, access, client_id=client_id, role=role, owner=client.get("owner"))
+        await db.commit()
+    except role_service.RoleGrantConflictError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
+    items = await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)
+    return {"changed": changed, "items": items}
+
+
+@router.delete("/api/identities/{client_id}/roles/{role}")
+async def revoke_identity_role(client_id: str, role: RoleName, db: DbDep, settings: SettingsDep, access: AccessDep):
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only platform admins manage agent role grants")
+    client = await _client(settings, access, client_id)
+    try:
+        changed = await role_service.revoke(db, access, client_id=client_id, role=role, owner=client.get("owner"))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    items = await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)
+    return {"changed": changed, "items": items}
 
 
 @router.put("/api/identities/{client_id}/owner")

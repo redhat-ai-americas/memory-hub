@@ -26,8 +26,10 @@ from memoryhub_core.exceptions import IdentityConflictError
 from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.human_identity import HumanIdentity
+from memoryhub_core.models.role import RoleAssignment
 from memoryhub_core.queries.identities import load_human_grants
 from memoryhub_core.services import identities as identity_service
+from memoryhub_core.services import identity_roles as role_service
 from sqlalchemy import delete, select, text
 
 from src.config import get_settings
@@ -158,6 +160,48 @@ async def _audit(env, actor, event_type, decision="allowed"):
         db.add(AuditLog(event_type=event_type, actor_id=actor, driver_id=actor, scope="project", owner_id="alice",
                         decision=decision, tenant_id=TENANT, timestamp=datetime.now(UTC) - timedelta(minutes=5)))
         await db.commit()
+
+
+async def test_agent_role_grants_are_tenant_scoped_audited_and_admin_only(auth):
+    http, act_as = auth["http"], auth["act_as"]
+    async with auth["sessions"]() as db:
+        await db.execute(delete(RoleAssignment).where(RoleAssignment.tenant_id == TENANT,
+            RoleAssignment.user_id == "alice-agent"))
+        await db.execute(delete(RoleAssignment).where(RoleAssignment.tenant_id == "another-tenant",
+            RoleAssignment.user_id == "alice-agent", RoleAssignment.role_name == "secret"))
+        db.add(RoleAssignment(tenant_id="another-tenant", user_id="alice-agent", role_name="secret",
+                              assigned_by="other-admin"))
+        await db.commit()
+    act_as("admin", "admin")
+    added = await http.put("/api/identities/alice-agent/roles/researcher")
+    assert added.status_code == 200, added.text
+    assert added.json() == {"changed": True, "items": ["researcher"]}
+    assert (await http.put("/api/identities/alice-agent/roles/researcher")).json()["changed"] is False
+    assert "secret" not in (await http.get("/api/roles")).json()["items"]
+    act_as("alice")
+    assert (await http.get("/api/identities/alice-agent/roles")).json()["items"] == ["researcher"]
+    assert (await http.put("/api/identities/alice-agent/roles/other")).status_code == 403
+    assert (await http.get("/api/identities/svc-bot/roles")).status_code == 404
+    act_as("admin", "admin")
+    removed = await http.delete("/api/identities/alice-agent/roles/researcher")
+    assert removed.status_code == 200 and removed.json() == {"changed": True, "items": []}
+    assert [e.event_type for e in await _events(auth, "identity.role_assigned", "identity.role_revoked")] == [
+        "identity.role_assigned", "identity.role_revoked"]
+
+
+async def test_failed_role_audit_rolls_back_the_grant(auth, monkeypatch):
+    def broken_audit(session, **kwargs):
+        session.add(AuditLog(event_type=None, actor_id="admin", driver_id="admin", scope="identity",
+                             owner_id="admin", decision="allowed", tenant_id=TENANT))
+
+    monkeypatch.setattr(role_service, "stage_event", broken_audit)
+    async with auth["sessions"]() as db:
+        with pytest.raises(Exception):
+            await role_service.assign(db, ADMIN, client_id="svc-bot", role="audit_failure", owner="admin")
+            await db.commit()
+        await db.rollback()
+    async with auth["sessions"]() as db:
+        assert await role_service.queries.grant_row(db, TENANT, "svc-bot", "audit_failure") is None
 
 
 async def test_admin_identity_list_exposes_only_the_approved_directory_metadata(auth):
