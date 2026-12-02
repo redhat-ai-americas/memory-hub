@@ -1,7 +1,11 @@
 import type { BffFixture, Role } from './fixtures';
 
 export default (role: Role): BffFixture => ({
-  routes: [['GET', /^\/api\/overview$/], ['GET', /^\/api\/operations\/component-health$/]],
+  routes: [
+    ['GET', /^\/api\/overview$/], ['GET', /^\/api\/operations\/component-health$/],
+    ['GET', /^\/api\/me\/requests$/], ['GET', /^\/api\/review$/],
+    ['GET', /^\/api\/admin\/quota-usage$/], ['GET', /^\/api\/search\/health$/],
+  ],
   respond: (_viewer, _method, path, url) => {
     if (path === '/api/operations/component-health') return { items: [
       { key: 'database', name: 'Dashboard database', status: 'healthy', detail: null, latency_ms: 2 },
@@ -11,6 +15,10 @@ export default (role: Role): BffFixture => ({
       { key: 'reranker', name: 'Reranker', status: 'not_configured', detail: null, latency_ms: null },
       { key: 'jobs', name: 'Background jobs', status: 'idle', detail: 'No visible jobs', latency_ms: null },
     ] };
+    if (path === '/api/me/requests') return { counts: { open: 2, decided: 1, withdrawn: 0 }, items: [] };
+    if (path === '/api/review') return { counts: { promotion: 1, project_access: 2, contradiction: 1 }, items: [], total: 4 };
+    if (path === '/api/admin/quota-usage') return { used: 12, limit: 20, remaining: 8 };
+    if (path === '/api/search/health') return { runs: 3, avg: { tokens: 420 } };
     const days = Number(url.searchParams.get('days') ?? 7);
     return {
       range_days: days, visibility: role === 'admin' ? 'service_and_self' : 'own',
