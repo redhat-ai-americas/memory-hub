@@ -54,6 +54,7 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
   const teams = useApi(() => teamsApi.list(false), []);
   const campaigns = useApi(() => projectsApi.campaigns(), []);
   const [modal, setModal] = useState<null | 'project' | 'team'>(null);
+  const [campaignEditor, setCampaignEditor] = useState<CampaignRow | null | undefined>();
   const [token, setToken] = useState(0);
   const all = projects.data?.items ?? [];
   const rows = all.filter((p) => (kind === 'archived' ? p.archived : !p.archived));
@@ -81,6 +82,11 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
         description="Create projects and teams; in projects you manage, set quotas, policies and roles, archive and delete, and link campaigns and teams. Managing a project does not let you read its memory — that follows membership."
         actions={
           <>
+            {kind === 'campaigns' && (
+              <button type="button" className="btn bs" onClick={() => setCampaignEditor(null)}>
+                Create campaign
+              </button>
+            )}
             {teams.data?.can_create && (
               <button type="button" className="btn bs" onClick={() => setModal('team')}>
                 Create team
@@ -195,7 +201,7 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
             )}
           </div>
         ) : (
-          <CampaignsList state={campaigns} rows={campaignRows} />
+          <CampaignsList state={campaigns} rows={campaignRows} onEdit={setCampaignEditor} />
         )}
       </div>
       {modal === 'project' && (
@@ -217,11 +223,22 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
           }}
         />
       )}
+      {campaignEditor !== undefined && (
+        <CampaignForm
+          campaign={campaignEditor}
+          onClose={() => setCampaignEditor(undefined)}
+          onSaved={() => { campaigns.reload(); toast('Campaign saved.'); }}
+        />
+      )}
     </>
   );
 };
 
-const CampaignsList: React.FC<{ state: { loading: boolean; error: Error | null; data: unknown; reload: () => void }; rows: CampaignRow[] }> = ({ state, rows }) => (
+const CampaignsList: React.FC<{
+  state: { loading: boolean; error: Error | null; data: unknown; reload: () => void };
+  rows: CampaignRow[];
+  onEdit: (campaign: CampaignRow) => void;
+}> = ({ state, rows, onEdit }) => (
   <section className="card" style={{ padding: '6px 14px 4px' }}>
     {state.error && !state.data ? (
       <ErrorState error={state.error} onRetry={state.reload} />
@@ -237,6 +254,7 @@ const CampaignsList: React.FC<{ state: { loading: boolean; error: Error | null; 
             <th>Status</th>
             <th>Default lifetime</th>
             <th>Enrolled projects</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -255,14 +273,55 @@ const CampaignsList: React.FC<{ state: { loading: boolean; error: Error | null; 
                   {c.projects.length ? c.projects.map((p) => <a key={p} className="lbl s-project link-plain" href={buildHash('/projects', { project: p })}>{p}</a>) : <span className="sm muted">None</span>}
                 </div>
               </td>
+              <td>{c.status === 'active' && <button type="button" className="btn bg sm" onClick={() => onEdit(c)}>Edit</button>}</td>
             </tr>
           ))}
         </tbody>
       </table>
     )}
-    <p className="hint" style={{ margin: '10px 0' }}>Enroll a project from its own panel. Creating campaigns is not part of the dashboard yet.</p>
+    <p className="hint" style={{ margin: '10px 0' }}>Enroll a project from its own panel. Completing or archiving a campaign stops new enrollments.</p>
   </section>
 );
+
+const CampaignForm: React.FC<{
+  campaign: CampaignRow | null;
+  onClose: () => void;
+  onSaved: () => void;
+}> = ({ campaign, onClose, onSaved }) => {
+  const [name, setName] = useState(campaign?.name ?? '');
+  const [description, setDescription] = useState(campaign?.description ?? '');
+  const [ttl, setTtl] = useState(campaign?.default_ttl_days?.toString() ?? '');
+  const [status, setStatus] = useState<'active' | 'completed' | 'archived'>('active');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const values = { description: description.trim() || null, default_ttl_days: ttl ? Number(ttl) : null };
+      if (campaign) await projectsApi.updateCampaign(campaign.id, { ...values, status });
+      else await projectsApi.createCampaign({ name: name.trim(), ...values });
+      onSaved();
+      onClose();
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setBusy(false); }
+  };
+  return <Modal title={campaign ? `Edit ${campaign.name}` : 'Create campaign'} onClose={onClose}>
+    <form onSubmit={save} style={{ display: 'grid', gap: 14 }}>
+      {!campaign && <label className="f">Name<input className="in" required maxLength={255} value={name} onChange={(event) => setName(event.target.value)} /></label>}
+      <label className="f">Description<input className="in" maxLength={4000} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+      <label className="f">Default lifetime in days<input className="in" type="number" min={1} max={3650} value={ttl} onChange={(event) => setTtl(event.target.value)} placeholder="No default" /></label>
+      {campaign && <label className="f">Status<select className="in" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+        <option value="active">Active</option><option value="completed">Completed</option><option value="archived">Archived</option>
+      </select></label>}
+      {campaign && status !== 'active' && <p className="hint">This change cannot be reversed from the dashboard.</p>}
+      {error && <div className="alert err-a">{error}</div>}
+      <div className="modal-actions"><button className="btn bp" type="submit" disabled={busy}>{campaign ? 'Save campaign' : 'Create campaign'}</button>
+        <button className="btn bg" type="button" onClick={onClose}>Cancel</button></div>
+    </form>
+  </Modal>;
+};
 
 /** One project for an admin: stats, members and roles, settings, lifecycle, campaigns and teams. */
 const ProjectPanel: React.FC<{ name: string; teams: { id: string; name: string }[]; onChanged?: () => void; onDeleted?: () => void }> = ({ name, teams, onChanged, onDeleted }) => {
