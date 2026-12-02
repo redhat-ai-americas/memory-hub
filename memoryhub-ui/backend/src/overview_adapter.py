@@ -46,6 +46,8 @@ async def overview(db: DbDep, access: AccessDep, days: Annotated[int, Query(ge=1
                    "actor_id": e.actor_id, "scope": e.scope, "memory_id": str(e.memory_id) if e.memory_id else None,
                    "decision": e.decision} for e in page["items"]]
         service_identities = len(await admin_audit.actors(db, access))
+    else:
+        recent = await overview_queries.personal_recent(db, access, retention_days=retention)
     return {
         "range_days": days,
         "visibility": "own" if access.principal.role == "user" else "service_and_self",
@@ -60,5 +62,6 @@ async def overview(db: DbDep, access: AccessDep, days: Annotated[int, Query(ge=1
         "actor_activity": actors,
         "recent": recent,
         "service_identities": service_identities,
+        "my_agents": len(access.agents) if not is_admin else None,
         "policy_blocks_7d": blocked,
     }

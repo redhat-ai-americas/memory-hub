@@ -34,6 +34,24 @@ async def test_person_overview_excludes_other_people_and_tenants(env):
     assert data["agent_usage"] is not None
 
 
+async def test_person_recent_activity_links_only_readable_memories(audit_env):
+    visible = await audit_env["seed"]("Shared project note")
+    hidden = await audit_env["seed"]("Another person's private note", scope="user", owner="dana",
+                                     actor="dana-agent")
+    await audit_env["audit"]("memory.read", "alice-agent", visible.id, minutes_ago=1)
+    await audit_env["audit"]("memory.read", "alice-agent", hidden.id)
+    audit_env["act_as"]("alice")
+
+    response = await audit_env["http"].get("/api/overview")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["my_agents"] >= 1
+    recent = [row for row in data["recent"] if row["event_type"] == "memory.read"]
+    assert len(recent) == 2
+    assert recent[0]["memory_id"] is None
+    assert recent[1]["memory_id"] == str(visible.id)
+
+
 async def test_admin_overview_counts_service_activity_but_no_human_activity(audit_env):
     audit_env["act_as"]("admin", "admin")
     async with audit_env["sessions"]() as db:
