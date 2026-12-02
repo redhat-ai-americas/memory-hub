@@ -1,10 +1,10 @@
 # ruff: noqa: F811 - the shared fixtures are imported from test_admin_privacy_pg
-"""Review queue (C2, second part) against a real PostgreSQL database.
+"""Review queue against a real PostgreSQL database.
 
 Covers who sees and decides each request (and that the SQL filter and the
 Python rule agree), redaction of personal memories in an Admin's queue,
 delegation of each approved change to the service that owns it,
-the lifecycle contract C7 will fill, assignment, two reviewers deciding at
+the lifecycle contract, assignment, two reviewers deciding at
 once, and that a failed audit write rolls back both the decision and the
 change.
 
@@ -55,6 +55,15 @@ ADMIN = Access(principal=Principal("admin", "admin", TENANT), **MODERATOR)
 ADMIN2 = Access(principal=Principal("admin2", "admin", TENANT), **MODERATOR)
 PUBLISHER = Access(principal=Principal("publisher", "admin", TENANT), **MODERATOR,
                    admin_write_scopes={"organizational"})
+
+
+@pytest.fixture(autouse=True)
+async def live_reviewers(req):
+    """Review grants and project memberships must describe the same live role."""
+    async with req["sessions"]() as db:
+        for name in ("admin", "admin2"):
+            db.add(ProjectMembership(project_id="atlas-p", user_id=name, role="admin", joined_by="bob"))
+        await db.commit()
 
 
 async def _rows(env, model, *where):
