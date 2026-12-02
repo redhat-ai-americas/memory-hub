@@ -35,6 +35,9 @@ from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - sh
 async def req(env):
     async with env["sessions"]() as db:
         await db.execute(text("delete from review_requests where tenant_id = :t"), {"t": TENANT})
+        # audit_log is append-only under forced RLS: DELETE silently removes no rows.
+        # The integration database is dedicated to this suite, so reset it explicitly.
+        await db.execute(text("truncate audit_log"))
         await db.execute(text("delete from project_memberships where project_id in ('borealis-p', 'vault-p')"))
         await db.execute(text("delete from projects where name in ('borealis-p', 'vault-p')"))
         db.add(Project(name="borealis-p", tenant_id=TENANT, created_by="bob"))
@@ -160,7 +163,7 @@ async def test_restore_requests_are_for_your_own_quarantined_or_deleted_memories
 async def test_withdraw_is_final_and_frees_the_same_ask(req):
     http, act_as = req["http"], req["act_as"]
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
-    ask = {"kind": "shared_knowledge", "memory_id": str(personal.id), "target_scope": "organizational"}
+    ask = {"kind": "shared_knowledge", "memory_id": str(personal.id), "target_scope": "project", "project": "atlas-p"}
     first = (await _submit(http, **ask)).json()
     act_as("carol")
     assert (await http.post(f"/api/me/requests/{first['id']}/withdraw")).status_code == 404
@@ -181,7 +184,8 @@ async def test_withdraw_is_final_and_frees_the_same_ask(req):
 async def test_decided_is_final_and_never_by_the_requester(req):
     http = req["http"]
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
-    made = (await _submit(http, kind="promotion", memory_id=str(personal.id), target_scope="organizational")).json()
+    made = (await _submit(http, kind="promotion", memory_id=str(personal.id),
+                          target_scope="project", project="atlas-p")).json()
     request_id = uuid.UUID(made["id"])
     async with req["sessions"]() as db:
         with pytest.raises(RequestSelfDecisionError):
@@ -203,14 +207,14 @@ async def test_decided_is_final_and_never_by_the_requester(req):
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="bob",
                                                outcome="approved")
     decided = (await _rows(req, AuditLog, event_type="request.decided"))[0]
-    # The requester sees others' decisions on their requests (C1 activity: owner_id).
+    # The requester sees others' decisions on their requests through owner_id.
     assert (decided.actor_id, decided.owner_id, decided.event_metadata["outcome"]) == ("bob", "alice", "rejected")
 
 
 async def test_a_decision_and_a_withdrawal_racing_end_in_one_final_state(req):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
     made = (await _submit(req["http"], kind="promotion", memory_id=str(personal.id),
-                          target_scope="organizational")).json()
+                          target_scope="project", project="atlas-p")).json()
     request_id = uuid.UUID(made["id"])
     alice = _access("alice", agents={"alice-agent"}, human_projects={"atlas-p"})
     decided_locked = asyncio.Event()
@@ -247,7 +251,7 @@ async def test_two_identical_submissions_at_once_leave_one_open_request(req):
         async with req["sessions"]() as db:
             try:
                 await request_service.create_request(db, alice, kind="promotion", memory_id=personal.id,
-                                                     target_scope="organizational")
+                                                     target_scope="project", project="atlas-p")
                 await db.commit()
                 return "created"
             except request_service.DuplicateRequestError:
@@ -261,7 +265,7 @@ async def test_two_identical_submissions_at_once_leave_one_open_request(req):
 async def test_a_failed_audit_write_rolls_the_change_back(req, monkeypatch):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
     made = (await _submit(req["http"], kind="promotion", memory_id=str(personal.id),
-                          target_scope="organizational")).json()
+                          target_scope="project", project="atlas-p")).json()
     request_id = uuid.UUID(made["id"])
 
     def broken_audit(session, *, actor_id, tenant_id, event_type, scope, owner_id, memory_id=None, metadata=None):
