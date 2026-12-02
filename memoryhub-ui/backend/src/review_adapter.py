@@ -145,6 +145,7 @@ async def review_queue_list(
         "items": [_item(access, r, nodes.get(r.memory_id)) for r in rows],
         "contradictions": [_contradiction(r) for r in contradictions],
         "total": total, "page": page, "per_page": per_page, "counts": counts,
+        "assigned_to_me": await queue_queries.assigned_to_me_count(db, access),
         "viewer": access.principal.username,
     }
 
