@@ -315,7 +315,7 @@ async def _handle_refresh_token(
 
     token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     stored_rt = (await session.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
     )).scalar_one_or_none()
     if stored_rt is None or stored_rt.client_id != client.client_id:
         raise OAuthError(401, "invalid_grant", "Invalid, expired, or revoked refresh token")
