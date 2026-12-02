@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entityId, memoryId, mockBff, reportId, type MockedBff, type Role } from './fixtures';
 
-/** Every screen a role can open, its menu label and the page heading. */
+/**
+ * Screens in the base dashboard: menu label, path and page heading. A page PR
+ * adds its own spec for its menu item instead of extending this list.
+ */
 const SCREENS: Record<Role, [string, string, string][]> = {
   user: [
     ['Overview', 'overview', 'Overview'],
@@ -41,7 +44,12 @@ for (const role of ['user', 'admin'] as const) {
       const errors = watch(page);
       await page.goto('/#/overview');
       const nav = page.getByRole('navigation', { name: 'Primary' });
-      await expect(nav.getByRole('link')).toHaveCount(SCREENS[role].length);
+      // The other role's screens never appear in this role's menu.
+      const other = role === 'user' ? 'admin' : 'user';
+      const shared = new Set(SCREENS[role].map(([label]) => label));
+      for (const [label] of SCREENS[other].filter(([label]) => !shared.has(label))) {
+        await expect(nav.getByRole('link', { name: new RegExp(`^${label}`) })).toHaveCount(0);
+      }
       for (const [label, path, heading] of SCREENS[role]) {
         await nav.getByRole('link', { name: new RegExp(`^${label}`) }).click();
         await expect(page).toHaveURL(new RegExp(`#/${path}`));

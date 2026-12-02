@@ -65,6 +65,9 @@ spec:
             secretKeyRef:
               name: memoryhub-ui-admin-key
               key: MEMORYHUB_ADMIN_KEY
+        # MemoryHub Labs (experimental screens); off unless a deployment opts in.
+        - name: MEMORYHUB_UI_LABS
+          value: "false"
         # MEMORYHUB_UI_ADMIN_USERS / MEMORYHUB_UI_ALLOWED_USERS come from the
         # memoryhub-ui-human-access Secret above (docs/ui/human-access.md).
         resources:

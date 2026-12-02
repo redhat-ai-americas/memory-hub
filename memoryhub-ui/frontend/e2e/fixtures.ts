@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Page, Route } from '@playwright/test';
 
 /**
@@ -485,8 +488,43 @@ export interface MockedBff {
 /** Optional per-test change to a canned answer, keyed by "METHOD /path". */
 export type Tweak = (key: string, payload: unknown) => unknown;
 
-export async function mockBff(page: Page, role: Role, tweak?: Tweak): Promise<MockedBff> {
+/** An answer with its own HTTP status, for a fixture that mocks errors (409, 404...). */
+export class Reply {
+  constructor(
+    readonly status: number,
+    readonly body?: unknown,
+  ) {}
+}
+export const reply = (status: number, body?: unknown) => new Reply(status, body);
+
+/**
+ * Mock routes for one domain. A page keeps them next to its spec in
+ * `e2e/<page>.fixtures.ts`, whose default export is a factory
+ * (`(role) => BffFixture`). mockBff loads every such file on its own, so a new
+ * page edits neither this file nor the smoke spec; a spec that needs the
+ * fixture's state (calls made, rows changed) creates it and passes it in
+ * `fixtures`, which then takes precedence. `respond` may return a `Reply` to
+ * answer with an error status.
+ */
+export interface BffFixture {
+  routes: [string, RegExp][];
+  respond: (role: Role, method: string, path: string, url: URL, body: unknown) => unknown;
+}
+export type BffFixtureFactory = (role: Role) => BffFixture;
+
+const E2E_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** One fresh instance of every `e2e/*.fixtures.ts` factory, in file-name order. */
+async function pageFixtures(role: Role): Promise<BffFixture[]> {
+  const files = fs.readdirSync(E2E_DIR).filter((f) => f.endsWith('.fixtures.ts')).sort();
+  const modules = await Promise.all(files.map((f) => import(pathToFileURL(path.join(E2E_DIR, f)).href)));
+  return modules.map((m) => (m as { default?: BffFixtureFactory }).default).filter((f): f is BffFixtureFactory => typeof f === 'function').map((f) => f(role));
+}
+
+export async function mockBff(page: Page, role: Role, tweak?: Tweak, fixtures: BffFixture[] = []): Promise<MockedBff> {
   const state: MockedBff = { unknown: [], calls: [] };
+  fixtures = [...fixtures, ...(await pageFixtures(role))];
+  const routes = [...BFF_ROUTES, ...fixtures.flatMap((f) => f.routes)];
   await page.route('**/api/**', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -498,7 +536,7 @@ export async function mockBff(page: Page, role: Role, tweak?: Tweak): Promise<Mo
     const method = request.method();
     const key = `${method} ${url.pathname}`;
     state.calls.push(key);
-    if (!BFF_ROUTES.some(([m, re]) => m === method && re.test(url.pathname))) {
+    if (!routes.some(([m, re]) => m === method && re.test(url.pathname))) {
       state.unknown.push(key);
       await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ detail: 'Not Found' }) });
       return;
@@ -509,8 +547,13 @@ export async function mockBff(page: Page, role: Role, tweak?: Tweak): Promise<Mo
     } catch {
       body = undefined;
     }
-    const answer = respond(role, method, url.pathname, url, body);
+    const own = fixtures.find((f) => f.routes.some(([m, re]) => m === method && re.test(url.pathname)));
+    const answer = own ? own.respond(role, method, url.pathname, url, body) : respond(role, method, url.pathname, url, body);
     const payload = tweak ? tweak(key, answer) : answer;
+    if (payload instanceof Reply) {
+      await route.fulfill({ status: payload.status, contentType: 'application/json', body: JSON.stringify(payload.body ?? {}) });
+      return;
+    }
     if (payload === null) {
       await route.fulfill({ status: 204 });
       return;
