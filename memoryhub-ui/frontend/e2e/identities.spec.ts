@@ -52,6 +52,7 @@ test('admin identity page follows the reference directory layout without exposin
   await page.goto('/#/identities');
   await expect(page.getByRole('tab', { name: /Identities/ })).toBeVisible();
   await expect(page.locator('tr[data-person="mchen"]')).toBeVisible();
+  await expect(page.locator('tr[data-person="mchen"]')).toContainText('analyst');
   await expect(page.locator('tr[data-person="dosei"]')).toContainText('Dashboard admin');
   await expect(page.getByRole('columnheader', { name: 'Acts for' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Last call' })).toBeVisible();

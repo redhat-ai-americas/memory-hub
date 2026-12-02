@@ -17,6 +17,7 @@ export const AdminDirectory: React.FC<{
   clients: IdentityView[];
   accounts: Account[];
   roles: Role[];
+  subjectRoles: Record<string, string[]>;
   serviceApiKeys: number | null;
   view: 'identities' | 'roles';
   selectedId: string | null;
@@ -26,7 +27,7 @@ export const AdminDirectory: React.FC<{
   onRetry: () => void;
   onSelect: (id: string | null) => void;
   onChanged: () => void;
-}> = ({ clients, accounts, roles, serviceApiKeys, view, selectedId, clientError, accountError, loading, onRetry, onSelect, onChanged }) => {
+}> = ({ clients, accounts, roles, subjectRoles, serviceApiKeys, view, selectedId, clientError, accountError, loading, onRetry, onSelect, onChanged }) => {
   const [kind, setKind] = useState<Kind>('all');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
@@ -36,7 +37,7 @@ export const AdminDirectory: React.FC<{
     ...accounts.map((account) => ({
       key: `person:${account.username}`, name: account.username, kind: 'person' as const,
       client: null as IdentityView | null,
-      roles: account.role === 'admin' ? ['Dashboard admin'] : [],
+      roles: [...(account.role === 'admin' ? ['Dashboard admin'] : []), ...(subjectRoles[account.username] ?? [])],
       status: account.status,
     })),
     ...clients.map((client) => ({

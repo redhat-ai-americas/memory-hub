@@ -80,6 +80,7 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
   ];
   const log: string[] = [];
   const roles = new Map<string, Set<string>>([
+    ['mchen', new Set(['analyst'])],
     ['claude-code-mchen', new Set(['researcher'])],
     ['curator-agent', new Set(['curator'])],
   ]);
@@ -143,7 +144,11 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
         const counts = new Map<string, number>();
         for (const assigned of roles.values()) for (const name of assigned) counts.set(name, (counts.get(name) ?? 0) + 1);
         const items = [...counts.keys()].sort();
-        return ok({ items, roles: items.map((name) => ({ name, members: counts.get(name), memories: name === 'curator' ? 2 : 0 })) });
+        const subjects = url.searchParams.getAll('subject');
+        if (subjects.length && role !== 'admin') return fail(403, 'Only platform admins inspect other identities\' role grants');
+        return ok({ items, roles: role === 'admin' ? items.map((name) =>
+          ({ name, members: counts.get(name), memories: name === 'curator' ? 2 : 0 })) : [],
+        subject_roles: Object.fromEntries(subjects.map((subject) => [subject, [...(roles.get(subject) ?? [])]])) });
       }
       if (method === 'GET' && path === '/api/identities') {
         let items = reachable().map(view);
