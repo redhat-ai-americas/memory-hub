@@ -42,7 +42,7 @@ from memoryhub_core.queries import contradictions as contradiction_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries.audit import read_count
 from memoryhub_core.queries.deletion import delete_capabilities
-from memoryhub_core.queries.filters import MemoryFilters, QueryValidationError, memory_conditions
+from memoryhub_core.queries.filters import MemoryFilters, QueryValidationError, browse_conditions
 from memoryhub_core.services.curation.similarity import get_similar_memories
 from memoryhub_core.services.exceptions import MemoryNotFoundError
 from memoryhub_core.services.memory import get_memory_history
@@ -271,10 +271,12 @@ async def browse(
     order: str = "desc",
     page: int = 1,
     per_page: int = 20,
+    query_embedding: list[float] | None = None,
 ) -> dict:
     """One page of the memory browser with its tab counts and facets."""
-    total, nodes, branch_counts, report_counts, entities, search_mode = await browse_queries.browse_page(
-        db, access, filters, sort=sort, order=order, page=page, per_page=per_page
+    total, nodes, branch_counts, report_counts, entities, search_mode, scores = await browse_queries.browse_page(
+        db, access, filters, sort=sort, order=order, page=page, per_page=per_page,
+        query_embedding=query_embedding,
     )
     ids = [node.id for node in nodes]
     deletable = await delete_capabilities(db, access, list(nodes))
@@ -291,6 +293,8 @@ async def browse(
         )
         for node in nodes
     ]
+    for item in items:
+        item["score"] = scores.get(uuid.UUID(item["id"]))
     tabs, facets = await browse_queries.browse_facets(db, access)
     admin = access.principal.role == "admin"
     return {
@@ -328,7 +332,7 @@ async def timeline(
     if start and end and start > end:
         raise QueryValidationError("Invalid timeline range")
     column = MemoryNode.created_at if field == "created" else MemoryNode.updated_at
-    where = memory_conditions(access, filters)
+    where = browse_conditions(access, filters)
     if start:
         where.append(column >= start)
     if end:

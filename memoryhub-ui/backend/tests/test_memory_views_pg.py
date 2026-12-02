@@ -16,6 +16,7 @@ test_requests_pg.py (projects borealis-p and vault-p, requests cleared).
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -27,6 +28,7 @@ from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import ProjectMembership
 from memoryhub_core.services import memory_views
 from memoryhub_core.services import requests as request_service
+from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.exceptions import MemoryNotFoundError
 from memoryhub_core.services.memory import delete_memory, get_memory_history
 from sqlalchemy import delete, select, update
@@ -174,6 +176,25 @@ async def test_the_timeline_counts_the_browser_selection(views):
     assert admin["total"] == 3  # the personal rows are not counted for an admin (#667)
     assert (await http.get("/api/memories/timeline", params={"actor": "alice"})).status_code == 403
     assert (await http.get("/api/memories/timeline", params={"bucket": "year"})).status_code == 422
+
+
+async def test_semantic_browser_ranks_vectors_and_reuses_the_visible_selection_for_timeline_and_export(views):
+    http, seed = views["http"], views["seed"]
+    matching = await seed("gripper torque calibration")
+    other = await seed("garden flowers")
+    await _raw(views, content="gripper torque secret", owner="bob",
+               embedding=await MockEmbeddingService().embed("gripper torque"))
+    response = await http.get("/api/memories/browse", params={"q": "gripper torque", "mode": "semantic"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["search_mode"] == "semantic"
+    assert body["total"] == 2
+    assert [item["id"] for item in body["items"]] == [str(matching.id), str(other.id)]
+    assert body["items"][0]["score"] > body["items"][1]["score"]
+    timeline = (await http.get("/api/memories/timeline", params={"q": "gripper torque", "mode": "semantic"})).json()
+    assert timeline["total"] == body["total"]
+    exported = await http.get("/api/memories/export", params={"q": "gripper torque", "mode": "semantic"})
+    assert {json.loads(line)["id"] for line in exported.text.splitlines()} == {str(matching.id), str(other.id)}
 
 
 async def test_versions_carry_weight_and_writer_and_hide_writers_from_admins(views):
