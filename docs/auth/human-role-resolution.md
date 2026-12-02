@@ -337,12 +337,13 @@ The table `human_identities` (`id` = `user_id`, `tenant_id`, `issuer`,
   `list`, `bootstrap`, `migrate`, `apply-roles`. `human-access.sh` stays
   only for the `lists` rollback mode. Every change is a RoleBinding change, so
   the cluster audit log records who made it.
-- `GET /api/admin/access` (Admin only, read-only) lists the RoleBindings to
+- `GET /api/admin/access` (Admin only) lists the RoleBindings to
   the two Roles. It shows **assignments**, not the full list of effective
   users: group members, cluster-wide grants and wildcard roles are not
   expanded. The response says so.
-- Changing bindings from the dashboard is not offered: the BFF
-  ServiceAccount would need permission to bind roles.
+- The dashboard can create or remove only its own direct user bindings for
+  these two Roles. Its ServiceAccount has `bind` only on those Roles. Group
+  and operator-managed bindings remain under the CLI and `oc`.
 
 ## Local mode and other identity providers
 

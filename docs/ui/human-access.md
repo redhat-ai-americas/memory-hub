@@ -68,10 +68,25 @@ $S --context mcp-rhoai --namespace memoryhub-ui list
 A change takes effect within 30 s, without a restart. Plain `oc` works too
 (`oc adm policy add-role-to-group memoryhub-dashboard-user data-science
 --role-namespace=memoryhub-ui -n memoryhub-ui`); `list` shows those
-bindings as well. Admins see the same assignments, read-only, under
-*Users & Agents → Dashboard access* (`GET /api/admin/access`). It lists
+bindings as well. Admins see the same assignments under
+*Users & access* (`GET /api/admin/access`). It lists
 assignments, not effective users: group members and cluster-wide grants
 are not expanded.
+
+The dashboard may grant, change, or revoke an individual person's direct
+access through `/api/accounts/grants/{username}`. It only changes bindings
+it created itself; group grants and operator-created bindings remain under
+the CLI and `oc`. Granting a named user is the invitation flow in RBAC mode:
+the user can sign in after their OpenShift identity exists. No invite code is
+issued. An administrator cannot revoke or demote their own grant. The Core
+service records a durable audit intent before the Kubernetes change and a
+result event afterward; the Kubernetes audit log independently records the
+RoleBinding operation. PostgreSQL and Kubernetes do not share a transaction.
+
+`GET /api/accounts` combines direct assignments with verified profiles.
+Admins can suspend or resume a signed-in profile. The list intentionally
+omits last-sign-in and other per-person activity under the privacy rule in
+#667. Group membership and effective cluster-wide grants are not expanded.
 
 How a new person gets access: they exist in the cluster's identity
 provider (OpenShift creates their `User` at first sign-in), and they are in

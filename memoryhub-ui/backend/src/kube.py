@@ -27,6 +27,14 @@ class KubeUnauthenticated(Exception):
     """The API does not accept the presented token."""
 
 
+class KubeConflict(Exception):
+    """The requested RoleBinding already exists."""
+
+
+class KubeNotFound(Exception):
+    """The requested RoleBinding was removed."""
+
+
 class KubeClient:
     def __init__(self, api_url: str, ca_path: str, token_path: str, *,
                  timeout: float = 5.0, transport: httpx.AsyncBaseTransport | None = None):
@@ -66,6 +74,10 @@ class KubeClient:
             raise KubeUnavailable(type(exc).__name__) from exc
         if response.status_code == 401:
             raise KubeUnauthenticated()
+        if response.status_code == 404 and method == "DELETE" and "rolebindings/" in path:
+            raise KubeNotFound()
+        if response.status_code == 409 and method == "POST" and path.endswith("/rolebindings"):
+            raise KubeConflict()
         if response.status_code not in (200, 201):
             # 403 here means our own request was not allowed (scope or RBAC of
             # the caller); like 5xx and 429 it is not an answer about the person.
@@ -127,3 +139,15 @@ class KubeClient:
             self.service_account_token(),
         )
         return list(data.get("items") or [])
+
+    async def create_role_binding(self, namespace: str, body: dict) -> dict:
+        return await self._request(
+            "POST", f"/apis/rbac.authorization.k8s.io/v1/namespaces/{namespace}/rolebindings",
+            self.service_account_token(), body,
+        )
+
+    async def delete_role_binding(self, namespace: str, name: str) -> dict:
+        return await self._request(
+            "DELETE", f"/apis/rbac.authorization.k8s.io/v1/namespaces/{namespace}/rolebindings/{name}",
+            self.service_account_token(),
+        )

@@ -260,6 +260,10 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   adds `entities`, `total_versions` and lifecycle fields and opens quarantined
   and deleted memories for moderators. Quarantine, release and contradiction
   reports use Core memory moderation (#712, #713).
+- **Users and access (#725)**: administrators can view direct dashboard
+  grants and verified profiles without per-person activity, manage named
+  user grants in OpenShift RBAC, and suspend signed-in profiles. External
+  group and operator bindings remain under cluster administration.
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
