@@ -68,6 +68,21 @@ test('admin health labels its limited sample and operations never claim all user
   expect(bff.unknown).toEqual([]);
 });
 
+test('admin retrieval uses the reference tabs and errors start filtered', async ({ page }) => {
+  const fixture = createRetrievalMock('admin');
+  fixture.state.jobs.push({ id: 'failed-admin-job', owner: 'service', kind: 'retrieval_checks', label: 'Retrieval checks', status: 'failed', trigger: 'manual', started_at: new Date().toISOString(), finished_at: new Date().toISOString(), duration_ms: 31, attempts: 1, correlation_id: '44444444-4444-4444-8444-444444444445', retry_of: null, error: 'RuntimeError', retryable: true, stale: false, detail: {} });
+  const bff = await mockBff(page, 'admin', undefined, [fixture]);
+  await page.goto('/#/quality');
+  await expect(page.getByRole('tab', { name: 'Search runs' })).toHaveAttribute('aria-selected', 'true');
+  for (const label of ['Org checks', 'Indexing & reranker', 'Search playground', 'Background jobs', 'Errors']) {
+    await expect(page.getByRole('tab', { name: new RegExp(label) })).toBeVisible();
+  }
+  await page.getByRole('tab', { name: /Errors/ }).click();
+  await expect(page.getByLabel('Job status')).toHaveValue('failed');
+  await expect(page.getByText('RuntimeError')).toBeVisible();
+  expect(bff.unknown).toEqual([]);
+});
+
 test('failed jobs show sanitized errors and can be filtered to one run', async ({ page }) => {
   const fixture = createRetrievalMock('user');
   const correlation = '44444444-4444-4444-8444-444444444444';
