@@ -34,8 +34,9 @@ export interface ProjectRow {
   /** The viewer's own role in the project, if they are a member. */
   my_role: ProjectRole | null;
   my_role_label: string | null;
-  /** The project's creator. Current owners are the members with the owner role. */
-  owner: string;
+  /** Current owners have the owner role; the creator may no longer own the project. */
+  owner: string | null;
+  owners?: string[];
   archived: boolean;
   archived_at: string | null;
   archived_by: string | null;

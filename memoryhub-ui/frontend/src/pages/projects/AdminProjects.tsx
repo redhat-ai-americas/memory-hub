@@ -132,7 +132,7 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
                     <thead>
                       <tr>
                         <th>Project</th>
-                        <th>Created by</th>
+                        <th>Owner</th>
                         <th>Members</th>
                         <th>Memories</th>
                         <th>Quota</th>
@@ -151,7 +151,7 @@ const AdminProjects: React.FC<{ route: HashRoute }> = ({ route }) => {
                             {p.invite_only && <span className="lbl g" style={{ marginLeft: 6 }}>invite-only</span>}
                             {p.description && <div className="hint ellipsis" style={{ maxWidth: 260 }}>{p.description}</div>}
                           </td>
-                          <td className="sm">{p.created_by}</td>
+                          <td className="sm">{p.owners ? (p.owners.length ? p.owners.join(', ') : 'No owner') : 'Not reported'}</td>
                           <td>{fmtInt(p.members)}</td>
                           <td>{fmtInt(p.memories)}</td>
                           <td style={{ minWidth: 120 }}>
