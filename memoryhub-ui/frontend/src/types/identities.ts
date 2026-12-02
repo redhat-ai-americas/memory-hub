@@ -59,6 +59,32 @@ export interface ApiKeyRotatedResponse {
   api_key: string;
 }
 
+export interface ApiKey {
+  id: string;
+  client_id: string;
+  prefix: string;
+  label: string;
+  created_by: string | null;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  api_key: string;
+}
+
+export interface ApiKeysResponse {
+  items: ApiKey[];
+}
+
+export interface NewApiKey {
+  label: string;
+  expires_in_days?: number;
+}
+
 export interface CreateClientPayload {
   client_id: string;
   client_name: string;

@@ -9,6 +9,7 @@ import type { HashRoute } from '@/hooks/useHashRoute';
 import type { ClientResponse, PublicConfig } from '@/types';
 import { errorMessage, fmtRelative } from '@/utils/format';
 import { ConfirmModal } from './common';
+import { ClientKeysPanel } from './ClientKeysPanel';
 
 /** Use the client policy published by the BFF for the verified principal. */
 const useScopeOptions = () => {
@@ -40,7 +41,7 @@ const REVOKED_TOAST = 'Client deactivated. New OAuth tokens are refused; existin
 const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const { me, role } = useApp();
-  const [tab, setTab] = useState<'clients' | 'policy' | 'issuers'>('clients');
+  const [tab, setTab] = useState<'clients' | 'keys' | 'policy' | 'issuers'>('clients');
   const focusClient = route.params.get('client');
   const { data, error, loading, reload } = useApi(() => api.clients(), []);
   const [revealed, setRevealed] = useState<Revealed | null>(null);
@@ -95,7 +96,8 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
           </button>
         }
         tabs={role === 'admin' ? <Tabs label="OAuth clients" value={tab} onChange={(value) => setTab(value as typeof tab)} tabs={[
-          { value: 'clients', label: 'Clients & keys' },
+          { value: 'clients', label: 'OAuth clients' },
+          { value: 'keys', label: 'API keys' },
           { value: 'policy', label: 'Client policy' },
           { value: 'issuers', label: 'Trusted issuers' },
         ]} /> : undefined}
@@ -235,6 +237,7 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
         )}
       </div>
 
+      {role === 'admin' && tab === 'keys' && (error && !data ? <div className="body"><ErrorState error={error} onRetry={reload} /></div> : <ClientKeysPanel clients={rows} />)}
       {role === 'admin' && tab === 'policy' && <ClientPolicyPanel />}
       {role === 'admin' && tab === 'issuers' && <TrustedIssuersPanel />}
 
