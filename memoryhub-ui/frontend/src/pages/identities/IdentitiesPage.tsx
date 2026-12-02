@@ -87,8 +87,9 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     [isUser],
   );
   const roleDirectory = useApi(
-    () => isUser ? Promise.resolve({ items: [], roles: [] }) : identitiesApi.roleScopes(),
-    [isUser],
+    () => isUser ? Promise.resolve({ items: [], roles: [], subject_roles: {} })
+      : identitiesApi.roleScopes(accounts.data?.items.map((account) => account.username) ?? []),
+    [isUser, accounts.data],
   );
 
   const setParam = (changes: Record<string, string | undefined>) => {
@@ -246,6 +247,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             clients={data?.items ?? []}
             accounts={accounts.data?.items ?? []}
             roles={roleDirectory.data?.roles ?? []}
+            subjectRoles={roleDirectory.data?.subject_roles ?? {}}
             serviceApiKeys={data?.service_api_keys ?? null}
             view={view}
             selectedId={selectedId}
