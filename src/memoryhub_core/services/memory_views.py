@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -57,6 +57,7 @@ LIFECYCLE_REQUESTS = ("restore", "hard_delete")
 TIMELINE_BUCKETS = ("day", "week", "month")
 TIMELINE_FIELDS = ("created", "updated")
 MAX_TIMELINE_BUCKETS = 400
+MAX_TIMELINE_POINTS = 1500
 MAX_VERSIONS = 100
 
 
@@ -358,6 +359,44 @@ async def timeline(
         "buckets": [{"start": value.date().isoformat(), "count": count} for value, count in rows],
         "total": sum(count for _, count in rows),
         "truncated": truncated,
+    }
+
+
+async def timeline_points(
+    db: AsyncSession, access: Access, filters: MemoryFilters, *,
+    days: int = 0, field: str = "created", max_items: int = MAX_TIMELINE_POINTS,
+) -> dict:
+    """Visible memories as timeline points with the browser's exact selection."""
+    if field not in TIMELINE_FIELDS or days not in (0, 7, 30, 90, 365):
+        raise QueryValidationError("Invalid timeline option")
+    if max_items < 1 or max_items > MAX_TIMELINE_POINTS:
+        raise QueryValidationError("Invalid timeline limit")
+    now = datetime.now(UTC)
+    total, first, nodes = await browse_queries.timeline_points(
+        db, access, filters, field=field, days=days, limit=max_items, now=now,
+    )
+    return {
+        "items": [
+            {
+                "id": str(node.id),
+                "at": getattr(node, f"{field}_at"),
+                "scope": node.scope,
+                "scope_id": node.scope_id,
+                "stub": node.stub if access.can_see_content(node) else CONTENT_HIDDEN,
+                "weight": node.weight,
+                "created_at": node.created_at,
+                "updated_at": node.updated_at,
+                "version": node.version,
+                "owner_id": access.visible_identity(node.owner_id),
+                "domains": node.domains or [] if access.can_see_content(node) else [],
+                "redacted": not access.can_see_content(node),
+            }
+            for node in nodes
+        ],
+        "total": total,
+        "first": first,
+        "now": now,
+        "truncated": total > max_items,
     }
 
 

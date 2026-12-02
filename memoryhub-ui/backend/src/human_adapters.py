@@ -663,6 +663,35 @@ async def memory_timeline(
     )
 
 
+@router.get("/api/memories/timeline/points")
+async def memory_timeline_points(
+    db: DbDep,
+    access: AccessDep,
+    tab: Literal["current", "all", "quarantined", "deleted"] = "current",
+    q: str | None = None,
+    mode: Literal["semantic", "text", "metadata"] = "semantic",
+    scope: list[str] | None = Query(None),
+    actor: list[str] | None = Query(None),
+    project: str | None = None,
+    domain: list[str] | None = Query(None),
+    min_weight: float | None = Query(None, ge=0, le=1),
+    max_weight: float | None = Query(None, ge=0, le=1),
+    created_from: date | None = None,
+    created_to: date | None = None,
+    branch_type: str | None = None,
+    flag: list[str] | None = Query(None),
+    entity: uuid.UUID | None = None,
+    days: Literal[0, 7, 30, 90, 365] = 0,
+    field: Literal["created", "updated"] = "created",
+    max_items: int = Query(1500, ge=1, le=1500),
+):
+    return await memory_views.timeline_points(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        days=days, field=field, max_items=max_items,
+    )
+
+
 def _entity_type(node: MemoryNode) -> str:
     return (node.branch_type or "").removeprefix("entity:")
 
