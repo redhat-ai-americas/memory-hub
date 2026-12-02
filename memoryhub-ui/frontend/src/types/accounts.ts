@@ -19,3 +19,15 @@ export interface AccountPolicy {
   admin_personal_content: 'never';
   group_membership_managed_by: 'openshift';
 }
+
+export interface DashboardInvite {
+  id: string;
+  username: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  state: 'open' | 'claiming' | 'accepted' | 'revoked';
+  accepted_at: string | null;
+}
+
+export interface CreatedInvite extends DashboardInvite { code: string }

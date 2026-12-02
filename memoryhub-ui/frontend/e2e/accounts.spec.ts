@@ -42,3 +42,27 @@ test('external and own grants cannot be changed from the table', async ({ page }
   await expect(page.getByRole('row', { name: /dosei/ }).getByRole('button')).toHaveCount(0);
   expect(bff.unknown).toEqual([]);
 });
+
+test('admin creates a one-time SSO invitation without leaking the code in the list', async ({ page }) => {
+  const mock = createAccountsMock('admin');
+  const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);
+  await page.goto('/#/accounts');
+  await page.getByRole('button', { name: 'Invite people' }).click();
+  await page.getByLabel('SSO username').fill('alice');
+  await page.getByRole('button', { name: 'Create invitation' }).click();
+  await expect(page.getByLabel('Invitation link')).toHaveValue(new RegExp(mock.code));
+  await expect(page.getByRole('region', { name: 'Invitations' })).toContainText('alice');
+  expect(mock.invites[0]).not.toHaveProperty('code');
+  expect(bff.unknown).toEqual([]);
+});
+
+test('invited SSO user accepts before having a dashboard role', async ({ page }) => {
+  const mock = createAccountsMock('admin');
+  mock.fixture.respond('admin', 'POST', '/api/accounts/invites', new URL('http://localhost/api/accounts/invites'), { username: 'alice' });
+  const bff = await mockBff(page, 'user', undefined, [mock.fixture]);
+  await page.goto(`/#/invite?code=${mock.code}`);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page.getByRole('status')).toContainText('Access granted');
+  expect(mock.calls.at(-1)).toEqual({ method: 'POST', path: '/api/invitations/accept', body: { code: mock.code } });
+  expect(bff.unknown).toEqual([]);
+});
