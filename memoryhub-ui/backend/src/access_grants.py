@@ -23,6 +23,34 @@ class KubeRoleGrantGateway:
         self.client = client
         self.namespace = namespace
 
+    async def ensure_invited_user(self, username: str, actor: str) -> None:
+        """Grant only the invited user role; never replace an existing admin grant."""
+        name = binding_name(username, "user")
+        bindings = await self.client.role_bindings(self.namespace)
+        for binding in bindings:
+            if (binding.get("metadata") or {}).get("name") != name:
+                continue
+            if ((binding.get("metadata") or {}).get("labels") or {}).get(MANAGED_LABEL) == "dashboard" \
+                    and any(s.get("kind") == "User" and s.get("name") == username
+                            for s in binding.get("subjects") or []) \
+                    and (binding.get("roleRef") or {}).get("name") == ROLES["user"]:
+                return
+            raise GrantConflictError("The invitation's role binding name is already in use")
+        body = {
+            "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+            "metadata": {"name": name, "namespace": self.namespace,
+                         "labels": {MANAGED_LABEL: "dashboard"},
+                         "annotations": {"memoryhub.io/granted-by": actor,
+                                         "memoryhub.io/granted-at": datetime.now(UTC).isoformat()}},
+            "subjects": [{"kind": "User", "name": username, "apiGroup": "rbac.authorization.k8s.io"}],
+            "roleRef": {"kind": "Role", "name": ROLES["user"], "apiGroup": "rbac.authorization.k8s.io"},
+        }
+        try:
+            await self.client.create_role_binding(self.namespace, body)
+        except KubeConflict as exc:
+            # A retry after a crash may find a grant created by its first attempt.
+            raise GrantConflictError("The invitation's role binding changed concurrently") from exc
+
     async def set_direct_role(self, username: str, role: str | None, actor: str) -> str | None:
         """Replace only bindings created by this dashboard, leaving external grants intact."""
         bindings = await self.client.role_bindings(self.namespace)

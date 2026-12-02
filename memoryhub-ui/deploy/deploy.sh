@@ -76,14 +76,10 @@ case "$ROLE_SOURCE" in
     *) echo "Error: MEMORYHUB_UI_ROLE_SOURCE must be openshift-rbac or lists"; exit 1 ;;
 esac
 
-# The manifest names the dashboard namespace in the proxy's access check;
-# the lists mode has no Roles to check, so the check is dropped there.
+# The proxy authenticates SSO users in either mode. The BFF checks access;
+# invitees must reach the acceptance endpoint before RBAC grants exist.
 render_manifest() {
-    if [ "$ROLE_SOURCE" = "lists" ]; then
-        grep -v -- '--openshift-sar=' "$PROJECT_ROOT/openshift.yaml"
-    else
-        sed "s/\"namespace\":\"memoryhub-ui\"/\"namespace\":\"$NAMESPACE\"/" "$PROJECT_ROOT/openshift.yaml"
-    fi
+    cat "$PROJECT_ROOT/openshift.yaml"
 }
 
 # Step 2: Apply manifests
