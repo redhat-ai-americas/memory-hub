@@ -17,6 +17,7 @@ export const AdminDirectory: React.FC<{
   clients: IdentityView[];
   accounts: Account[];
   roles: Role[];
+  serviceApiKeys: number | null;
   view: 'identities' | 'roles';
   selectedId: string | null;
   clientError: Error | null;
@@ -25,7 +26,7 @@ export const AdminDirectory: React.FC<{
   onRetry: () => void;
   onSelect: (id: string | null) => void;
   onChanged: () => void;
-}> = ({ clients, accounts, roles, view, selectedId, clientError, accountError, loading, onRetry, onSelect, onChanged }) => {
+}> = ({ clients, accounts, roles, serviceApiKeys, view, selectedId, clientError, accountError, loading, onRetry, onSelect, onChanged }) => {
   const [kind, setKind] = useState<Kind>('all');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
@@ -136,8 +137,9 @@ export const AdminDirectory: React.FC<{
           <dt>User agents</dt><dd>{clients.filter((client) => client.identity_type === 'user').length}</dd>
           <dt>Stale service identities</dt><dd>{clients.filter((client) => client.identity_type === 'service' && client.status === 'stale').length}</dd>
           <dt>OAuth clients</dt><dd>{clients.length}</dd>
+          <dt>Service API keys</dt><dd>{serviceApiKeys ?? 'Unavailable'}</dd>
         </dl>
-        <p className="hint">API keys and trusted issuers are managed on the OAuth clients &amp; keys screen.</p>
+        <p className="hint">Personal agent keys are excluded. Manage keys and trusted issuers on the OAuth clients &amp; keys screen.</p>
       </section>
     </div>
     <div className="alert" role="note"><Icon.Info size={16} /><span className="sm">Seeing a user agent here never opens its owner's memory. Platform admins cannot see that person's activity or last call.</span></div>

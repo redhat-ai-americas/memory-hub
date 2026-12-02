@@ -151,7 +151,9 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
         const t = url.searchParams.get('type');
         if (s) items = items.filter((i) => i.status === s);
         if (t) items = items.filter((i) => i.identity_type === t);
-        return ok({ items, stale_after_days: STALE_AFTER_DAYS });
+        return ok({ items, stale_after_days: STALE_AFTER_DAYS,
+          service_api_keys: role === 'admin' ? keys.filter((key) =>
+            clients.find((client) => client.client_id === key.client_id)?.identity_type === 'service').length : null });
       }
       if (method === 'POST' && path === '/api/identities/link') {
         if (role !== 'user') return fail(403, 'Agents are linked by the person who runs them');
