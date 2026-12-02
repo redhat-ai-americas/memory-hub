@@ -81,6 +81,8 @@ async def list_queries(db: AsyncSession, access: Access) -> list[dict]:
 async def save_query(
     db: AsyncSession, access: Access, *, name: str, filters: BrowseFilters,
 ) -> dict:
+    if not name.strip():
+        raise ValueError("A query name is required")
     _validate(access, filters)
     row = SavedRetrievalQuery(
         id=uuid.uuid4(),
@@ -112,6 +114,8 @@ async def _owned(db: AsyncSession, access: Access, query_id: uuid.UUID) -> Saved
 
 
 async def rename_query(db: AsyncSession, access: Access, query_id: uuid.UUID, name: str) -> dict:
+    if not name.strip():
+        raise ValueError("A query name is required")
     try:
         row = await _owned(db, access, query_id)
         row.name = name.strip()

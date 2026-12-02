@@ -153,6 +153,8 @@ async def rename_browse_query(query_id: uuid.UUID, body: SavedBrowseRename, db: 
         return await saved_browse.rename_query(db, access, query_id, body.name)
     except saved_browse.BrowseQueryNotFoundError:
         raise HTTPException(status_code=404, detail="Saved query not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.delete("/api/browse/saved-queries/{query_id}", status_code=204)
