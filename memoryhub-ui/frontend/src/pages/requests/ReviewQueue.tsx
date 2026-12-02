@@ -59,9 +59,10 @@ export const ReviewQueue: React.FC<{
   view: QueueView;
   prefix?: string;
   allowedKinds?: ReviewKind[];
+  memoryStatus?: 'quarantined';
   showKindFilter?: boolean;
   onChanged?: () => void;
-}> = ({ route, view, prefix = "", allowedKinds = REVIEW_KINDS, showKindFilter = true, onChanged }) => {
+}> = ({ route, view, prefix = "", allowedKinds = REVIEW_KINDS, memoryStatus, showKindFilter = true, onChanged }) => {
   const { refreshCounts } = useApp();
   const p = (name: string) => `${prefix}${name}`;
   const rawKind = route.params.get(p("kind"));
@@ -80,9 +81,10 @@ export const ReviewQueue: React.FC<{
         state: view === "decided" ? "decided" : "open",
         assigned: view === "mine" ? "me" : undefined,
         kind: kind ? [kind] : allowedKinds,
+        memory_status: memoryStatus,
         page,
       }),
-    [view, kind, page, allowedKinds.join(",")],
+    [view, kind, page, allowedKinds.join(","), memoryStatus],
     30000,
   );
   const setParams = (changes: Record<string, string | undefined>) => {

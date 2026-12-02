@@ -71,6 +71,7 @@ export interface ReviewQueueResponse {
   /** Open items per kind that the viewer may decide, whatever the filters. */
   counts: Record<ReviewListKind, number>;
   assigned_to_me: number;
+  quarantine_followups?: number;
   viewer: string;
 }
 
@@ -79,6 +80,7 @@ export interface ReviewQueueParams {
   state?: 'open' | 'decided' | 'withdrawn' | 'all';
   assigned?: 'me' | 'unassigned' | 'others';
   project?: string;
+  memory_status?: 'quarantined';
   page?: number;
   per_page?: number;
 }

@@ -123,6 +123,21 @@ test.describe('admin: Review queue', () => {
     expectClean(bff, errors);
   });
 
+  test('quarantine follow-ups use the shared restore decision path', async ({ page }) => {
+    const queue = requestsFixture('admin', { quarantineFollowup: true });
+    const bff = await mockBff(page, 'admin', undefined, [queue]);
+    const errors = watch(page);
+    await page.goto('/#/review?tab=quarantine');
+    await expect(tabs(page).getByRole('tab', { name: /Quarantine follow-ups\s*1/ })).toBeVisible();
+    await expect(item(page, reviewIds.quarantineRestore)).toBeVisible();
+    await expect(item(page, reviewIds.restore)).toHaveCount(0);
+    await item(page, reviewIds.quarantineRestore).click();
+    await detail(page).getByRole('button', { name: 'Approve and restore' }).click();
+    await expect(item(page, reviewIds.quarantineRestore)).toHaveCount(0);
+    expect(queue.log).toContain(`approve ${reviewIds.quarantineRestore}`);
+    expectClean(bff, errors);
+  });
+
   test('contradiction reports are a tab of the queue', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
