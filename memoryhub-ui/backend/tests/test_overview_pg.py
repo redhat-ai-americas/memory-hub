@@ -47,4 +47,42 @@ async def test_admin_overview_counts_service_activity_but_no_human_activity(audi
     data = response.json()
     assert data["searches"]["last_24h"] == 1
     assert data["visibility"] == "service_and_self"
-    assert data["agent_usage"] is None
+    assert data["agent_usage"]["served"] == 0
+    assert any(row["actor"] == "ingest-bot" and row["searches"] >= 1 for row in data["actor_activity"])
+    assert all(event["actor_id"] not in {"alice", "alice-agent"} for event in data["recent"])
+
+
+async def test_admin_overview_ranges_and_recent_activity_preserve_audit_visibility(audit_env):
+    audit_env["act_as"]("admin", "admin")
+    async with audit_env["sessions"]() as db:
+        for actor in ("ingest-bot", "alice", "alice-agent"):
+            db.add(AuditLog(event_type="memory.search", actor_id=actor, driver_id=actor,
+                            scope="project", owner_id=actor, decision="allowed",
+                            tenant_id="tenant-privacy", timestamp=datetime.now(UTC)))
+        await db.commit()
+    for period, bucket_seconds in (("1h", 60), ("12h", 3600), ("1d", 3600), ("7d", 86400),
+                                   ("30d", 86400), ("all", 7 * 86400)):
+        response = await audit_env["http"].get(f"/api/overview?period={period}")
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["activity_period"] == period
+        assert data["activity_bucket_seconds"] == bucket_seconds
+        assert data["searches"]["last_24h"] == 1
+        assert all(row["actor"] != "alice" and row["actor"] != "alice-agent"
+                   for row in data["actor_activity"])
+        assert all(row["actor_id"] != "alice" and row["actor_id"] != "alice-agent"
+                   for row in data["recent"])
+    assert (await audit_env["http"].get("/api/overview?period=invalid")).status_code == 422
+
+
+async def test_admin_usage_counts_only_unbound_service_deliveries(audit_env):
+    shared = await audit_env["seed"]("Shared guidance", owner="ingest-bot", actor="ingest-bot")
+    await audit_env["audit"]("memory.served", "ingest-bot", shared.id, delivery="stub")
+    await audit_env["audit"]("memory.served", "alice-agent", shared.id, delivery="stub")
+    audit_env["act_as"]("admin", "admin")
+    response = await audit_env["http"].get("/api/overview")
+    assert response.status_code == 200, response.text
+    usage = response.json()["agent_usage"]
+    assert usage["served"] == 1
+    assert usage["skipped"] == 1
+    assert usage["used"] == 0

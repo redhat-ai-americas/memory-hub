@@ -24,6 +24,7 @@ from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.audit_events import OWNER_VISIBLE_EVENTS, READ_EVENT, SERVED_EVENT, USE_EVENTS
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.queries import admin_audit
 
 USE_WINDOW = timedelta(minutes=30)
 MAX_PAGE = 200
@@ -182,6 +183,29 @@ async def usage_summary(db: AsyncSession, access: Access, days: int, *, top: int
         skipped_most.append({"id": node.id, "stub": None if redacted else node.stub, "scope": node.scope,
                              "weight": node.weight, **_usage(r), "redacted": redacted})
     return {"days": days, **_usage(row), "memories_served": row.memories, "skipped_most": skipped_most}
+
+
+async def service_usage_summary(db: AsyncSession, access: Access, days: int) -> dict:
+    """Aggregate only unbound service agents' visible shared-memory deliveries.
+
+    The same served/used definition as ``usage_summary`` applies, but the
+    admin audit predicate runs before counting so personal agents contribute
+    neither events nor rates.
+    """
+    if access.principal.role != "admin":
+        raise ActivityHiddenError("Service usage is for platform admins")
+    tenant = access.principal.tenant_id
+    visible_ids = (select(AuditLog.id)
+                   .join(MemoryNode, MemoryNode.id == AuditLog.memory_id)
+                   .where(admin_audit.visible(access), admin_audit.service_identity(AuditLog.actor_id, tenant),
+                          AuditLog.event_type == SERVED_EVENT, AuditLog.decision == "allowed",
+                          AuditLog.timestamp >= since(days), MemoryNode.tenant_id == tenant, access.clause()))
+    served = aliased(AuditLog)
+    row = (await db.execute(
+        select(*_usage_columns(served), func.count(func.distinct(served.memory_id)).label("memories"))
+        .where(served.id.in_(visible_ids))
+    )).one()
+    return {"days": days, **_usage(row), "memories_served": row.memories}
 
 
 def own_activity_clause(access: Access):
