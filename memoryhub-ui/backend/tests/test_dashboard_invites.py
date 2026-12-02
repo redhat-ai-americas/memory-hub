@@ -88,6 +88,16 @@ async def test_invitation_rejects_a_username_that_cannot_match_sso(monkeypatch):
                                            target_username=username)
 
 
+def test_invitation_projection_never_exposes_the_code_or_creator():
+    row = SimpleNamespace(id=uuid4(), target_username="alice", created_by="admin",
+                          token_hash="secret-hash", created_at=datetime.now(UTC),
+                          expires_at=datetime.now(UTC) + timedelta(days=7),
+                          state="open", accepted_at=None)
+    view = adapter._invitation_view(row)
+    assert view["username"] == "alice"
+    assert "created_by" not in view and "token_hash" not in view and "code" not in view
+
+
 @pytest.mark.asyncio
 async def test_invitation_grant_never_demotes_admin_and_is_retryable():
     username = "alice"
