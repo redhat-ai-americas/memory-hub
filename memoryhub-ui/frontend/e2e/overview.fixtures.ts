@@ -16,14 +16,20 @@ export default (role: Role): BffFixture => ({
     ] };
     if (path === '/api/admin/quota-usage') return { used: 12, limit: 20, remaining: 8 };
     const days = Number(url.searchParams.get('days') ?? 7);
+    const period = url.searchParams.get('period') ?? `${days}d`;
     return {
-      range_days: days, visibility: role === 'admin' ? 'service_and_self' : 'own',
+      range_days: days, activity_period: period, activity_bucket_seconds: period === '1h' ? 60 : period === '12h' || period === '1d' ? 3600 : 86400,
+      visibility: role === 'admin' ? 'service_and_self' : 'own',
       memories: { current: 4, new_7d: 2, previous_7d: 1 },
       scopes: [{ scope: 'project', count: 4 }],
       categories: [{ name: 'robotics', memory_count: 3 }],
-      activity: [{ date: '2026-11-17', writes: 2, searches: 1 }, { date: '2026-11-18', writes: 1, searches: 2 }],
+      activity: [{ date: '2026-11-17T00:00:00Z', writes: 2, searches: 1 }, { date: '2026-11-18T00:00:00Z', writes: 1, searches: 2 }],
       searches: { last_24h: role === 'admin' ? 1 : 2 },
-      agent_usage: role === 'admin' ? null : { days: 30, served: 10, used: 0, skipped: 6, full: 4, use_rate: 0, memories_served: 3 },
+      agent_usage: role === 'admin' ? { days: 30, served: 10, used: 4, skipped: 4, full: 2, use_rate: 0.5, memories_served: 3 } : { days: 30, served: 10, used: 0, skipped: 6, full: 4, use_rate: 0, memories_served: 3 },
+      service_identities: role === 'admin' ? 3 : null,
+      policy_blocks_7d: role === 'admin' ? 2 : null,
+      actor_activity: role === 'admin' ? [{ actor: 'curator-service', kind: 'service', writes: 2, searches: 1 }] : [],
+      recent: role === 'admin' ? [{ id: 1, timestamp: '2026-11-18T12:00:00Z', event_type: 'memory.search', actor_id: 'curator-service', scope: 'project', memory_id: null, decision: 'allowed' }] : [],
     };
   },
 });
