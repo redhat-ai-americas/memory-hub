@@ -10,6 +10,15 @@ import Search from './Search';
 
 const percent = (value: number | null | undefined) => `${Math.round((value ?? 0) * 100)}%`;
 const duration = (value: number | null | undefined) => `${Math.round(value ?? 0)} ms`;
+const jobDetail = (job: JobRow) => {
+  const detail = job.detail;
+  const parts: string[] = [];
+  for (const [key, label] of [['insights', 'insights'], ['pages', 'pages rebuilt'], ['sources', 'sources'], ['checks', 'checks']] as const) {
+    if (typeof detail[key] === 'number') parts.push(`${detail[key]} ${label}`);
+  }
+  if (typeof detail.recall === 'number') parts.push(`recall ${percent(detail.recall)}`);
+  return parts.join(' · ');
+};
 const DAYS = [1, 7, 30] as const;
 const tabs = ['checks', 'runs', 'health', 'indexing', 'playground', 'jobs', 'errors'] as const;
 type Tab = (typeof tabs)[number];
@@ -152,11 +161,21 @@ export const Jobs: React.FC<{ days: 1 | 7 | 30; initialStatus?: string }> = ({ d
   };
   if (state.error && !state.data) return <ErrorState error={state.error} onRetry={state.reload} />;
   if (!state.data) return <section className="card"><SkLines lines={6} /></section>;
-  return <section className="card"><div className="ch"><h2 data-h="3">Background jobs</h2><span className="sm muted">{state.data.scope === 'service_and_own' ? 'Unbound services and your own jobs' : 'Your jobs'} · refreshes every 15 s</span></div>
-    <p className="sm muted">Currently records retrieval check runs. Other producers will appear when connected to the Core job record.</p>
-    <div className="retrieval-actions"><label>Status <select aria-label="Job status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Any</option><option value="running">Running</option><option value="ok">Done</option><option value="failed">Failed</option></select></label><label>Kind <select aria-label="Job kind" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">All</option>{state.data.kinds.map((item) => <option key={item.kind} value={item.kind}>{item.label}</option>)}</select></label>{correlation && <button className="btn bl sm" type="button" onClick={() => setCorrelation('')}>Clear run filter</button>}</div>
-    {state.data.items.length === 0 ? <Empty title="No jobs in this period">Run a check to see its outcome here.</Empty> : <div className="scroll"><table className="tbl mid"><thead><tr><th>Job</th><th>Status</th><th>Duration</th><th>Attempts</th><th>Correlation</th><th>Started</th><th>Action</th></tr></thead><tbody>{state.data.items.map((job) => <tr key={job.id}><td><b>{job.label}</b><div className="hint">{job.kind} · {job.trigger}</div></td><td><span className={`lbl ${job.status === 'failed' ? 'red' : job.status === 'ok' ? 'grn' : 'blue'}`}>{job.stale ? 'stuck' : job.status}</span>{job.error && <div className="sm err">{job.error}</div>}</td><td>{duration(job.duration_ms)}</td><td>{job.attempts}</td><td><button className="link-btn sm mono" type="button" onClick={() => setCorrelation(job.correlation_id)} title="Filter to this run">{job.correlation_id.slice(0, 8)}</button></td><td>{fmtRelative(job.started_at)}</td><td>{job.retryable && <button className="btn bl sm" type="button" onClick={() => retry(job)}>Retry</button>}</td></tr>)}</tbody></table></div>}
-  </section>;
+  return <>
+    {state.data.kinds.length > 0 && <div className="kgrid" aria-label="Job kinds">
+      {state.data.kinds.map((item) => <button key={item.kind} type="button" className={`card kcard opk ${kind === item.kind ? 'on' : ''}`}
+        aria-pressed={kind === item.kind} onClick={() => setKind(kind === item.kind ? '' : item.kind)}>
+        <div className="sm b6">{item.label}</div>
+        <div className="statv">{item.ok + item.failed + item.running}</div>
+        <div className="hint">{item.failed > 0 ? `${item.failed} failed · ` : ''}{item.avg_ms == null ? '' : `avg ${duration(item.avg_ms)}`}</div>
+      </button>)}
+    </div>}
+    <section className="card"><div className="ch"><h2 data-h="3">Background jobs</h2><span className="sm muted">{state.data.scope === 'service_and_own' ? 'Unbound services and your own jobs' : 'Your jobs'} · refreshes every 15 s</span></div>
+      <p className="sm muted">Currently records retrieval check runs. Other producers will appear when connected to the Core job record.</p>
+      <div className="retrieval-actions"><label>Status <select aria-label="Job status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Any</option><option value="running">Running</option><option value="ok">Done</option><option value="failed">Failed</option></select></label><label>Kind <select aria-label="Job kind" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">All</option>{state.data.kinds.map((item) => <option key={item.kind} value={item.kind}>{item.label}</option>)}</select></label>{correlation && <button className="btn bl sm" type="button" onClick={() => setCorrelation('')}>Clear run filter</button>}</div>
+      {state.data.items.length === 0 ? <Empty title="No jobs in this period">Run a check to see its outcome here.</Empty> : <div className="scroll"><table className="tbl mid"><thead><tr><th>Job</th><th>Status</th><th>Trigger</th><th>Duration</th><th>Attempts</th><th>Correlation</th><th>Started</th><th>Action</th></tr></thead><tbody>{state.data.items.map((job) => <tr key={job.id}><td><b>{job.label}</b><div className="hint">{jobDetail(job) || job.kind}</div>{job.error && <div className="sm err">{job.error}</div>}</td><td><span className={`lbl ${job.status === 'failed' ? 'red' : job.status === 'ok' ? 'grn' : 'blue'}`}>{job.stale ? 'stuck' : job.status}</span></td><td>{job.trigger}</td><td>{job.duration_ms == null ? '—' : duration(job.duration_ms)}</td><td>{job.attempts}</td><td><button className="link-btn sm mono" type="button" onClick={() => setCorrelation(job.correlation_id)} title="Filter to this run">{job.correlation_id.slice(0, 8)}</button></td><td>{fmtRelative(job.started_at)}</td><td>{job.retryable && <button className="btn bl sm" type="button" onClick={() => retry(job)}>Retry</button>}</td></tr>)}</tbody></table></div>}
+    </section>
+  </>;
 };
 
 /** Saved checks and operations, visually adapted from the redesign's Quality and RetrievalOps screens. */
