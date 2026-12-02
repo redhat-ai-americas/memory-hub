@@ -45,16 +45,20 @@ test('admin grants and revokes memory role scopes for an agent', async ({ page }
   expectClean(bff, errors);
 });
 
-test('admin identity page includes the reference role directory without exposing personal activity', async ({ page }) => {
+test('admin identity page follows the reference directory layout without exposing personal activity', async ({ page }) => {
   const ids = identitiesFixture('admin');
   const bff = await mockBff(page, 'admin', undefined, [ids]);
   const errors = watch(page);
   await page.goto('/#/identities');
-  await expect(page.getByRole('tab', { name: 'Identities' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Identities/ })).toBeVisible();
+  await expect(page.locator('tr[data-person="mchen"]')).toBeVisible();
+  await expect(page.locator('tr[data-person="dosei"]')).toContainText('Dashboard admin');
+  await expect(page.getByRole('columnheader', { name: 'Acts for' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Last call' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Service identities');
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
   await expect(row(page, 'claude-code-mchen')).toContainText('Not visible');
-  await page.getByRole('tab', { name: 'Roles' }).click();
+  await page.getByRole('tab', { name: /Roles/ }).click();
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Assign role' }).click();
@@ -178,17 +182,18 @@ test.describe('user: My agents', () => {
 });
 
 test.describe('admin: Agents & identities', () => {
-  test('never shows a user agent’s activity or any owner name', async ({ page }) => {
+  test('shows people in the directory without disclosing a user agent’s owner or activity', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
     await page.goto('/#/identities');
     await expect(row(page, 'copilot-jlee')).toContainText('Not visible');
     await expect(row(page, 'copilot-jlee')).toContainText('Bound to a person');
-    await expect(row(page, 'retired-bot-mchen')).toContainText('Not visible');
+    await expect(row(page, 'copilot-jlee').locator('td').nth(2)).not.toContainText('jlee');
+    await expect(row(page, 'retired-bot-mchen')).toContainText('Revoked');
     await expect(row(page, 'curator-agent')).toContainText('Active');
     await expect(row(page, 'curator-agent')).toContainText('You');
     await expect(row(page, 'ingest-svc')).toContainText('Stale');
-    await expect(row(page, 'ingest-svc')).toContainText('No owner');
+    await expect(row(page, 'ingest-svc')).toContainText('tenant');
 
     await row(page, 'copilot-jlee').click();
     const details = panel(page);
@@ -203,7 +208,8 @@ test.describe('admin: Agents & identities', () => {
     // Key history names a person (its owner) only to someone who may see the agent's activity.
     await expect(details.locator('li[data-key="k4"]')).toContainText('created');
     await expect(details).not.toContainText(/by (jlee|mchen)/);
-    for (const person of ['jlee', 'mchen']) await expect(page.getByText(person, { exact: true })).toHaveCount(0);
+    await expect(page.locator('tr[data-person="jlee"]')).toBeVisible();
+    await expect(page.locator('tr[data-person="mchen"]')).toBeVisible();
     await expect(page.locator('a[href*="actor="]')).toHaveCount(0);
     expectClean(bff, errors);
   });
@@ -248,17 +254,16 @@ test.describe('admin: Agents & identities', () => {
     expectClean(bff, errors);
   });
 
-  test('filters by type and status; a status filter lists service identities only', async ({ page }) => {
+  test('filters the combined directory without exposing hidden user-agent status', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
     await page.goto('/#/identities');
     await expect(page.getByRole('button', { name: 'Link an existing agent' })).toHaveCount(0);
-    await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'Service' }).click();
+    await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'Service agents' }).click();
     await expect(page.locator('tr[data-identity]')).toHaveCount(2);
-    await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'All types' }).click();
-    await page.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'Active' }).click();
-    await expect(page.getByRole('note')).toContainText('Filtering by this status lists service identities only.');
-    await expect(page.locator('tr[data-identity]')).toHaveCount(1);
+    await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'All', exact: true }).click();
+    await page.getByLabel('Status', { exact: true }).selectOption('active');
+    await expect(row(page, 'copilot-jlee')).toHaveCount(0);
     await expect(row(page, 'curator-agent')).toBeVisible();
     expect(bff.calls).toContain('GET /api/identities');
     expectClean(bff, errors);

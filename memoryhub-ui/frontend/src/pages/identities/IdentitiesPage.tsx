@@ -3,40 +3,18 @@ import { identitiesApi } from '@/api/identities';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { Empty, ErrorState, Icon, Modal, Seg, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
-import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { IdentityStatus, IdentityType } from '@/types/identities';
+import { navigate, type HashRoute } from '@/hooks/useHashRoute';
+import type { IdentityStatus } from '@/types/identities';
 import { avatarColor, errorMessage, initials } from '@/utils/format';
 import { CreateClientModal } from '../Clients';
+import { AdminDirectory } from './AdminDirectory';
 import { IdentityPanel } from './IdentityPanel';
 import { LinkAgentModal } from './LinkAgentModal';
-import { activityVisible, lastUsedText, ownerText, PRIVATE_ACTIVITY, StatusLabel, TYPE_LABEL } from './shared';
+import { activityVisible, lastUsedText, ownerText, StatusLabel, TYPE_LABEL } from './shared';
 
 const STATUSES: IdentityStatus[] = ['new', 'active', 'stale', 'revoked'];
-const TYPES: IdentityType[] = ['user', 'service'];
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[]): T | '' => (allowed.includes(value as T) ? (value as T) : '');
-
-/** The role directory is shared by the overview card and the Roles tab. */
-const AdminRoleDirectory: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { data, error, loading, reload } = useApi(() => identitiesApi.roleScopes(), []);
-  return (
-    <section className="card" aria-label="Memory roles">
-      <h2 data-h="3">Memory roles</h2>
-      <p className="hint">Role scopes control access to role memories; dashboard access is managed in Users &amp; access.</p>
-      {error ? <ErrorState error={error} onRetry={reload} compact /> : loading && !data ? <SkLines lines={3} /> : data?.items.length ? (
-        <div className="scroll">
-          <table className="tbl">
-            <thead><tr><th>Role</th><th>Members</th></tr></thead>
-            <tbody>{(data.roles ?? data.items.map((name) => ({ name, members: 0 }))).slice(0, compact ? 5 : undefined).map(({ name, members }) => (
-              <tr key={name}><td><span className="code">{name}</span></td><td>{members}</td></tr>
-            ))}</tbody>
-          </table>
-          {compact && data.items.length > 5 && <p className="hint">{data.items.length - 5} more roles in the Roles tab.</p>}
-        </div>
-      ) : <Empty compact title="No memory roles yet">Roles appear here when assigned to an identity.</Empty>}
-    </section>
-  );
-};
 
 const AssignRoleModal: React.FC<{ onClose: () => void; onAssigned: (clientId: string) => void }> = ({ onClose, onAssigned }) => {
   const { data: identities, error: identitiesError, loading: identitiesLoading, reload } = useApi(() => identitiesApi.identities({}), []);
@@ -97,13 +75,20 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const isUser = role === 'user';
   const view = !isUser && route.params.get('view') === 'roles' ? 'roles' : 'identities';
   const status = pick(route.params.get('status'), STATUSES);
-  const type = isUser ? '' : pick(route.params.get('type'), TYPES);
   const selectedId = route.params.get('id');
   const [q, setQ] = useState('');
   const [modal, setModal] = useState<null | 'create' | 'link' | 'role'>(null);
   const { data, error, loading, reload } = useApi(
-    () => identitiesApi.identities({ status: status || undefined, type: type || undefined }),
-    [status, type],
+    () => identitiesApi.identities(isUser ? { status: status || undefined } : {}),
+    [isUser, status],
+  );
+  const accounts = useApi(
+    () => isUser ? Promise.resolve({ items: [] }) : identitiesApi.people(),
+    [isUser],
+  );
+  const roleDirectory = useApi(
+    () => isUser ? Promise.resolve({ items: [], roles: [] }) : identitiesApi.roleScopes(),
+    [isUser],
   );
 
   const setParam = (changes: Record<string, string | undefined>) => {
@@ -117,7 +102,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     .filter((i) => !needle || `${i.name ?? ''} ${i.client_id}`.toLowerCase().includes(needle))
     .sort((a, b) => Number(b.active) - Number(a.active) || (a.name ?? a.client_id).localeCompare(b.name ?? b.client_id));
   const selected = rows.find((r) => r.client_id === selectedId) ?? null;
-  const filtered = Boolean(status || type || needle);
+  const filtered = Boolean(status || needle);
   const canCreate = Boolean(me?.capabilities.clients.can_create);
 
   const filters = (
@@ -128,14 +113,6 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         onChange={(v) => setParam({ status: v || undefined, id: undefined })}
         options={[{ value: '', label: 'All' }, { value: 'new', label: 'New' }, { value: 'active', label: 'Active' }, { value: 'stale', label: 'Stale' }, { value: 'revoked', label: 'Revoked' }]}
       />
-      {!isUser && (
-        <Seg<'' | IdentityType>
-          label="Identity type"
-          value={type}
-          onChange={(v) => setParam({ type: v || undefined, id: undefined })}
-          options={[{ value: '', label: 'All types' }, { value: 'user', label: 'User agents' }, { value: 'service', label: 'Service' }]}
-        />
-      )}
       <span className="in-icon">
         <Icon.Search size={15} />
         <label htmlFor="id-q" className="vh">
@@ -233,7 +210,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         description={
           isUser
             ? 'The agents that act for you: their status, last use, the last 24 hours of activity and their API keys.'
-            : 'Every OAuth client of this tenant: user agents that act for a person and service identities. Activity is shown for service identities only.'
+            : 'Every identity that can call MemoryHub in this tenant: people, user agents and service identities, with their roles and status. OAuth clients, keys and trusted issuers have their own screen.'
         }
         actions={
           isUser ? (
@@ -249,7 +226,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             <>
               <button type="button" className="btn bs" onClick={() => setModal('role')}>Assign role</button>
               <button type="button" className="btn bp" disabled={!canCreate} onClick={() => setModal('create')}>
-                <Icon.Plus /> New service client
+                <Icon.Plus /> New service identity
               </button>
             </>
           )
@@ -259,62 +236,41 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             label="Agents and roles"
             value={view}
             onChange={(next) => setParam({ view: next === 'roles' ? 'roles' : undefined, id: undefined })}
-            tabs={[{ value: 'identities', label: 'Identities' }, { value: 'roles', label: 'Roles' }]}
+            tabs={[{ value: 'identities', label: 'Identities', count: (data?.items.length ?? 0) + (accounts.data?.items.length ?? 0) }, { value: 'roles', label: 'Roles', count: roleDirectory.data?.items.length ?? null }]}
           />
         ) : undefined}
       />
       <div className="body">
-        {view === 'roles' ? (
-          <>
-            <AdminRoleDirectory />
-            <p className="hint">To assign or revoke a role, open an agent in the Identities tab.</p>
-          </>
+        {!isUser ? (
+          <AdminDirectory
+            clients={data?.items ?? []}
+            accounts={accounts.data?.items ?? []}
+            roles={roleDirectory.data?.roles ?? []}
+            view={view}
+            selectedId={selectedId}
+            clientError={error}
+            accountError={accounts.error}
+            loading={loading || accounts.loading}
+            onRetry={() => { reload(); accounts.reload(); roleDirectory.reload(); }}
+            onSelect={(id) => setParam({ id: id ?? undefined })}
+            onChanged={() => { reload(); roleDirectory.reload(); }}
+          />
         ) : (
           <>
             {filters}
-            {!isUser && (
-              <div className="alert" role="note">
-                <Icon.Info size={16} />
-                <span className="sm">
-                  {PRIVATE_ACTIVITY} {status && status !== 'revoked' ? 'Filtering by this status lists service identities only.' : 'Owner names stay in the auth service.'}
-                </span>
-              </div>
-            )}
-            <div className={isUser ? 'row-wrap' : undefined}>
-              <section className="card" style={{ flex: isUser ? '999 1 560px' : undefined, padding: '6px 12px', minWidth: 0 }}>
+            <div className="row-wrap">
+              <section className="card" style={{ flex: '999 1 560px', padding: '6px 12px', minWidth: 0 }}>
                 {table}
                 {data && <p className="hint" style={{ margin: '8px 4px' }}>
                   An identity is stale after {data.stale_after_days} days without use; new means never used yet.
                 </p>}
               </section>
-              {isUser && (
-                <aside className="card id-panel" aria-label="Identity details" style={{ flex: '1 1 340px', minWidth: 0 }}>
-                  {loading && !data ? <SkLines lines={8} /> : selected ? (
-                    <IdentityPanel key={selected.client_id} row={selected} onClose={() => setParam({ id: undefined })} onChanged={reload} />
-                  ) : <Empty compact title="Select an identity">See its owner, activity and API keys.</Empty>}
-                </aside>
-              )}
-            </div>
-            {!isUser && (
-              <>
-                <div className="row-wrap" style={{ marginTop: 18 }}>
-                  <div style={{ flex: '1 1 360px', minWidth: 0 }}><AdminRoleDirectory compact /></div>
-                  <section className="card" style={{ flex: '1 1 360px', minWidth: 0 }} aria-label="Credentials behind these identities">
-                    <h2 data-h="3">Credentials behind these identities</h2>
-                    <dl className="id-facts">
-                      <dt>Service identities</dt><dd>{rows.filter((i) => i.identity_type === 'service').length}</dd>
-                      <dt>User agents</dt><dd>{rows.filter((i) => i.identity_type === 'user').length}</dd>
-                      <dt>Clients listed</dt><dd>{rows.length}</dd>
-                    </dl>
-                    <p className="hint">Counts reflect the current filters. Personal activity is not shown.</p>
-                    <a href={buildHash('/clients')}>OAuth clients &amp; keys</a>
-                  </section>
-                </div>
-                {selected && <aside className="card id-panel" aria-label="Identity details" style={{ marginTop: 18 }}>
+              <aside className="card id-panel" aria-label="Identity details" style={{ flex: '1 1 340px', minWidth: 0 }}>
+                {loading && !data ? <SkLines lines={8} /> : selected ? (
                   <IdentityPanel key={selected.client_id} row={selected} onClose={() => setParam({ id: undefined })} onChanged={reload} />
-                </aside>}
-              </>
-            )}
+                ) : <Empty compact title="Select an identity">See its owner, activity and API keys.</Empty>}
+              </aside>
+            </div>
           </>
         )}
       </div>
@@ -323,6 +279,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         setModal(null);
         setParam({ view: undefined, id: clientId });
         reload();
+        roleDirectory.reload();
         toast(`Memory role assigned to ${clientId}.`);
       }} />}
       {modal === 'link' && (

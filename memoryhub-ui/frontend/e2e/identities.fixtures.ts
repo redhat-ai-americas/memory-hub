@@ -7,6 +7,7 @@
 import { reply, type BffFixture, type Role } from './fixtures';
 
 const IDENTITY_ROUTES: [string, RegExp][] = [
+  ['GET', /^\/api\/accounts$/],
   ['GET', /^\/api\/identities$/],
   ['POST', /^\/api\/identities\/link$/],
   ['GET', /^\/api\/identities\/[^/]+$/],
@@ -103,6 +104,7 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
     owned: c.owner === viewer,
     last_used_at: visible(c) ? c.last_used_at : null,
     status: status(c),
+    ...(role === 'admin' ? { roles: [...(roles.get(c.client_id) ?? [])].sort() } : {}),
   });
   const keyView = (c: Client, k: Key) => ({ ...k, last_used_at: visible(c) ? k.last_used_at : null });
   const reachable = () => (role === 'user' ? clients.filter((c) => c.owner === viewer) : clients);
@@ -129,6 +131,14 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
   return {
     log,
     handle(method, path, body, url) {
+      if (method === 'GET' && path === '/api/accounts') {
+        if (role !== 'admin') return fail(403, 'Admin role required');
+        return ok({ items: [
+          { username: 'dosei', role: 'admin', status: 'active' },
+          { username: 'mchen', role: 'user', status: 'active' },
+          { username: 'jlee', role: 'user', status: 'not_signed_in' },
+        ] });
+      }
       if (method === 'GET' && path === '/api/roles') {
         const counts = new Map<string, number>();
         for (const assigned of roles.values()) for (const name of assigned) counts.set(name, (counts.get(name) ?? 0) + 1);
