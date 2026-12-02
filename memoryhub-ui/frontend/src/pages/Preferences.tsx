@@ -130,7 +130,7 @@ const Preferences: React.FC = () => {
                   {me?.labs && <div className="row">
                     <span><b className="sm">Suggest fading a memory after</b>
                       <span className="hint" style={{ display: 'block' }}>Applies to your personal memories. Shared memories follow the tenant policy.</span></span>
-                    <input className="in auto" aria-label="Dreaming fade days" type="number" min={1} max={365}
+                    <input className="in auto" aria-label="Dreaming fade days" type="number" min={14} max={365}
                       value={p.dreaming.fade_after_days}
                       onChange={(e) => setP({ ...p, dreaming: { ...p.dreaming, fade_after_days: Number(e.target.value) } })}
                       style={{ width: 90 }} />

@@ -134,7 +134,7 @@ export function createPreferencesMock(role: Role, { saved = false, seenMinutesAg
     const topics = (patch.behavior as { custom_exclude?: string[] } | undefined)?.custom_exclude;
     if (topics && topics.length > 20) return 'Never-store topics must be a list of at most 20';
     const fade = (patch.dreaming as { fade_after_days?: number } | undefined)?.fade_after_days;
-    if (fade !== undefined && (!Number.isInteger(fade) || fade < 1 || fade > 365)) return 'dreaming.fade_after_days must be an integer from 1 to 365';
+    if (fade !== undefined && (!Number.isInteger(fade) || fade < 14 || fade > 365)) return 'dreaming.fade_after_days must be an integer from 14 to 365';
     return null;
   };
 
