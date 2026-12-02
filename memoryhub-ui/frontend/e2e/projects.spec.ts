@@ -37,6 +37,7 @@ test('user: sees role, stats, quota and policy; viewers and open projects say wh
   const errors = watch(page);
   await page.goto('/#/projects');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects & teams');
+  await expect(page.getByRole('link', { name: 'Request to join…' })).toHaveAttribute('href', /#\/review\?kind=project_access&new=1/);
   const list = page.getByRole('navigation', { name: 'Records' });
   // The invite-only vault is not listed; the open lantern project is.
   await expect(list.getByRole('button')).toHaveCount(3);
