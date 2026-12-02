@@ -23,6 +23,10 @@ test('admin inspects named keys without seeing a personal agent’s activity', a
   const bff = await mockBff(page, 'admin');
   await page.goto('/#/clients');
   await page.getByRole('tab', { name: 'API keys' }).click();
+  const directory = page.getByRole('region', { name: 'Tenant service API keys' });
+  await expect(directory).toContainText('1 total');
+  await expect(directory).toContainText('CI runner');
+  await expect(directory).not.toContainText('Maya laptop');
   await page.getByLabel('Client', { exact: true }).selectOption('claude-code-mchen');
   const table = page.getByRole('region', { name: 'Named API keys' });
   await expect(table).toContainText('User agent key');

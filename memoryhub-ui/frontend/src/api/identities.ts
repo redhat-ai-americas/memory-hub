@@ -13,6 +13,7 @@ import type {
   IdentityView,
   NewApiKey,
   SecretRotatedResponse,
+  ServiceKeysPage,
   UpdateClientPayload,
   UserRow,
 } from '@/types/identities';
@@ -38,6 +39,7 @@ export const identitiesApi = {
   /** User only: link an unowned agent by showing one of its API keys. */
   linkAgent: (apiKey: string) => post<IdentityView>('/identities/link', { api_key: apiKey }),
   apiKeys: (clientId: string) => get<ApiKeysResponse>(`/clients/${enc(clientId)}/keys`),
+  serviceKeys: (offset = 0, limit = 50) => get<ServiceKeysPage>(`/clients/service-keys?offset=${offset}&limit=${limit}`),
   issueApiKey: (clientId: string, body: NewApiKey) => post<ApiKeyCreated>(`/clients/${enc(clientId)}/keys`, body),
   revokeApiKey: (clientId: string, keyId: string) => post<ApiKey>(`/clients/${enc(clientId)}/keys/${enc(keyId)}/revoke`),
 };
