@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import { retrievalApi, type CheckDraft } from '@/api/retrieval';
-import { PageHeader, Tabs, useApp } from '@/components/Shell';
-import { Empty, ErrorState, SkLines, useToast } from '@/components/ui';
+import { EmbedContext, PageHeader, Tabs, useApp } from '@/components/Shell';
+import { Empty, ErrorState, Seg, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { navigate, type HashRoute } from '@/hooks/useHashRoute';
 import type { CheckRun, JobRow, SavedQuery } from '@/types';
 import { errorMessage, fmtRelative } from '@/utils/format';
+import Search from './Search';
 
 const percent = (value: number | null | undefined) => `${Math.round((value ?? 0) * 100)}%`;
 const duration = (value: number | null | undefined) => `${Math.round(value ?? 0)} ms`;
 const DAYS = [1, 7, 30] as const;
-const tabs = ['checks', 'runs', 'health', 'jobs'] as const;
+const tabs = ['checks', 'runs', 'health', 'indexing', 'playground', 'jobs', 'errors'] as const;
 type Tab = (typeof tabs)[number];
 
 const CheckEditor: React.FC<{ initial?: SavedQuery; close: () => void; saved: () => void }> = ({ initial, close, saved }) => {
@@ -118,7 +119,7 @@ const RunCard: React.FC<{ run: CheckRun; comparison?: CheckRun }> = ({ run, comp
   {(run.results ?? []).map((item) => <div className="retrieval-result" key={item.query_id}><b>{item.name}</b><div className="sm muted">{item.query}</div><div className="sm">Found {item.metrics.found} of {item.metrics.expected} · first rank {item.metrics.first_rank ?? '—'}</div>{item.missing.map((missing) => <div className="sm err" key={missing.id}>{missing.id}: {missing.detail}</div>)}</div>)}
 </section>;
 
-const Health: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
+const Health: React.FC<{ days: 1 | 7 | 30; focus?: 'runs' | 'indexing' }> = ({ days, focus = 'runs' }) => {
   const { role } = useApp();
   const state = useApi(() => retrievalApi.health(days), [days]);
   const probe = useApi(() => retrievalApi.probe(), []);
@@ -128,19 +129,20 @@ const Health: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
   const max = Math.max(1, ...health.stages?.map((stage) => stage.p50) ?? []);
   return <>
     <div className="alert" role="status">{role === 'admin' ? 'Operational samples from unbound services and your own searches only. Personal agents and other people are excluded before aggregation.' : 'Your playground searches, check runs and agents linked to you are included.'} Historical telemetry covers the dashboard playground, retrieval checks and MCP searches.</div>
-    <section className="card"><div className="ch"><h2 data-h="3">Search runs · last {days} {days === 1 ? 'day' : 'days'}</h2><button className="btn bl" type="button" onClick={state.reload}>Refresh</button></div>
+    {focus === 'runs' && <section className="card"><div className="ch"><h2 data-h="3">Search runs · last {days} {days === 1 ? 'day' : 'days'}</h2><button className="btn bl" type="button" onClick={state.reload}>Refresh</button></div>
       <div className="stats4 retrieval-stats"><div><b>{health.runs}</b><div className="hint">Runs sampled</div></div><div><b>{duration(health.latency?.p50)}</b><div className="hint">Median latency</div></div><div><b>{duration(health.latency?.p95)}</b><div className="hint">P95 latency</div></div><div><b>{percent(health.empty_share)}</b><div className="hint">No results</div></div></div>
       <div className="sm muted">Average candidates {health.avg?.matched?.toFixed(1) ?? '—'} · delivered {health.avg?.returned?.toFixed(1) ?? '—'} · vector {percent(health.vector_share)}</div>
-    </section>
+    </section>}
+    {focus === 'indexing' && <section className="card"><div className="ch"><h2 data-h="3">Indexing &amp; reranker</h2><button className="btn bl" type="button" onClick={state.reload}>Refresh</button></div><p className="sm muted">Operational timings and sources within the permitted sample.</p></section>}
     <div className="grid-2-1"><section className="card"><h2 data-h="3">Pipeline stages</h2>{health.stages?.length ? health.stages.map((stage) => <div className="retrieval-stage" key={stage.name}><span>{stage.name}</span><div className="retrieval-track"><i style={{ width: `${Math.max(2, 100 * stage.p50 / max)}%` }} /></div><b>{duration(stage.p50)}</b></div>) : <p className="sm muted">No stage timings in this period.</p>}</section>
       <section className="card"><h2 data-h="3">Sources & reranker</h2><div className="sm">{Object.entries(health.sources ?? {}).map(([name, count]) => <div key={name}>{name}: {count}</div>)}</div><div className="sm" style={{ marginTop: 12 }}>{Object.entries(health.rerank ?? {}).map(([name, count]) => <div key={name}>Rerank {name}: {count}</div>)}</div><div className="sm muted" style={{ marginTop: 12 }}>Current service probe: {probe.error ? 'unavailable' : probe.loading ? 'checking…' : probe.data ? 'available' : 'unknown'}</div></section></div>
     <section className="card"><h2 data-h="3">Where candidates are cut</h2>{Object.entries(health.cut ?? {}).map(([name, fraction]) => <div className="retrieval-stage" key={name}><span>{name}</span><div className="retrieval-track"><i style={{ width: `${Math.min(100, fraction * 100)}%` }} /></div><b>{percent(fraction)}</b></div>)}</section>
   </>;
 };
 
-export const Jobs: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
+export const Jobs: React.FC<{ days: 1 | 7 | 30; initialStatus?: string }> = ({ days, initialStatus = '' }) => {
   const toast = useToast();
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [kind, setKind] = useState('');
   const [correlation, setCorrelation] = useState('');
   const state = useApi(() => retrievalApi.operations(days, status, kind, correlation), [days, status, kind, correlation], 15000);
@@ -160,19 +162,37 @@ export const Jobs: React.FC<{ days: 1 | 7 | 30 }> = ({ days }) => {
 /** Saved checks and operations, visually adapted from the redesign's Quality and RetrievalOps screens. */
 const RetrievalOps: React.FC<{ route: HashRoute }> = ({ route }) => {
   const { role } = useApp();
-  const requested = route.params.get('view') ?? 'checks';
-  const tab: Tab = tabs.includes(requested as Tab) ? requested as Tab : 'checks';
+  const requested = route.params.get('view') ?? (role === 'admin' ? 'runs' : 'checks');
+  const tab: Tab = tabs.includes(requested as Tab) ? requested as Tab : role === 'admin' ? 'runs' : 'checks';
   const days = DAYS.includes(Number(route.params.get('days')) as 1 | 7 | 30) ? Number(route.params.get('days')) as 1 | 7 | 30 : 7;
+  const [checkView, setCheckView] = useState<'checks' | 'runs'>('checks');
+  const checkState = useApi(() => retrievalApi.checks(), []);
+  const failed = useApi(() => role === 'admin' ? retrievalApi.operations(days, 'failed') : Promise.resolve(null), [role, days]);
   const move = (view: Tab, period = days) => {
     const params = new URLSearchParams();
-    if (view !== 'checks') params.set('view', view);
+    if (view !== (role === 'admin' ? 'runs' : 'checks')) params.set('view', view);
     if (period !== 7) params.set('days', String(period));
     navigate('/quality', params, { replace: true });
   };
-  return <><PageHeader title={role === 'admin' ? 'Retrieval health & operations' : 'Retrieval checks'} description={role === 'admin' ? 'Search health, saved checks and job history within your permitted operational view.' : 'Check which memories search returns, compare runs and inspect your own search health.'}
-    actions={<label className="sm">Period <select aria-label="Period" value={days} onChange={(e) => move(tab, Number(e.target.value) as 1 | 7 | 30)}><option value={1}>24 hours</option><option value={7}>7 days</option><option value={30}>30 days</option></select></label>}
-    tabs={<Tabs label="Retrieval operations" value={tab} onChange={(value) => move(value as Tab)} tabs={[{ value: 'checks', label: role === 'admin' ? 'My checks' : 'Checks' }, { value: 'runs', label: 'Runs & compare' }, { value: 'health', label: role === 'admin' ? 'Search health' : 'My search health' }, { value: 'jobs', label: 'Background jobs' }]} />}
-  /><div className="body retrieval-ops">{tab === 'checks' ? <Checks /> : tab === 'runs' ? <Runs /> : tab === 'health' ? <Health days={days} /> : <Jobs days={days} />}</div></>;
+  return <><PageHeader title={role === 'admin' ? 'Retrieval health & operations' : 'Retrieval checks'}
+    description={role === 'admin'
+      ? 'How search works across the permitted tenant operations: stage timings, reranker behavior and background jobs. Personal sessions are excluded before aggregation.'
+      : 'Check which memories search returns, compare runs and inspect your own search health.'}
+    actions={<Seg label="Period" value={String(days)} onChange={(value) => move(tab, Number(value) as 1 | 7 | 30)} options={[{ value: '1', label: '24 h' }, { value: '7', label: '7 d' }, { value: '30', label: '30 d' }]} />}
+    tabs={<Tabs label="Retrieval operations" value={tab} onChange={(value) => move(value as Tab)} tabs={role === 'admin'
+      ? [{ value: 'runs', label: 'Search runs' }, { value: 'checks', label: 'Org checks', count: checkState.data?.checks.length ?? null },
+        { value: 'indexing', label: 'Indexing & reranker' }, { value: 'playground', label: 'Search playground' },
+        { value: 'jobs', label: 'Background jobs' }, { value: 'errors', label: 'Errors', count: failed.data?.items.length ?? null }]
+      : [{ value: 'checks', label: 'Checks' }, { value: 'runs', label: 'Runs & compare' }, { value: 'health', label: 'My search health' }, { value: 'jobs', label: 'Background jobs' }]} />}
+  />
+    {tab === 'playground' ? <EmbedContext.Provider value={{ showTitle: false }}><Search route={route} /></EmbedContext.Provider> :
+      <div className="body retrieval-ops">{tab === 'checks' && role === 'admin' ? <>
+        <Seg label="Org checks" value={checkView} onChange={(value) => setCheckView(value as 'checks' | 'runs')} options={[{ value: 'checks', label: 'Checks' }, { value: 'runs', label: 'Runs & compare' }]} />
+        {checkView === 'checks' ? <Checks /> : <Runs />}
+      </> : tab === 'checks' ? <Checks /> : tab === 'runs' && role === 'user' ? <Runs />
+        : tab === 'runs' || tab === 'health' || tab === 'indexing' ? <Health days={days} focus={tab === 'indexing' ? 'indexing' : 'runs'} />
+          : <Jobs key={tab} days={days} initialStatus={tab === 'errors' ? 'failed' : ''} />}</div>}
+  </>;
 };
 
 export default RetrievalOps;
