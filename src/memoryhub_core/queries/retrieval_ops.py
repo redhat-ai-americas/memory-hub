@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Float, cast, func, or_, select, true
+from sqlalchemy import Float, cast, func, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
@@ -72,6 +72,27 @@ async def own_run_by_id(db: AsyncSession, access: Access, run_id: uuid.UUID) -> 
 def operational_visibility(model, access: Access):
     own = model.owner_id == access.principal.username
     return or_(own, model.actor_kind == "service") if access.principal.role == "admin" else own
+
+
+async def database_ready(db: AsyncSession) -> None:
+    """Verify the database connection used by dashboard read models."""
+    await db.execute(text("SELECT 1"))
+
+
+async def job_health(db: AsyncSession, access: Access) -> dict[str, int]:
+    """Count only jobs in the caller's operational view."""
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+    stale = datetime.now(UTC) - timedelta(minutes=15)
+    row = (await db.execute(select(
+        func.count(),
+        func.count().filter(BackgroundJob.status == "failed"),
+        func.count().filter(BackgroundJob.status == "running", BackgroundJob.started_at < stale),
+    ).where(
+        BackgroundJob.tenant_id == access.principal.tenant_id,
+        operational_visibility(BackgroundJob, access),
+        BackgroundJob.started_at >= cutoff,
+    ))).one()
+    return {"total": row[0], "failed": row[1], "stale": row[2]}
 
 
 async def jobs(

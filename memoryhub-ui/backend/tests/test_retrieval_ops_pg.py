@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -263,3 +264,34 @@ async def test_failed_job_keeps_a_sanitized_error_and_can_retry(ops):
     assert len(all_jobs) == 2
     assert all_jobs[0]["retry_of"] == job["id"]
     assert all_jobs[0]["correlation_id"] == job["correlation_id"]
+
+
+async def test_component_health_is_admin_only_and_isolates_failures_and_personal_jobs(ops, monkeypatch):
+    from src import component_health
+
+    async def remote(key, name, _url):
+        return component_health._item(key, name, "down" if key == "mcp" else "healthy")
+
+    async def model(key, name, configured, _call):
+        return component_health._item(key, name, "down" if configured else "not_configured")
+
+    monkeypatch.setattr(component_health, "_http_component", remote)
+    monkeypatch.setattr(component_health, "_model_component", model)
+    async with ops["sessions"]() as db:
+        for owner, kind, status in (("alice", "human", "failed"), ("ingest", "service", "ok")):
+            db.add(BackgroundJob(tenant_id=TENANT, owner_id=owner, actor_kind=kind,
+                                 kind="retrieval_checks", label="Check", status=status,
+                                 trigger="manual", started_at=datetime.now(UTC)))
+        await db.commit()
+
+    ops["act_as"]("alice")
+    assert (await ops["http"].get("/api/operations/component-health")).status_code == 403
+    ops["act_as"]("root")
+    response = await ops["http"].get("/api/operations/component-health")
+    assert response.status_code == 200, response.text
+    items = {item["key"]: item for item in response.json()["items"]}
+    assert items["database"]["status"] == "healthy"
+    assert items["mcp"]["status"] == "down"
+    assert items["auth"]["status"] == "healthy"
+    assert items["jobs"]["status"] == "healthy"
+    assert "0 failed" in items["jobs"]["detail"]
