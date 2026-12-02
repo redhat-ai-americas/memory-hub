@@ -28,10 +28,10 @@ def _parse(value) -> datetime | None:
 
 
 def _status(active: bool, created_at, last_used_at, visible: bool) -> str | None:
-    if not active:
-        return "revoked"
     if not visible:
         return None
+    if not active:
+        return "revoked"
     now = datetime.now(UTC)
     last, created = _parse(last_used_at), _parse(created_at)
     if last is None:

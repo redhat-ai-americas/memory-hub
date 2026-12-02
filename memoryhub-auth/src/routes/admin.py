@@ -7,12 +7,13 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
 from src.models import AgentOwnerBinding, ApiKey, OAuthClient
+from src.queries import active_client_for_key
 from src.schemas import (
     ApiKeyCreatedResponse,
     ApiKeyResponse,
@@ -381,19 +382,9 @@ async def verify_api_key(
     Used to link an existing agent to the person who holds its key. It does
     not count as a use of the key.
     """
-    key_hash = hashlib.sha256(body.api_key.encode()).hexdigest()
-    now = datetime.now(UTC)
-    client = (await session.execute(select(OAuthClient).where(
-        OAuthClient.api_key_hash == key_hash, OAuthClient.tenant_id == body.tenant_id, OAuthClient.active,
-    ))).scalar_one_or_none()
-    if client is None:
-        client = (await session.execute(
-            select(OAuthClient).join(ApiKey, ApiKey.client_id == OAuthClient.client_id).where(
-                ApiKey.key_hash == key_hash, ApiKey.revoked_at.is_(None),
-                or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
-                OAuthClient.tenant_id == body.tenant_id, OAuthClient.active,
-            )
-        )).scalar_one_or_none()
-    if client is None:
+    found = await active_client_for_key(session, hashlib.sha256(body.api_key.encode()).hexdigest(),
+                                        tenant_id=body.tenant_id)
+    if found is None:
         raise HTTPException(status_code=404, detail="No active client in this tenant holds that key")
+    client, _key = found
     return VerifyApiKeyResponse(client_id=client.client_id, identity_type=client.identity_type)
