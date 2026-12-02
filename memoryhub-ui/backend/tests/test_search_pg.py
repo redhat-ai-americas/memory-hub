@@ -272,6 +272,8 @@ async def test_embedding_outage_falls_back_visibly_without_widening_visibility(s
     payload = await sp["search"](query="lighthouse", max_results=50)
     assert payload["retrieval"] == "text" and "connection refused" in payload["fallback_reason"]
     assert set(ids(payload)) == {str(c[k].id) for k in ("alice_note", "kite", "kite_low", "org")}
+
+
     assert payload["ranking_path"] == "keyword"
     health = await sp["http"].get("/api/search/health")
     assert health.status_code == 200
@@ -282,6 +284,24 @@ async def test_embedding_outage_falls_back_visibly_without_widening_visibility(s
     payload = await sp["search"](query="lighthouse", max_results=50)
     assert payload["retrieval"] == "text" and "HTTP 503" in payload["fallback_reason"]
     assert set(ids(payload)) == {str(c[k].id) for k in ("alice_note", "kite", "kite_low", "org")}
+
+
+async def test_keyword_fallback_counts_matches_and_stops_at_the_last_page(sp):
+    await _corpus(sp)
+    sp["who"]["embedding"] = DownEmbedding()
+
+    missing = await sp["search"](query="unfindabletokenxyz", max_results=2)
+    assert missing["retrieval"] == "text"
+    assert missing["total_matching"] == 0
+    assert missing["results"] == []
+    assert missing["has_more"] is False and missing["next_offset"] is None
+
+    first = await sp["search"](query="lighthouse", max_results=2)
+    second = await sp["search"](query="lighthouse", max_results=2, offset=first["next_offset"])
+    assert first["total_matching"] == second["total_matching"] == 4
+    assert first["has_more"] is True
+    assert second["has_more"] is False and second["next_offset"] is None
+    assert set(ids(first)).isdisjoint(ids(second))
 
 
 async def test_health_reports_a_working_embedding_service(sp):
