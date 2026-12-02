@@ -295,6 +295,9 @@ def test_namespace_and_issuer_defaults(tmp_path):
 @pytest.fixture
 def http_app(fake, monkeypatch):
     _, client = fake
+    # Earlier route tests may override get_access; this fixture exercises the
+    # real principal/profile path and must start with its own dependencies.
+    app.dependency_overrides.clear()
     settings = _settings()
     adapter = OpenShiftRbac(settings, kube=client, clock=Clock())
     monkeypatch.setattr(identity, "rbac_adapter_for", lambda _settings: adapter)
