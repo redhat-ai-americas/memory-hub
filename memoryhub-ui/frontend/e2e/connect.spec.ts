@@ -16,14 +16,14 @@ test('Connect uses the deployment endpoints and the selected project', async ({ 
 test('Connection check shows honest partial results and history', async ({ page }) => {
   const bff = await mockBff(page, 'user');
   await page.goto('/#/identities?view=verify');
-  await expect(page.getByText('No check has run yet.')).toBeVisible();
+  await expect(page.getByText('No check has run yet', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Run check' }).click();
-  await expect(page.getByRole('status')).toContainText('partial');
+  await expect(page.getByRole('status')).toContainText('Partly checked');
   await expect(page.getByText('Host tool discovery').first()).toBeVisible();
   await expect(page.getByText('Not run', { exact: true })).toHaveCount(2);
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Next steps' })).toContainText('agent host');
   await page.reload();
-  await expect(page.getByRole('status')).toContainText('partial');
+  await expect(page.getByRole('status')).toContainText('Partly checked');
   expect(bff.unknown).toEqual([]);
 });
