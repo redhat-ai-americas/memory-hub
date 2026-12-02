@@ -2,6 +2,23 @@ import { expect, test } from '@playwright/test';
 import { mockBff } from './fixtures';
 import { createOauthPolicyMock } from './oauth-policy.fixtures';
 
+test('admin client table hides a personal agent’s last use and owner name', async ({ page }) => {
+  const bff = await mockBff(page, 'admin', (key, payload) => key === 'GET /api/clients'
+    ? (payload as Record<string, unknown>[]).map((client) => ({ ...client,
+      bound: client.identity_type === 'user',
+      status: client.identity_type === 'user' ? null : 'active',
+      last_used_at: '2026-11-18T12:00:00Z',
+    })) : payload);
+  await page.goto('/#/clients');
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Last used' })).toBeVisible();
+  const personal = table.getByRole('row').filter({ hasText: 'claude-code-mchen' });
+  await expect(personal).toContainText('Bound to a person');
+  await expect(personal).toContainText('Not visible');
+  await expect(table.getByRole('row').filter({ hasText: 'curator-agent' })).toContainText('You');
+  expect(bff.unknown).toEqual([]);
+});
+
 test('admin sees the enforced client policy', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   await page.goto('/#/clients');

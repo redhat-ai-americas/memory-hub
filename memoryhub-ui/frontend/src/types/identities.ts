@@ -19,8 +19,9 @@ export interface ClientResponse {
   updated_at: string;
   /** This person owns the client (bound owner); only owners rotate credentials. */
   owned?: boolean;
-  /** Newer servers: bound to a person, and last use and status where the viewer may see them. */
+  /** The owner's name is never included; Admins may only know whether an agent is bound. */
   bound?: boolean | null;
+  /** Hidden by the BFF for user agents when the viewer is an administrator. */
   last_used_at?: string | null;
   status?: 'new' | 'active' | 'stale' | 'revoked' | null;
 }

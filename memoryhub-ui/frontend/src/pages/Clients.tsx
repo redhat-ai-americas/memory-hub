@@ -158,9 +158,9 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
                 <thead>
                   <tr>
                     <th>Client</th>
-                    <th>Type</th>
+                    <th>Owner</th>
                     <th>Scopes allowed</th>
-                    <th>Updated</th>
+                    <th>Last used</th>
                     <th>Status</th>
                     <th>
                       <span className="vh">Actions</span>
@@ -172,14 +172,15 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
                     <tr key={c.client_id} className={c.client_id === focusClient ? 'is-sel' : ''}>
                       <td>
                         <b>{c.client_name}</b>
-                        <div className="mono sm muted">{c.client_id}</div>
+                        <div className="mono sm muted">{c.client_id} · {c.identity_type === 'service' ? 'service' : 'user agent'}</div>
                       </td>
-                      <td>{c.identity_type === 'service' ? 'service' : 'user agent'}</td>
+                      <td className="sm">{role === 'user' || c.owned ? 'You' : c.bound ? 'Bound to a person' : c.bound === false ? 'No person owner' : 'Not reported'}</td>
                       <td className="sm" style={{ maxWidth: 260 }}>
                         {c.default_scopes.map((x) => x.replace(/^memory:/, '')).join(' · ') || '—'}
                       </td>
                       <td className="sm" style={{ whiteSpace: 'nowrap' }}>
-                        {fmtRelative(c.updated_at)}
+                        {role === 'admin' && (c.identity_type === 'user' || c.status === null) ? 'Not visible' :
+                          c.last_used_at ? fmtRelative(c.last_used_at) : c.status ? 'Never' : 'Not reported'}
                       </td>
                       <td>
                         <span className={`lbl ${c.active ? 'grn' : 'g'}`}>{c.active ? 'Active' : 'Revoked'}</span>
