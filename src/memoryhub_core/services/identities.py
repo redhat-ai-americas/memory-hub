@@ -7,11 +7,10 @@ commits. A binding takes effect on the person's next request, because the
 dashboard loads grants from it on every request
 (``queries.identities.load_human_grants``).
 
-``people`` identifies names that must not be treated as OAuth agents. It is
-also used when a person proves ownership of an unclaimed agent. An Admin may
-assign an agent to an exact SSO username that has not signed in yet, as with
-an OpenShift subject grant; the binding takes effect for that username when
-they authenticate.
+``people`` identifies names that must not be treated as OAuth agents. Bootstrap
+mode uses the dashboard lists; RBAC mode uses verified, enabled human profiles.
+An Admin may assign an agent to an exact SSO username that has not signed in
+yet; the binding takes effect when that person authenticates.
 """
 
 from __future__ import annotations

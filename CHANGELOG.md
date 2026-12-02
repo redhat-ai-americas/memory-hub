@@ -226,11 +226,11 @@ Not yet published.
   OpenShift for `user:info user:check-access` only, and re-checks the person
   at every refresh and for every token of an agent they own. Denials refuse
   without revoking; an unreachable API answers `503`. Refresh tokens record
-  their `origin` (migration 003).
+   their `origin` (auth migration 004).
 - **Session integrity (#744)**: refresh and personal-agent tokens verify the
   person's OpenShift `uid` and the shared identity registry; identity
   changes revoke. Refresh-token families with reuse detection (RFC 9700)
-  and an absolute session age (`AUTH_SESSION_MAX_AGE`, migration 004).
+   and an absolute session age (`AUTH_SESSION_MAX_AGE`, auth migration 005).
   Non-service clients need a verified owner. Admin endpoints end a person's
   sessions and block or re-enable them.
 

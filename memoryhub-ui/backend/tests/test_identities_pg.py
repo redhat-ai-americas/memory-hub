@@ -15,6 +15,7 @@ agent); svc-bot is a service client; orphan-bot has no owner.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -24,6 +25,7 @@ from memoryhub_core.authorization.human import Access, Principal
 from memoryhub_core.exceptions import IdentityConflictError
 from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.audit import AuditLog
+from memoryhub_core.models.human_identity import HumanIdentity
 from memoryhub_core.queries.identities import load_human_grants
 from memoryhub_core.services import identities as identity_service
 from sqlalchemy import delete, select, text
@@ -258,6 +260,32 @@ async def test_two_owner_changes_at_once_leave_one_binding(auth):
     events = await _events(auth, "identity.owner_changed")
     assert len(bindings) == 1 and bindings[0].owner == events[-1].event_metadata["owner"]
     assert events[-1].event_metadata["previous_owner"] == events[0].event_metadata["owner"]
+
+
+async def test_rbac_owner_assignment_uses_verified_people_in_the_tenant(auth):
+    username = f"verified-{uuid.uuid4().hex[:12]}"
+    blocked = f"blocked-{uuid.uuid4().hex[:12]}"
+    other = f"other-{uuid.uuid4().hex[:12]}"
+    async with auth["sessions"]() as db:
+        for tenant, name, disabled in ((TENANT, username, None), (TENANT, blocked, NOW),
+                                       ("another-tenant", other, None)):
+            db.add(HumanIdentity(tenant_id=tenant, issuer="test", subject=name,
+                                 username=name, disabled_at=disabled))
+        await db.commit()
+    current = app.dependency_overrides[get_settings]()
+    app.dependency_overrides[get_settings] = lambda: current.model_copy(
+        update={"ui_role_source": "openshift-rbac", "ui_allowed_users": "", "ui_admin_users": ""})
+    auth["act_as"]("admin", "admin")
+    http = auth["http"]
+    for unknown in (blocked, other, "never-verified"):
+        refused = await http.put("/api/identities/orphan-bot/owner", json={"owner": unknown})
+        assert refused.status_code == 409
+    assigned = await http.put("/api/identities/orphan-bot/owner", json={"owner": username})
+    assert assigned.status_code == 200 and assigned.json()["bound"] is True
+    async with auth["sessions"]() as db:
+        owners = await db.execute(select(AgentOwner.owner).where(
+            AgentOwner.tenant_id == TENANT, AgentOwner.client_id == "orphan-bot"))
+        assert owners.scalar_one() == username
 
 
 async def test_stand_alone_keys(auth):
