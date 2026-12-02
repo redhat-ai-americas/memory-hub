@@ -161,7 +161,15 @@ export const Jobs: React.FC<{ days: 1 | 7 | 30; initialStatus?: string }> = ({ d
   };
   if (state.error && !state.data) return <ErrorState error={state.error} onRetry={state.reload} />;
   if (!state.data) return <section className="card"><SkLines lines={6} /></section>;
+  const dailyMax = Math.max(1, ...state.data.by_day.map((day) => day.ok + day.failed + day.running));
   return <>
+    <section className="card" aria-label="Daily job outcomes">
+      <h2 data-h="3">Daily job outcomes</h2>
+      {state.data.by_day.length ? state.data.by_day.map((day) => <div className="retrieval-stage" key={day.date}>
+        <span>{day.date}</span><div className="retrieval-track"><i style={{ width: `${100 * (day.ok + day.failed + day.running) / dailyMax}%` }} /></div>
+        <b>{day.ok} done · {day.failed} failed · {day.running} running</b>
+      </div>) : <p className="sm muted">No jobs in this period.</p>}
+    </section>
     {state.data.kinds.length > 0 && <div className="kgrid" aria-label="Job kinds">
       {state.data.kinds.map((item) => <button key={item.kind} type="button" className={`card kcard opk ${kind === item.kind ? 'on' : ''}`}
         aria-pressed={kind === item.kind} onClick={() => setKind(kind === item.kind ? '' : item.kind)}>
