@@ -29,22 +29,27 @@ test('person sees only own activity and can dismiss getting started', async ({ p
   expect(bff.unknown).toEqual([]);
 });
 
-test('admin sees service-only trend and component health without agent-use figures', async ({ page }) => {
+test('admin sees the tenant layout with service-only activity and six ranges', async ({ page }) => {
   const bff = await mockBff(page, 'admin', undefined, [summaryFixture]);
   await page.goto('/#/overview');
-  await expect(page.getByText('Service searches · 24 hours')).toBeVisible();
-  await expect(page.getByText('Agent use of your memories')).toHaveCount(0);
+  await expect(page.getByText('Searches · 24 h')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Manage users/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Memories by scope' })).toContainText('Private');
+  await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('robotics');
+  await expect(page.getByRole('region', { name: 'Recent activity' })).toContainText('curator-service');
+  await expect(page.getByRole('region', { name: 'Agent usage' })).toContainText('50%');
+  await expect(page.getByRole('region', { name: 'Agent usage' })).toContainText('Personal agent activity is excluded');
   const health = page.getByRole('region', { name: 'Component health' });
   await expect(health).toContainText('Embedding');
   await expect(health).toContainText('Auth service');
   await expect(health).toContainText('Background jobs');
-  await expect(health.locator('dd').nth(0)).toHaveText('Healthy');
-  await expect(health.locator('dd').nth(1)).toHaveText('Unavailable');
-  await expect(health.locator('dd').nth(2)).toHaveText('Healthy');
-  await expect(page.getByLabel('Pending approvals')).toContainText('4');
-  await expect(page.getByLabel('Governance usage')).toContainText('12 / 20');
-  await expect(page.getByLabel('Governance usage')).toContainText('420 tokens per search');
-  await page.getByRole('group', { name: 'Activity range' }).getByRole('button', { name: '30d' }).click();
+  await expect(health.locator('.hrow').nth(0)).toContainText('Healthy');
+  await expect(health.locator('.hrow').nth(1)).toContainText('Unavailable');
+  await expect(health.locator('.hrow').nth(2)).toContainText('Healthy');
+  await expect(page.getByLabel('Quotas and governance')).toContainText('12 / 20');
+  await expect(page.getByLabel('Context assembly')).toContainText('420');
+  await page.getByRole('group', { name: 'Memory operation range' }).getByRole('button', { name: '1h' }).click();
+  await page.getByRole('group', { name: 'Memory operation range' }).getByRole('button', { name: 'All time' }).click();
   expect(bff.calls).toContain('GET /api/overview');
   expect(bff.unknown).toEqual([]);
 });

@@ -90,7 +90,7 @@ const SnapshotPanels: React.FC<{ refreshEpoch: number }> = ({ refreshEpoch }) =>
     <div className="grid-2-1">
       <section className="card span-2" aria-label="Operation trends">
         <div className="ch"><h2 data-h="3">Memory operations</h2><div className="seg" role="group" aria-label="Activity range">{([1, 7, 30] as const).map((value) => <button key={value} className={days === value ? 'on' : ''} aria-pressed={days === value} onClick={() => setDays(value)}>{value}d</button>)}</div></div>
-        {error ? <ErrorState error={error} onRetry={reload} /> : loading && !data ? <p>Loading activity…</p> : data?.activity.length ? <ActivityChart data={data.activity.map((point) => ({ ...point, date: `${point.date}T00:00:00Z` }))} bucketSeconds={86400} range={days === 1 ? '1d' : days === 7 ? '7d' : '30d'} height={220} /> : <p className="sm muted">No visible writes or searches in this period.</p>}
+        {error ? <ErrorState error={error} onRetry={reload} /> : loading && !data ? <p>Loading activity…</p> : data?.activity.length ? <ActivityChart data={data.activity.map((point) => ({ ...point, date: point.date.includes('T') ? point.date : `${point.date}T00:00:00Z` }))} bucketSeconds={data.activity_bucket_seconds ?? 86400} range={days === 1 ? '1d' : days === 7 ? '7d' : '30d'} height={220} /> : <p className="sm muted">No visible writes or searches in this period.</p>}
       </section>
       <section className="card" aria-label="Memory categories"><h2 data-h="3">Memory categories</h2>
         {data?.categories.length ? <ul>{data.categories.map((item) => <li key={item.name}><a href={buildHash('/memories', { domain: item.name })}>{item.name}</a> · {fmtInt(item.memory_count)}</li>)}</ul> : <p className="sm muted">No categories in visible memories.</p>}

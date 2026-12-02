@@ -53,6 +53,11 @@ export const BFF_ROUTES: [string, RegExp][] = [
   // GET /api/rules/{id}/history exists but answers only a local technical caller
   // with the service key (403 for every person), so the dashboard must not call it.
   ['GET', /^\/api\/stats$/],
+  // Overview composes these established BFF capabilities. Page-specific
+  // fixtures can override the generic responses below.
+  ['GET', /^\/api\/me\/requests$/],
+  ['GET', /^\/api\/review$/],
+  ['GET', /^\/api\/search\/health$/],
   ['GET', /^\/api\/users$/],
 ];
 
@@ -285,6 +290,9 @@ function respond(role: Role, method: string, path: string, url: URL, body: unkno
   if (path === '/api/nav-counts') return { memories: 40, review_queue: user ? 0 : 1 };
   if (path === '/api/nav-features') return {};
   if (path === '/api/public-config') return { mcp_url: 'https://mcp.test/mcp/', auth_url: 'https://auth.test' };
+  if (path === '/api/me/requests') return { counts: { open: 0 }, items: [] };
+  if (path === '/api/review') return { counts: {}, items: [], total: 0 };
+  if (path === '/api/search/health') return { runs: 0, avg: { tokens: 0 } };
   if (path === '/api/stats')
     return {
       total_memories: 40,

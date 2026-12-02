@@ -4,6 +4,8 @@ import type { Scope } from './session';
 /** GET /api/overview: the same Core aggregates for User and Admin. */
 export interface OverviewSnapshot {
   range_days: 1 | 7 | 30;
+  activity_period: OverviewRange;
+  activity_bucket_seconds: number;
   visibility: 'own' | 'service_and_self';
   memories: { current: number; new_7d: number; previous_7d: number };
   scopes: { scope: string; count: number }[];
@@ -11,6 +13,11 @@ export interface OverviewSnapshot {
   activity: { date: string; writes: number; searches: number }[];
   searches: { last_24h: number };
   agent_usage: null | { days: number; served: number; used: number; skipped: number; full: number; use_rate: number | null; memories_served: number };
+  /** Admin only. Already filtered in Core by the admin audit policy. */
+  service_identities: number | null;
+  policy_blocks_7d: number | null;
+  actor_activity: { actor: string; kind: 'self' | 'service'; writes: number; searches: number }[];
+  recent: { id: number; timestamp: string; event_type: string; actor_id: string; scope: string; memory_id: string | null; decision: 'allowed' | 'denied' }[];
 }
 
 export interface SearchComponentHealth {

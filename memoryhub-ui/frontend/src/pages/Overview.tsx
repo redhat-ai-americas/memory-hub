@@ -8,6 +8,7 @@ import type { ContradictionStats, StatsResponse } from '@/types';
 import { fmtInt, fmtRelative, scopeMeta, truncate } from '@/utils/format';
 import { memoryHref, WriteMemoryModal } from './common';
 import SnapshotPanels from './overview/SnapshotPanels';
+import TenantOverview from './overview/TenantOverview';
 
 /** A KPI tile. With an href the whole tile is a link to the records behind the number. */
 const KpiCard: React.FC<{ label: string; href?: string; loading: boolean; value?: React.ReactNode; sub?: React.ReactNode }> = ({
@@ -59,7 +60,7 @@ interface OverviewData {
  * writes, MCP health) and GET /api/contradictions/stats. Both are already
  * limited to what the viewer may see.
  */
-const Overview: React.FC = () => {
+const PersonOverview: React.FC = () => {
   const { role, tenant, refreshCounts } = useApp();
   const [writing, setWriting] = useState(false);
   const [snapshotRefresh, setSnapshotRefresh] = useState(0);
@@ -268,6 +269,11 @@ const Overview: React.FC = () => {
       {writing && <WriteMemoryModal onClose={() => setWriting(false)} onSaved={() => reload()} />}
     </>
   );
+};
+
+const Overview: React.FC = () => {
+  const { role } = useApp();
+  return role === 'admin' ? <TenantOverview /> : <PersonOverview />;
 };
 
 export default Overview;
