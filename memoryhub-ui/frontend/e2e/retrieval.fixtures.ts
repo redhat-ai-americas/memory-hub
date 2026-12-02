@@ -55,7 +55,13 @@ export function createRetrievalMock(_role: Role): BffFixture & { state: { checks
       if (path === '/api/operations') {
         const status = url.searchParams.get('status');
         const correlation = url.searchParams.get('correlation_id');
-        return { items: state.jobs.filter((job) => (!status || job.status === status) && (!correlation || job.correlation_id === correlation)), kinds: [{ kind: 'retrieval_checks', label: 'Retrieval checks', ok: state.jobs.length, failed: 0, running: 0, avg_ms: 20, p95_ms: 20 }], days: Number(url.searchParams.get('days')), scope: role === 'admin' ? 'service_and_own' : 'own' };
+        const kind = url.searchParams.get('kind');
+        const visible = state.jobs.filter((job) => (!status || job.status === status) && (!kind || job.kind === kind)
+          && (!correlation || job.correlation_id === correlation));
+        return { items: visible, kinds: [{ kind: 'retrieval_checks', label: 'Retrieval checks', ok: state.jobs.length, failed: 0, running: 0, avg_ms: 20, p95_ms: 20 }],
+          by_day: visible.length ? [{ date: now.slice(0, 10), ok: visible.filter((job) => job.status === 'ok').length,
+            failed: visible.filter((job) => job.status === 'failed').length, running: visible.filter((job) => job.status === 'running').length }] : [],
+          days: Number(url.searchParams.get('days')), scope: role === 'admin' ? 'service_and_own' : 'own' };
       }
       if (path.endsWith('/retry')) return { ok: true };
       return { detail: 'Not Found' };

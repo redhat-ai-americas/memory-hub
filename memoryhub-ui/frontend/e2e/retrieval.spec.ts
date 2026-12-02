@@ -27,6 +27,8 @@ test('a person runs a check, compares history and sees a missing expected memory
   await expect(page.getByRole('heading', { name: 'Run history' })).toBeVisible();
   await page.getByLabel('Compare with').selectOption(fixture.state.runs[1].id);
   await expect(page.getByText('Outside the result limit')).toBeVisible();
+  await page.getByRole('tab', { name: 'Background jobs' }).click();
+  await expect(page.getByRole('region', { name: 'Daily job outcomes' })).toContainText('2 done');
   expect(bff.unknown).toEqual([]);
 });
 
