@@ -2,6 +2,7 @@
 
 import uuid
 from collections import Counter
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +19,24 @@ from memoryhub_core.queries.filters import (
     has_contradictions,
     memory_writer,
 )
+
+
+async def timeline_points(
+    db: AsyncSession, access: Access, filters: MemoryFilters, *,
+    field: str, days: int, limit: int, now: datetime,
+) -> tuple[int, datetime | None, list[MemoryNode]]:
+    """The browser's authorized selection as dated points, newest first."""
+    column = MemoryNode.created_at if field == "created" else MemoryNode.updated_at
+    where = browse_conditions(access, filters)
+    if days:
+        where.append(column >= now - timedelta(days=days))
+    total, first = (await db.execute(
+        select(func.count(), func.min(column)).select_from(MemoryNode).where(*where)
+    )).one()
+    nodes = (await db.execute(
+        select(MemoryNode).where(*where).order_by(column.desc(), MemoryNode.id).limit(limit)
+    )).scalars().all()
+    return total, first, nodes
 
 
 async def browse_page(
