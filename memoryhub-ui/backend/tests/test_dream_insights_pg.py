@@ -145,6 +145,29 @@ async def test_theme_acceptance_uses_normal_curation_and_keeps_provenance(dreams
         assert len(node.metadata_["source_memory_ids"]) == 3
 
 
+async def test_tenant_size_trigger_controls_the_next_dreaming_run(dreams_env):
+    http = dreams_env["http"]
+    async with dreams_env["sessions"]() as db:
+        db.add(TenantSettings(tenant_id=TENANT, values={"curation": {"size_trigger_records": 4}}))
+        await db.commit()
+    for index in range(3):
+        note = await dreams_env["seed"](f"Atlas calibration fact {index}", scope="project")
+        async with dreams_env["sessions"]() as db:
+            await db.execute(update(MemoryNode).where(MemoryNode.id == note.id).values(domains=["Atlas"]))
+            await db.commit()
+    before = await http.post("/api/dreams/run")
+    assert before.status_code == 200, before.text
+    assert all(item["kind"] != "themes" for item in before.json()["insights"])
+
+    async with dreams_env["sessions"]() as db:
+        row = await db.get(TenantSettings, TENANT)
+        row.values = {"curation": {"size_trigger_records": 3}}
+        await db.commit()
+    after = await http.post("/api/dreams/run")
+    assert after.status_code == 200, after.text
+    assert any(item["kind"] == "themes" for item in after.json()["insights"])
+
+
 async def test_due_schedule_runs_once_and_reschedules_under_database_lock(dreams_env):
     http = dreams_env["http"]
     response = await http.put("/api/dreams/settings", json={"schedule": "nightly", "window": "06:00"})
