@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '@/api/client';
 import { searchApi } from '@/api/search';
 import { savedQueriesApi } from '@/api/savedQueries';
+import { contextPacksApi } from '@/api/contextPacks';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { copyText, Empty, ErrorState, Icon, SkLines, Standby, Tokens, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -71,6 +72,7 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const [resultB, setResultB] = useState<SearchResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState<SavedQuery | null>(null);
+  const [packSaving, setPackSaving] = useState(false);
   const health = useApi(() => searchApi.searchHealth(), []);
 
   useEffect(() => {
@@ -134,6 +136,24 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
       setLoaded({ ...loaded, expected, is_check: expected.length > 0 });
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : String(cause), 'err');
+    }
+  };
+
+  const saveAsPack = async () => {
+    if (!result || !form.query.trim() || packSaving) return;
+    setPackSaving(true);
+    try {
+      await contextPacksApi.create({
+        name: form.query.trim().slice(0, 60),
+        queries: [{ query: form.query.trim(), max_results: Math.min(form.max_results, 10),
+          weight_threshold: form.weight_threshold, project: form.project?.trim() || null }],
+        token_budget: Math.min(form.max_response_tokens || 4000, 4000),
+      });
+      toast('Context pack saved. Open it from Knowledge.');
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : String(cause), 'err');
+    } finally {
+      setPackSaving(false);
     }
   };
 
@@ -318,11 +338,11 @@ const SearchPage: React.FC<{ route: HashRoute }> = ({ route }) => {
                           { value: 'json', label: 'Raw JSON' },
                         ]}
                       />
-                      {!compareB && (
-                        <button type="button" className="btn bl sm" style={{ marginBottom: 10 }} onClick={() => setCompareB({ ...form })}>
-                          Compare settings
-                        </button>
-                      )}
+                      <span style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                        {!compareB && <button type="button" className="btn bl sm" onClick={() => setCompareB({ ...form })}>Compare settings</button>}
+                        {me?.labs && <button type="button" className="btn bl sm" disabled={!results.length || packSaving}
+                          onClick={() => void saveAsPack()}>{packSaving ? 'Saving…' : 'Save as context pack'}</button>}
+                      </span>
                     </div>
                     {tab === 'ranked' &&
                       (results.length === 0 ? (

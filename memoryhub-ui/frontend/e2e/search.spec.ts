@@ -220,6 +220,20 @@ test('user: saved queries reopen the same Core search and can be linked from ret
   expectClean(bff, errors);
 });
 
+test('Labs: a playground query creates one Knowledge context pack', async ({ page }) => {
+  const bff = await mockBff(page, 'user', (key, payload) => key === 'GET /api/me' ? { ...(payload as object), labs: true } : payload);
+  const errors = watch(page);
+  await page.goto('/#/search');
+  await runSearch(page, 'lighthouse');
+  const created = page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/context-packs');
+  await page.getByRole('button', { name: 'Save as context pack' }).click();
+  expect((await created).postDataJSON()).toMatchObject({
+    name: 'lighthouse', queries: [{ query: 'lighthouse', max_results: 10, weight_threshold: 0 }], token_budget: 4000,
+  });
+  await expect(page.getByText('Context pack saved. Open it from Knowledge.')).toBeVisible();
+  expectClean(bff, errors);
+});
+
 test('admin: no personal scope and no owner filter in the playground', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   const errors = watch(page);

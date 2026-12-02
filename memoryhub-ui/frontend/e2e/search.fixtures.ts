@@ -180,10 +180,12 @@ export default function searchFixture(role: Role): BffFixture {
       ['POST', /^\/api\/saved-queries$/],
       ['PATCH', /^\/api\/saved-queries\/[^/]+$/],
       ['DELETE', /^\/api\/saved-queries\/[^/]+$/],
+      ['POST', /^\/api\/context-packs$/],
     ],
     respond: (_role, method, path, _url, body) => {
       if (path === '/api/search') return searchResponse(username, body);
       if (path === '/api/search/health') return searchHealth();
+      if (path === '/api/context-packs') return { id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' };
       if (path === '/api/saved-queries' && method === 'GET') return { items: saved, checks: saved.filter((item) => (item.expected as string[]).length > 0).length };
       if (path === '/api/saved-queries' && method === 'POST') {
         const draft = body as Record<string, unknown>;
