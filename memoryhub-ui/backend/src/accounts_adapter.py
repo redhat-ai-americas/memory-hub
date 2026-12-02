@@ -71,7 +71,7 @@ def require_admin(principal: Principal) -> None:
 
 
 def _invitation_view(row) -> dict:
-    return {"id": str(row.id), "username": row.target_username, "created_by": row.created_by,
+    return {"id": str(row.id), "username": row.target_username,
             "created_at": row.created_at, "expires_at": row.expires_at, "state": row.state,
             "accepted_at": row.accepted_at}
 
