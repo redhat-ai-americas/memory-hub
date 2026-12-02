@@ -32,7 +32,7 @@ export function createAccountsMock(role: Role) {
         if (method === 'GET') return { items: invites };
         calls.push({ method, path, body });
         const invite: DashboardInvite = {
-          id: 'invite-alice', username: (body as { username: string }).username, created_by: 'dosei',
+          id: 'invite-alice', username: (body as { username: string }).username,
           created_at: '2026-12-02T00:00:00Z', expires_at: '2026-12-09T00:00:00Z',
           state: 'open', accepted_at: null,
         };
