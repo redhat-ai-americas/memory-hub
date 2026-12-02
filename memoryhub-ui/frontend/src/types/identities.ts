@@ -161,7 +161,7 @@ export interface ApiKey {
   client_id: string;
   prefix: string;
   label: string;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
   expires_at: string | null;
   /** Null when never used or not visible to this viewer. */
