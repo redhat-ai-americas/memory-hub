@@ -7,6 +7,7 @@ import { buildHash } from '@/hooks/useHashRoute';
 import type { ContradictionStats, StatsResponse } from '@/types';
 import { fmtInt, fmtRelative, scopeMeta, truncate } from '@/utils/format';
 import { memoryHref, WriteMemoryModal } from './common';
+import SnapshotPanels from './overview/SnapshotPanels';
 
 /** A KPI tile. With an href the whole tile is a link to the records behind the number. */
 const KpiCard: React.FC<{ label: string; href?: string; loading: boolean; value?: React.ReactNode; sub?: React.ReactNode }> = ({
@@ -61,6 +62,7 @@ interface OverviewData {
 const Overview: React.FC = () => {
   const { role, tenant, refreshCounts } = useApp();
   const [writing, setWriting] = useState(false);
+  const [snapshotRefresh, setSnapshotRefresh] = useState(0);
   const { data, error, loading, reload } = useApi<OverviewData>(
     async () => {
       const [stats, contradictions] = await Promise.all([api.stats(), api.contradictionStats()]);
@@ -98,6 +100,7 @@ const Overview: React.FC = () => {
               className="btn bs"
               onClick={() => {
                 reload();
+                setSnapshotRefresh((value) => value + 1);
                 refreshCounts();
               }}
             >
@@ -173,6 +176,8 @@ const Overview: React.FC = () => {
                 sub={<span className="muted">Health check from the dashboard backend</span>}
               />
             </div>
+
+            <SnapshotPanels mcpHealthy={Boolean(data?.stats.mcp_health)} refreshEpoch={snapshotRefresh} />
 
             <div className="grid-2-1">
               <div className="card span-2">
