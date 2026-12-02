@@ -97,6 +97,22 @@ test('Denied lists refusals only; events on one memory are one click away', asyn
   expectClean(bff, errors);
 });
 
+test('reference activity and retention tabs keep the admin audit boundary', async ({ page }) => {
+  const mock = createAdminAuditMock();
+  const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);
+  const errors = watch(page);
+  await page.goto('/#/audit?view=activity');
+  await expect(page.getByRole('tab', { name: 'Activity log' })).toHaveAttribute('aria-selected', 'true');
+  await expect(timeline(page)).toBeVisible();
+  expect(mock.queries.at(-1)?.get('actor')).toBe('dosei');
+  await page.getByRole('tab', { name: 'Incident grants' }).click();
+  await expect(page.getByText('An incident grant registry is not available')).toBeVisible();
+  await page.getByRole('tab', { name: 'Retention' }).click();
+  await expect(page.getByRole('link', { name: 'Open Tenant settings' })).toHaveAttribute('href', '#/settings');
+  expect(bff.unknown).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test('forensics reconstructs what an agent was served by session and call, from the log or by hand', async ({ page }) => {
   const mock = createAdminAuditMock();
   const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);

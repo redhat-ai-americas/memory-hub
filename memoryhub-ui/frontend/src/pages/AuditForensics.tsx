@@ -13,14 +13,14 @@ import {
   setRouteParam,
   useAuditCatalogue,
 } from '@/components/audit';
-import { Hub } from '@/components/Shell';
+import { Hub, useApp } from '@/components/Shell';
 import { Empty, ErrorState, Icon, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
 import type { AdminAuditEvent, AdminAuditResponse, ForensicEvent, ForensicsResponse } from '@/types';
 import { errorMessage, fmtInt, fmtMonthDay, fmtTime, fmtUtc } from '@/utils/format';
 
-type View = 'log' | 'denied' | 'forensics';
+type View = 'log' | 'activity' | 'denied' | 'forensics' | 'grants' | 'retention';
 const DEFAULT_DAYS = 7;
 const PER_PAGE = 50;
 const EXPORT_PAGES = 20;
@@ -37,11 +37,28 @@ const PRIVACY =
 const AuditForensics: React.FC<{ route: HashRoute }> = ({ route }) => {
   const views: { value: View; label: string; render: () => React.ReactNode }[] = [
     { value: 'log', label: 'Audit log', render: () => <AuditLog route={route} /> },
-    { value: 'denied', label: 'Denied', render: () => <AuditLog route={route} denied /> },
+    { value: 'activity', label: 'Activity log', render: () => <OwnActivity route={route} /> },
+    { value: 'denied', label: 'Denied only', render: () => <AuditLog route={route} denied /> },
     { value: 'forensics', label: 'Forensics', render: () => <Forensics route={route} /> },
+    { value: 'grants', label: 'Incident grants', render: () => <MissingAuditContract title="Incident grants" description="An incident grant registry is not available from the Platform Admin audit API. Personal memory remains inaccessible here." /> },
+    { value: 'retention', label: 'Retention', render: () => <RetentionView /> },
   ];
   return <Hub title="Audit & forensics" description={PRIVACY} route={route} fallback="log" views={views} />;
 };
+
+const OwnActivity: React.FC<{ route: HashRoute }> = ({ route }) => {
+  const { me } = useApp();
+  return me?.username ? <AuditLog route={route} ownActor={me.username} /> : <div className="body"><section className="card"><SkLines lines={3} /></section></div>;
+};
+
+const MissingAuditContract: React.FC<{ title: string; description: string }> = ({ title, description }) => <div className="body">
+  <section className="card"><h2 data-h="3">{title}</h2><p className="sm muted">{description}</p></section>
+</div>;
+
+const RetentionView: React.FC = () => <div className="body"><section className="card">
+  <h2 data-h="3">Audit retention</h2><p className="sm muted">The tenant's retention policy is managed in Tenant settings. The effective period is also shown above each audit log.</p>
+  <a className="btn bs" href={buildHash('/settings')}>Open Tenant settings</a>
+</section></div>;
 
 /* ------------------------------------------------------------------ */
 /* Audit log: filters, timeline, event                                  */
@@ -49,12 +66,12 @@ const AuditForensics: React.FC<{ route: HashRoute }> = ({ route }) => {
 
 const dayOf = (iso: string) => new Date(iso).toDateString();
 
-const AuditLog: React.FC<{ route: HashRoute; denied?: boolean }> = ({ route, denied }) => {
+const AuditLog: React.FC<{ route: HashRoute; denied?: boolean; ownActor?: string }> = ({ route, denied, ownActor }) => {
   const toast = useToast();
   const p = route.params;
   const types = useAuditCatalogue();
   const filters = readAuditFilters(p, DEFAULT_DAYS);
-  const actor = p.get('actor') ?? '';
+  const actor = ownActor ?? p.get('actor') ?? '';
   const scope = p.get('scope') ?? '';
   const memory = p.get('memory') ?? '';
   const sort = p.get('sort') === 'oldest' ? 'oldest' : 'newest';
@@ -149,7 +166,7 @@ const AuditLog: React.FC<{ route: HashRoute; denied?: boolean }> = ({ route, den
   return (
     <div className="body">
       <AuditFilterBar route={route} filters={denied ? { ...filters, decision: 'denied' } : filters} types={types} defaultDays={DEFAULT_DAYS} idPrefix={denied ? 'dn' : 'al'}>
-        <FilterSelect id="al-actor" label="Actor" value={actor} onChange={(v) => set('actor', v || undefined)}>
+        {!ownActor && <FilterSelect id="al-actor" label="Actor" value={actor} onChange={(v) => set('actor', v || undefined)}>
           <option value="">Actor: any service identity</option>
           {(actors.data?.items ?? []).map((a) => (
             <option key={a.id} value={a.id}>
@@ -157,7 +174,7 @@ const AuditLog: React.FC<{ route: HashRoute; denied?: boolean }> = ({ route, den
             </option>
           ))}
           {actor && !(actors.data?.items ?? []).some((a) => a.id === actor) && <option value={actor}>{actor}</option>}
-        </FilterSelect>
+        </FilterSelect>}
         <FilterSelect id="al-scope" label="Scope" value={scope} onChange={(v) => set('scope', v || undefined)}>
           <option value="">Scope: all I moderate</option>
           {(data?.scopes ?? []).map((s) => (
