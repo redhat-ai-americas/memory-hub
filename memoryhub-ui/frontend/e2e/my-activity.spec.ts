@@ -40,6 +40,9 @@ test('My activity lists the person’s and their agents’ events, newest first,
   await expect(log(page).locator('tr[data-event="138"]')).toContainText('on your request or memory');
   await expect(log(page).locator('tr[data-event="136"]')).toContainText('you · dashboard');
   await expect(log(page).locator('tr[data-event="139"]')).toContainText('Denied · never-store preference');
+  const actors = page.getByRole('heading', { name: /By actor/ }).locator('..');
+  await expect(actors).toContainText('mchen-agent');
+  await expect(actors).toContainText('33');
 
   // Blocked writes name the rule that stopped each one.
   await expect(page.locator('[data-blocked="139"]')).toContainText('never-store preference');
@@ -48,6 +51,7 @@ test('My activity lists the person’s and their agents’ events, newest first,
   // Paging asks the server for page 2.
   await page.getByRole('button', { name: /next/i }).click();
   await expect(rows(page)).toHaveCount(11);
+  await expect(actors).toContainText('33'); // Counts cover the filtered period, not this page.
   expect(mock.queries.at(-1)?.get('page')).toBe('2');
   expectClean(bff, errors);
 });
