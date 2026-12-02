@@ -118,7 +118,7 @@ async def _client(settings: Settings, access: Access, client_id: str, *, own: bo
 
 
 @router.get("/api/identities")
-async def list_identities(settings: SettingsDep, access: AccessDep, status: Status | None = None,
+async def list_identities(db: DbDep, settings: SettingsDep, access: AccessDep, status: Status | None = None,
                           identity_type: Annotated[Literal["user", "service"] | None, Query(alias="type")] = None):
     clients = await _clients(settings, access)
     if access.principal.role == "admin":
@@ -129,6 +129,11 @@ async def list_identities(settings: SettingsDep, access: AccessDep, status: Stat
         items = [i for i in items if i["status"] == status]
     if identity_type:
         items = [i for i in items if i["identity_type"] == identity_type]
+    roles = await role_queries.roles_for_identities(
+        db, access.principal.tenant_id, [item["client_id"] for item in items]
+    )
+    for item in items:
+        item["roles"] = roles[item["client_id"]]
     return {"items": items, "stale_after_days": STALE_AFTER.days}
 
 
@@ -141,7 +146,8 @@ async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, acce
     activity = None
     if access.can_see_identity_activity(client_id, client.get("identity_type")):
         activity = await identity_queries.identity_activity(db, access.principal.tenant_id, client_id)
-    return {**view, "activity_24h": activity}
+    return {**view, "activity_24h": activity,
+            "roles": await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)}
 
 
 @router.get("/api/roles")

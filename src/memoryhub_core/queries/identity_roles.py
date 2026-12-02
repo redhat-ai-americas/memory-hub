@@ -24,6 +24,21 @@ async def roles_for_identity(db: AsyncSession, tenant: str, client_id: str) -> l
     return list(rows.scalars())
 
 
+async def roles_for_identities(db: AsyncSession, tenant: str, client_ids: list[str]) -> dict[str, list[str]]:
+    """Read the role grants for a tenant's visible clients in one query."""
+    if not client_ids:
+        return {}
+    rows = await db.execute(
+        select(RoleAssignment.user_id, RoleAssignment.role_name)
+        .where(RoleAssignment.tenant_id == tenant, RoleAssignment.user_id.in_(client_ids))
+        .order_by(RoleAssignment.user_id, RoleAssignment.role_name)
+    )
+    result: dict[str, list[str]] = {client_id: [] for client_id in client_ids}
+    for client_id, role_name in rows:
+        result[client_id].append(role_name)
+    return result
+
+
 async def grant_row(db: AsyncSession, tenant: str, client_id: str, role: str, *, lock: bool = False):
     query = select(RoleAssignment).where(RoleAssignment.tenant_id == tenant,
                                          RoleAssignment.user_id == client_id,
