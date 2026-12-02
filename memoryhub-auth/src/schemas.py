@@ -95,6 +95,18 @@ class ApiKeyCreatedResponse(ApiKeyResponse):
     api_key: str  # plaintext, shown once
 
 
+class ServiceKeyResponse(ApiKeyResponse):
+    client_name: str
+    client_active: bool
+
+
+class ServiceKeysPage(BaseModel):
+    items: list[ServiceKeyResponse]
+    total: int
+    limit: int
+    offset: int
+
+
 class VerifyApiKeyRequest(BaseModel):
     api_key: str = Field(min_length=1, max_length=255)
     tenant_id: str = Field(min_length=1, max_length=255)

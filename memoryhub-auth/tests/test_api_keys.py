@@ -38,6 +38,37 @@ async def _issue(client, **body):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_service_key")
 class TestApiKeys:
+    async def test_tenant_service_key_directory_filters_before_pagination(self, client, owned_client):
+        service = await client.post("/admin/clients", json={
+            "client_id": "service-one", "client_name": "Service one", "identity_type": "service",
+            "tenant_id": "test-tenant", "owner": "alice",
+        }, headers=ADMIN)
+        assert service.status_code == 201, service.text
+        other = await client.post("/admin/clients", json={
+            "client_id": "service-other", "client_name": "Other service", "identity_type": "service",
+            "tenant_id": "other-tenant", "owner": "alice",
+        }, headers=ADMIN)
+        assert other.status_code == 201, other.text
+        for client_id, tenant in (("test-agent", "test-tenant"), ("service-other", "other-tenant"),
+                                  ("service-one", "test-tenant"), ("service-one", "test-tenant")):
+            issued = await client.post(f"/admin/clients/{client_id}/keys", params={"tenant_id": tenant},
+                                       json={"label": "runner", "created_by": "alice"}, headers=ADMIN)
+            assert issued.status_code == 201, issued.text
+        params = {"tenant_id": "test-tenant", "limit": 1}
+        first = (await client.get("/admin/service-keys", params=params, headers=ADMIN)).json()
+        second = (await client.get("/admin/service-keys", params={**params, "offset": 1}, headers=ADMIN)).json()
+        assert first["total"] == second["total"] == 2
+        assert len(first["items"]) == len(second["items"]) == 1
+        assert {first["items"][0]["id"], second["items"][0]["id"]} == {
+            key["id"] for key in (await client.get("/admin/clients/service-one/keys",
+                                                       params={"tenant_id": "test-tenant"}, headers=ADMIN)).json()
+        }
+        assert all(item["client_id"] == "service-one" for item in first["items"] + second["items"])
+        assert all("api_key" not in item and "key_hash" not in item for item in first["items"])
+        assert (await client.get("/admin/service-keys", params=params)).status_code == 401
+        invalid = await client.get("/admin/service-keys", params={**params, "limit": 0}, headers=ADMIN)
+        assert invalid.status_code == 422
+
     async def test_issue_list_use_and_revoke(self, client, owned_client, db_session):
         issued = await _issue(client, expires_in_days=30)
         assert issued.status_code == 201, issued.text

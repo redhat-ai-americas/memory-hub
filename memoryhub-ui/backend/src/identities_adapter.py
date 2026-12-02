@@ -177,6 +177,27 @@ async def list_keys(client_id: str, settings: SettingsDep, access: AccessDep):
     return {"items": [_key_view(access, client, key) for key in response.json()]}
 
 
+@router.get("/api/clients/service-keys")
+async def list_service_keys(settings: SettingsDep, access: AccessDep,
+                            limit: int = Query(default=50, ge=1, le=100),
+                            offset: int = Query(default=0, ge=0)):
+    """Tenant-wide service keys; personal agent keys never enter this page."""
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only an Admin lists service keys")
+    response = await auth_proxy._admin_request(
+        settings, "GET", f"/admin/service-keys?limit={limit}&offset={offset}",
+        tenant_id=access.principal.tenant_id,
+    )
+    page = response.json()
+    me = access.principal.username
+    return {**page, "items": [
+        {**key,
+         "created_by": key.get("created_by") if key.get("created_by") == me else None,
+         "revoked_by": key.get("revoked_by") if key.get("revoked_by") == me else None}
+        for key in page["items"]
+    ]}
+
+
 @router.post("/api/clients/{client_id}/keys", status_code=201)
 async def issue_key(client_id: str, body: NewKeyBody, db: DbDep, settings: SettingsDep, access: AccessDep):
     # Only the agent's owner holds its credentials; an Admin issues keys for their own clients only.
