@@ -117,6 +117,8 @@ _EVENTS = (
     EventType("identity.resumed", AGENT_PERSON, "Agent resumed"),
     EventType("identity.key_issued", AGENT_PERSON, "API key issued"),
     EventType("identity.key_revoked", AGENT_PERSON, "API key revoked"),
+    EventType("identity.role_assigned", AGENT_PERSON, "Agent role assigned"),
+    EventType("identity.role_revoked", AGENT_PERSON, "Agent role revoked"),
     # Saved retrieval checks and their runs
     EventType("retrieval.check_saved", ACTOR, "Retrieval check saved"),
     EventType("retrieval.check_updated", ACTOR, "Retrieval check updated"),
