@@ -55,6 +55,11 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     [tab],
     60000,
   );
+  const recent = useApi<MyRequestsResponse | null>(
+    () => tab === "open" ? requestsApi.myRequests("decided") : Promise.resolve(null),
+    [tab],
+    60000,
+  );
   const detail = useApi<MyRequest | null>(
     () => (openId ? requestsApi.myRequest(openId) : Promise.resolve(null)),
     [openId],
@@ -71,6 +76,7 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   };
   const changed = () => {
     reload();
+    recent.reload();
     detail.reload();
   };
 
@@ -221,7 +227,27 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
                 />
               )}
             </section>
-            {tab === "open" && <HowRequestsMove />}
+            {tab === "open" && <>
+              <section className="card" aria-label="Recently decided">
+                <div className="ch">
+                  <h2 data-h="3">Recently decided</h2>
+                  <a className="sm" href={buildHash('/review', { tab: 'decided' })}>View all</a>
+                </div>
+                {recent.error ? <ErrorState error={recent.error} onRetry={recent.reload} compact /> :
+                  recent.loading && !recent.data ? <SkTable rows={2} cols={3} /> :
+                    recent.data?.items.length ?
+                      <div className="dotlist">{[...recent.data.items]
+                        .sort((a, b) => (b.decided_at ?? '').localeCompare(a.decided_at ?? ''))
+                        .slice(0, 3).map((request) =>
+                          <div key={request.id}>
+                            <RequestStatus r={request} short />
+                            <a href={buildHash('/review', { tab: 'decided', id: request.id })}>{request.title}</a>
+                            <span className="sm muted">{request.decided_at ? fmtMonthDay(request.decided_at) : ''}</span>
+                          </div>)}</div> :
+                      <p className="sm muted">No decisions yet.</p>}
+              </section>
+              <HowRequestsMove />
+            </>}
           </>
         )}
       </div>

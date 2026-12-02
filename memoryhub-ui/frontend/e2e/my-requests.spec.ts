@@ -42,6 +42,11 @@ test('lists open, decided and withdrawn requests, filtered by state on the serve
   await expect(row(page, requestIds.openAccess)).toContainText('Waiting for a project manager');
   await expect(row(page, requestIds.openAccess)).toContainText('Viewer');
   await expect(row(page, requestIds.approved)).toHaveCount(0);
+  const recent = page.getByRole('region', { name: 'Recently decided' });
+  await expect(recent).toContainText('Path planner budget is 40 ms');
+  await expect(recent).toContainText('Old calibration notes');
+  await expect(recent.getByRole('link', { name: 'Path planner budget is 40 ms' }))
+    .toHaveAttribute('href', new RegExp(`tab=decided.*id=${requestIds.approved}`));
 
   const decided = page.waitForRequest((r) => r.url().endsWith('/api/me/requests?state=decided'));
   await tabs(page).getByRole('tab', { name: /Decided/ }).click();
