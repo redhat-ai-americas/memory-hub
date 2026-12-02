@@ -10,6 +10,10 @@ const IDENTITY_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/identities$/],
   ['POST', /^\/api\/identities\/link$/],
   ['GET', /^\/api\/identities\/[^/]+$/],
+  ['GET', /^\/api\/roles$/],
+  ['GET', /^\/api\/identities\/[^/]+\/roles$/],
+  ['PUT', /^\/api\/identities\/[^/]+\/roles\/[^/]+$/],
+  ['DELETE', /^\/api\/identities\/[^/]+\/roles\/[^/]+$/],
   ['PUT', /^\/api\/identities\/[^/]+\/owner$/],
   ['GET', /^\/api\/clients\/[^/]+\/keys$/],
   ['POST', /^\/api\/clients\/[^/]+\/keys$/],
@@ -74,6 +78,10 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
     { id: 'k4', client_id: 'copilot-jlee', prefix: 'mh_live_g7h8', label: 'workstation', created_by: 'jlee', created_at: ago(50), expires_at: null, last_used_at: ago(1), revoked_at: null, revoked_by: null },
   ];
   const log: string[] = [];
+  const roles = new Map<string, Set<string>>([
+    ['claude-code-mchen', new Set(['researcher'])],
+    ['curator-agent', new Set(['curator'])],
+  ]);
   let seq = 0;
 
   const agents = () => new Set(clients.filter((c) => c.owner === viewer).map((c) => c.client_id));
@@ -121,6 +129,8 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
   return {
     log,
     handle(method, path, body, url) {
+      if (method === 'GET' && path === '/api/roles')
+        return ok({ items: [...new Set([...roles.values()].flatMap((items) => [...items]))].sort() });
       if (method === 'GET' && path === '/api/identities') {
         let items = reachable().map(view);
         const s = url.searchParams.get('status');
@@ -150,6 +160,22 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
         c.owner = owner;
         log.push(`owner ${c.client_id}=${owner ?? '∅'}`);
         return ok(view(c));
+      }
+      m = path.match(/^\/api\/identities\/([^/]+)\/roles(?:\/([^/]+))?$/);
+      if (m) {
+        const id = decodeURIComponent(m[1]);
+        if (!find(id)) return fail(404, 'Client not found');
+        const granted = roles.get(id) ?? new Set<string>();
+        if (method === 'GET' && !m[2]) return ok({ items: [...granted].sort() });
+        if (role !== 'admin') return fail(403, 'Only platform admins manage agent role grants');
+        const name = decodeURIComponent(m[2] ?? '');
+        if (!name) return fail(422, 'Role is required');
+        const changed = method === 'PUT' ? !granted.has(name) : granted.has(name);
+        if (method === 'PUT') granted.add(name);
+        if (method === 'DELETE') granted.delete(name);
+        roles.set(id, granted);
+        if (changed) log.push(`${method === 'PUT' ? 'grant' : 'revoke'} ${id} ${name}`);
+        return ok({ changed, items: [...granted].sort() });
       }
       m = path.match(/^\/api\/identities\/([^/]+)$/);
       if (m && method === 'GET') {

@@ -16,6 +16,35 @@ const expectClean = (bff: MockedBff, errors: string[]) => {
 const row = (page: Page, clientId: string) => page.locator(`tr[data-identity="${clientId}"]`);
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Identity details' });
 
+test('role scopes are visible to the owner but only an admin can change them', async ({ page }) => {
+  const ids = identitiesFixture('user');
+  const bff = await mockBff(page, 'user', undefined, [ids]);
+  const errors = watch(page);
+  await page.goto('/#/identities?id=claude-code-mchen');
+  const roles = panel(page).getByRole('region', { name: 'Role scopes' });
+  await expect(roles.getByText('researcher')).toBeVisible();
+  await expect(roles.getByRole('button', { name: 'Assign' })).toHaveCount(0);
+  await expect(roles.getByRole('button', { name: 'Revoke researcher' })).toHaveCount(0);
+  expectClean(bff, errors);
+});
+
+test('admin grants and revokes memory role scopes for an agent', async ({ page }) => {
+  const ids = identitiesFixture('admin');
+  const bff = await mockBff(page, 'admin', undefined, [ids]);
+  const errors = watch(page);
+  await page.goto('/#/identities?id=curator-agent');
+  const roles = panel(page).getByRole('region', { name: 'Role scopes' });
+  await expect(roles.getByText('curator')).toBeVisible();
+  await roles.getByLabel('Role scope').fill('editor');
+  await roles.getByRole('button', { name: 'Assign' }).click();
+  await expect(roles.getByText('editor')).toBeVisible();
+  await roles.getByRole('button', { name: 'Revoke curator' }).click();
+  await expect(roles.getByText('curator')).toHaveCount(0);
+  expect(ids.log).toContain('grant curator-agent editor');
+  expect(ids.log).toContain('revoke curator-agent curator');
+  expectClean(bff, errors);
+});
+
 test.describe('user: My agents', () => {
   test('lists their agents with owner and status, and filters by status on the server', async ({ page }) => {
     const bff = await mockBff(page, 'user');

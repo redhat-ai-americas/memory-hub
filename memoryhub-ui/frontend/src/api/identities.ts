@@ -17,7 +17,7 @@ import type {
   UpdateClientPayload,
   UserRow,
 } from '@/types/identities';
-import { enc, get, patch, post, put, qs } from './http';
+import { del, enc, get, patch, post, put, qs } from './http';
 
 /** Identities, OAuth clients and named API keys (routes.py, identities_adapter.py). */
 export const identitiesApi = {
@@ -33,6 +33,12 @@ export const identitiesApi = {
   identities: (filters: { status?: IdentityStatus; type?: IdentityType } = {}) =>
     get<IdentitiesResponse>(`/identities${qs(filters)}`),
   identity: (clientId: string) => get<IdentityDetail>(`/identities/${enc(clientId)}`),
+  roleScopes: () => get<{ items: string[] }>('/roles'),
+  identityRoles: (clientId: string) => get<{ items: string[] }>(`/identities/${enc(clientId)}/roles`),
+  assignIdentityRole: (clientId: string, role: string) =>
+    put<{ changed: boolean; items: string[] }>(`/identities/${enc(clientId)}/roles/${enc(role)}`, {}),
+  revokeIdentityRole: (clientId: string, role: string) =>
+    del<{ changed: boolean; items: string[] }>(`/identities/${enc(clientId)}/roles/${enc(role)}`),
   /** Admin only: assign, change or clear (null) the person an agent belongs to. */
   setIdentityOwner: (clientId: string, owner: string | null) =>
     put<IdentityView>(`/identities/${enc(clientId)}/owner`, { owner }),
