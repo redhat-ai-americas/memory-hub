@@ -351,6 +351,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   audit-retention policy through shared backend adapters (#734).
 - Retrieval check and operations APIs expose saved expectations, run history,
   actual search stage timings and privacy-scoped job status (#733).
+- Memory detail adds on-demand Access log, Usage, Source and Similar sections.
+  Readers remain subject to the server's access policy; provenance shows
+  only references actually recorded for the memory (#713).
 - Memory detail (#713): every action on the memory page comes from the
   memory's capabilities: contradiction reports, editing, promotion requests
   (to a project or the organization), quarantine and release, delete, and a

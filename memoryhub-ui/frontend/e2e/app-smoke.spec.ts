@@ -74,7 +74,8 @@ for (const role of ['user', 'admin'] as const) {
       await page.goto(`/#/memory/${memoryId}`);
       await expect(page.getByRole('heading', { level: 1 })).toContainText('Gripper torque limit');
       expect(bff.calls).toContain(`GET /api/memory/${memoryId}/context`);
-      await expect(page.getByText('Access log')).toHaveCount(0);
+      if (role === 'user') await expect(page.getByRole('tab', { name: 'Access log' })).toBeVisible();
+      else await expect(page.getByRole('tab', { name: 'Access log' })).toHaveCount(0);
       await expect(page.getByText('Similar memories')).toBeVisible();
       expectClean(bff, errors);
     });

@@ -168,6 +168,33 @@ export interface MemoryVersionsPage {
   offset: number;
 }
 
+/** Visibility and redaction are enforced by the BFF and Core. */
+export interface MemoryAccessLog {
+  total: number;
+  page: number;
+  per_page: number;
+  items: {
+    id: number;
+    timestamp: string;
+    event_type: string;
+    operation: string;
+    actor_id: string | null;
+    driver_id: string | null;
+    decision: string;
+  }[];
+}
+
+export interface MemorySource {
+  source: string;
+  upstream_trust_level: string;
+  actor_id: string | null;
+  created_at: string;
+  document_id: string | null;
+  conversation_id: string | null;
+  extraction_run_id: string | null;
+  provenance: { id: string; content: string; created_at: string }[];
+}
+
 export interface MemoryContext {
   memory: NodeBrief & {
     capabilities: MemoryCapabilities;

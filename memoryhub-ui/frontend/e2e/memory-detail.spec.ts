@@ -35,6 +35,41 @@ test('a person reads every version with its weight and writer, and the entities 
   expectClean(bff, errors);
 });
 
+test('memory insights load audited access, usage and recorded source on demand', async ({ page }) => {
+  const mock = memoryPage('user', 'live');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto(`/#/memory/${PAGE_ID}`);
+  await page.getByRole('tab', { name: 'Access log' }).click();
+  await expect(page.getByRole('heading', { name: 'Access log' })).toBeVisible();
+  await expect(page.getByText('Memory read')).toBeVisible();
+  await page.getByRole('tab', { name: 'Usage' }).click();
+  await expect(page.getByText('Delivered to agents')).toBeVisible();
+  await expect(page.getByText('8', { exact: true })).toBeVisible();
+  await page.getByLabel('Period').selectOption('7');
+  await page.getByRole('tab', { name: 'Source' }).click();
+  await expect(page.getByText('doc-17')).toBeVisible();
+  await expect(page.getByText('From the Atlas runbook')).toBeVisible();
+  await page.getByRole('tab', { name: /Similar/ }).click();
+  await expect(page.getByRole('heading', { name: 'Similar memories' })).toBeVisible();
+  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/access-log?page=1`);
+  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/usage?days=7`);
+  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/source`);
+  expectClean(bff, errors);
+});
+
+test('an administrator cannot request individual access activity', async ({ page }) => {
+  const mock = memoryPage('admin', 'quarantined');
+  const bff = await mockBff(page, 'admin', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto(`/#/memory/${PAGE_ID}`);
+  await expect(page.getByRole('tab', { name: 'Access log' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Source' }).click();
+  await expect(page.getByText('Not available')).toBeVisible();
+  expect(mock.calls.some((call) => call.includes('/access-log'))).toBe(false);
+  expectClean(bff, errors);
+});
+
 test('a person proposes a promotion to a project they belong to', async ({ page }) => {
   const mock = memoryPage('user', 'live');
   const bff = await mockBff(page, 'user', undefined, [mock]);

@@ -351,6 +351,9 @@ export function memoryPage(role: Role, kind: PageKind): MemoryPageFixture {
     routes: [
       ['GET', /^\/api\/memory\/[^/]+\/context$/],
       ['GET', /^\/api\/memory\/[^/]+\/versions$/],
+      ['GET', /^\/api\/memory\/[^/]+\/access-log$/],
+      ['GET', /^\/api\/memory\/[^/]+\/usage$/],
+      ['GET', /^\/api\/memory\/[^/]+\/source$/],
       ['POST', /^\/api\/memories\/bulk$/],
       ['POST', /^\/api\/memory\/[^/]+\/hard-delete-request$/],
       ['POST', /^\/api\/me\/requests$/],
@@ -362,6 +365,17 @@ export function memoryPage(role: Role, kind: PageKind): MemoryPageFixture {
       const removed = fixture.lifecycle !== 'active';
       // The author of a removed memory sees it without its content; so does an Admin once it is deleted.
       const redacted = (!admin && removed) || fixture.lifecycle === 'deleted';
+      if (path.endsWith('/access-log')) {
+        if (admin) return reply(403, { detail: 'Per-person activity is not shown to admins' });
+        return { total: 1, page: 1, per_page: 50, items: [{ id: 7, timestamp: daysAgo(1), event_type: 'memory.read',
+          operation: 'Memory read', actor_id: 'mchen', driver_id: 'claude-code-mchen', decision: 'allowed' }] };
+      }
+      if (path.endsWith('/usage')) return { days: Number(url.searchParams.get('days') ?? 30), served: 8, used: 3,
+        skipped: 2, full: 3, use_rate: 0.6, reads: 1, last: daysAgo(1), full_text: true };
+      if (path.endsWith('/source')) return { source: 'agent', upstream_trust_level: 'trusted',
+        actor_id: admin || redacted ? null : 'mchen', created_at: daysAgo(5),
+        document_id: redacted ? null : 'doc-17', conversation_id: redacted ? null : 'thread-9', extraction_run_id: null,
+        provenance: redacted ? [] : [{ id: '91919191-9191-4919-8919-919191919191', content: 'From the Atlas runbook', created_at: daysAgo(4) }] };
       if (path.endsWith('/context')) {
         const kinds = new Set(fixture.pending.map((p) => p.kind));
         const write = !admin && !removed;
