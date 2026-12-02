@@ -114,3 +114,21 @@ async def policy_blocks(db: AsyncSession, access: Access, *, retention_days: int
         _audit_where(access), AuditLog.event_type == "memory.write", AuditLog.decision == "denied",
         AuditLog.timestamp >= datetime.now(UTC) - timedelta(days=min(7, retention_days))
     ))).scalar_one()
+
+
+async def personal_recent(db: AsyncSession, access: Access, *, retention_days: int, limit: int = 5) -> list[dict]:
+    """Recent visible activity, with links only to memories the person may read."""
+    if access.principal.role != "user":
+        return []
+    page = await audit.activity(db, access, days=min(7, retention_days), per_page=limit)
+    events = page["items"]
+    memory_ids = {event.memory_id for event in events if event.memory_id is not None}
+    visible_ids = set()
+    if memory_ids:
+        visible_ids = set((await db.execute(
+            select(MemoryNode.id).where(MemoryNode.id.in_(memory_ids), access.clause())
+        )).scalars())
+    return [{"id": event.id, "timestamp": event.timestamp, "event_type": event.event_type,
+             "actor_id": event.actor_id, "scope": event.scope,
+             "memory_id": str(event.memory_id) if event.memory_id in visible_ids else None,
+             "decision": event.decision} for event in events]
