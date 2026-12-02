@@ -227,6 +227,9 @@ async def operations(
 ):
     rows = await operations_queries.jobs(db, access, days=days, status=status, kind=kind, correlation_id=correlation_id)
     stats = await operations_queries.job_kind_stats(db, access, days=days, correlation_id=correlation_id)
+    series = await operations_queries.job_series(
+        db, access, days=days, status=status, kind=kind, correlation_id=correlation_id,
+    )
     kinds: dict[str, dict] = {}
     for job_kind, ok, failed, running, avg_ms, p95_ms in stats:
         item = kinds.setdefault(
@@ -248,6 +251,7 @@ async def operations(
     return {
         "items": [retrieval_ops.job_view(row) for row in rows],
         "kinds": list(kinds.values()),
+        "by_day": series,
         "days": days,
         "scope": "service_and_own" if access.principal.role == "admin" else "own",
     }

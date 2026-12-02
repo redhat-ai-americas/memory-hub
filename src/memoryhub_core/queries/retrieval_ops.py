@@ -74,6 +74,14 @@ def operational_visibility(model, access: Access):
     return or_(own, model.actor_kind == "service") if access.principal.role == "admin" else own
 
 
+def _job_where(access: Access, days: int):
+    return (
+        BackgroundJob.tenant_id == access.principal.tenant_id,
+        operational_visibility(BackgroundJob, access),
+        BackgroundJob.started_at >= datetime.now(UTC) - timedelta(days=days),
+    )
+
+
 async def database_ready(db: AsyncSession) -> None:
     """Verify the database connection used by dashboard read models."""
     await db.execute(text("SELECT 1"))
@@ -81,17 +89,12 @@ async def database_ready(db: AsyncSession) -> None:
 
 async def job_health(db: AsyncSession, access: Access) -> dict[str, int]:
     """Count only jobs in the caller's operational view."""
-    cutoff = datetime.now(UTC) - timedelta(days=7)
     stale = datetime.now(UTC) - timedelta(minutes=15)
     row = (await db.execute(select(
         func.count(),
         func.count().filter(BackgroundJob.status == "failed"),
         func.count().filter(BackgroundJob.status == "running", BackgroundJob.started_at < stale),
-    ).where(
-        BackgroundJob.tenant_id == access.principal.tenant_id,
-        operational_visibility(BackgroundJob, access),
-        BackgroundJob.started_at >= cutoff,
-    ))).one()
+    ).where(*_job_where(access, 7)))).one()
     return {"total": row[0], "failed": row[1], "stale": row[2]}
 
 
@@ -105,12 +108,7 @@ async def jobs(
     correlation_id: uuid.UUID | None = None,
     limit=100,
 ) -> list[BackgroundJob]:
-    cutoff = datetime.now(UTC) - timedelta(days=days)
-    stmt = select(BackgroundJob).where(
-        BackgroundJob.tenant_id == access.principal.tenant_id,
-        operational_visibility(BackgroundJob, access),
-        BackgroundJob.started_at >= cutoff,
-    )
+    stmt = select(BackgroundJob).where(*_job_where(access, days))
     if status:
         stmt = stmt.where(BackgroundJob.status == status)
     if kind:
@@ -135,7 +133,6 @@ async def visible_job_by_id(db: AsyncSession, access: Access, job_id: uuid.UUID,
 async def job_kind_stats(
     db: AsyncSession, access: Access, *, days=7, correlation_id: uuid.UUID | None = None
 ) -> list[tuple]:
-    cutoff = datetime.now(UTC) - timedelta(days=days)
     stmt = (
         select(
             BackgroundJob.kind,
@@ -145,16 +142,36 @@ async def job_kind_stats(
             func.avg(BackgroundJob.duration_ms),
             func.percentile_cont(0.95).within_group(BackgroundJob.duration_ms),
         )
-        .where(
-            BackgroundJob.tenant_id == access.principal.tenant_id,
-            operational_visibility(BackgroundJob, access),
-            BackgroundJob.started_at >= cutoff,
-        )
+        .where(*_job_where(access, days))
         .group_by(BackgroundJob.kind)
     )
     if correlation_id:
         stmt = stmt.where(BackgroundJob.correlation_id == correlation_id)
     return list((await db.execute(stmt)).all())
+
+
+async def job_series(
+    db: AsyncSession, access: Access, *, days: int = 7, status: str | None = None,
+    kind: str | None = None, correlation_id: uuid.UUID | None = None,
+) -> list[dict]:
+    """Daily job counts after the same principal filter as the job list."""
+    day = func.date(BackgroundJob.started_at)
+    stmt = select(
+        day,
+        func.count().filter(BackgroundJob.status == "ok"),
+        func.count().filter(BackgroundJob.status == "failed"),
+        func.count().filter(BackgroundJob.status == "running"),
+    ).where(*_job_where(access, days)).group_by(day).order_by(day)
+    if status:
+        stmt = stmt.where(BackgroundJob.status == status)
+    if kind:
+        stmt = stmt.where(BackgroundJob.kind == kind)
+    if correlation_id:
+        stmt = stmt.where(BackgroundJob.correlation_id == correlation_id)
+    return [
+        {"date": date.isoformat(), "ok": ok, "failed": failed, "running": running}
+        for date, ok, failed, running in (await db.execute(stmt)).all()
+    ]
 
 
 def _sample_where(access: Access, days: int):

@@ -66,6 +66,7 @@ async def test_saved_check_uses_shared_search_and_runs_can_be_compared(ops):
     jobs = (await ops["http"].get("/api/operations")).json()
     assert len(jobs["items"]) == 2
     assert all(job["status"] == "ok" for job in jobs["items"])
+    assert sum(day["ok"] for day in jobs["by_day"]) == 2
     same_run = (
         await ops["http"].get("/api/operations", params={"correlation_id": jobs["items"][0]["correlation_id"]})
     ).json()
@@ -216,6 +217,23 @@ async def test_agent_telemetry_separates_person_bound_from_unbound_service(ops):
     async with ops["sessions"]() as db:
         await db.delete(await db.get(AgentOwner, (TENANT, "bound-agent")))
         await db.commit()
+
+
+async def test_job_series_filters_personal_activity_before_aggregation(ops):
+    async with ops["sessions"]() as db:
+        db.add(BackgroundJob(tenant_id=TENANT, owner_id="alice", actor_kind="human",
+                             kind="retrieval_checks", label="Private", status="failed", trigger="manual"))
+        db.add(BackgroundJob(tenant_id=TENANT, owner_id="unbound-service", actor_kind="service",
+                             kind="retrieval_checks", label="Service", status="ok", trigger="manual"))
+        await db.commit()
+    ops["act_as"]("root")
+    admin = (await ops["http"].get("/api/operations")).json()
+    assert sum(day["ok"] + day["failed"] for day in admin["by_day"]) == 1
+    assert admin["by_day"][0]["failed"] == 0
+    ops["act_as"]("alice")
+    person = (await ops["http"].get("/api/operations")).json()
+    assert sum(day["ok"] + day["failed"] for day in person["by_day"]) == 1
+    assert person["by_day"][0]["failed"] == 1
 
 
 async def test_audit_failure_rolls_back_saved_check(ops):
