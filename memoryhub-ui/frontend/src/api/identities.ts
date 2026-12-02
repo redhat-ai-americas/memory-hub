@@ -32,6 +32,8 @@ export const identitiesApi = {
   /** Agents and identities with status and last use where the viewer may see them. */
   identities: (filters: { status?: IdentityStatus; type?: IdentityType } = {}) =>
     get<IdentitiesResponse>(`/identities${qs(filters)}`),
+  /** Account directory is owned by the Users & access capability. */
+  people: () => get<{ items: { username: string; role: 'admin' | 'user' | null; status: 'active' | 'disabled' | 'not_signed_in' }[] }>('/accounts'),
   identity: (clientId: string) => get<IdentityDetail>(`/identities/${enc(clientId)}`),
   roleScopes: () => get<{ items: string[]; roles?: { name: string; members: number }[] }>('/roles'),
   identityRoles: (clientId: string) => get<{ items: string[] }>(`/identities/${enc(clientId)}/roles`),

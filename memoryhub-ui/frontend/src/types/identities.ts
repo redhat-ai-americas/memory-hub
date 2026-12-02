@@ -174,6 +174,8 @@ export interface IdentityView {
   last_used_at: string | null;
   /** Null when not visible to this viewer (never null for a revoked identity). */
   status: IdentityStatus | null;
+  /** Tenant-scoped role grants, projected only for platform admins. */
+  roles?: string[];
 }
 
 export interface IdentitiesResponse {

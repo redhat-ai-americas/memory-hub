@@ -944,3 +944,15 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 .retrieval-ops .retrieval-stage { display: grid; grid-template-columns: minmax(90px, 150px) minmax(60px, 1fr) 70px; align-items: center; gap: 12px; margin: 12px 0; font-size: 13px; }
 .retrieval-ops .retrieval-track { height: 9px; background: #eee; border-radius: 8px; overflow: hidden; }
 .retrieval-ops .retrieval-track i { display: block; height: 100%; background: #0066cc; border-radius: inherit; }
+.id-directory-filters { align-items: center; flex-wrap: wrap; }
+.id-directory-filters .in-icon { min-width: 180px; flex: 1 1 210px; }
+.id-directory-filters select.in { width: auto; min-width: 130px; }
+.id-directory-table { padding: 4px 12px; }
+.id-directory-table table { min-width: 940px; }
+.id-directory-name { display: flex; align-items: center; gap: 10px; }
+.id-directory-name > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.id-directory-name .mono { overflow-wrap: anywhere; }
+.id-directory-role { display: inline-block; margin: 2px 4px 2px 0; }
+.id-directory-card-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.id-directory-card-title h2 { margin: 0; }
+.id-directory-summary { margin: 18px 0; }
