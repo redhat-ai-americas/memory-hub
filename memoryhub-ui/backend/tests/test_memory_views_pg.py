@@ -363,6 +363,39 @@ async def test_another_tenants_memory_is_never_found(views):
                                              uuid.uuid4())
 
 
+async def test_source_uses_the_detail_visibility_and_only_recorded_references(views):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("Atlas sourced guidance")
+    await _set(views, [note.id], metadata_={
+        "document_id": "doc-17", "extraction_source": {"thread_id": "thread-9"},
+    })
+    branch = await _raw(views, content="Recorded provenance", scope="project", scope_id="atlas-p",
+                        owner="alice", parent=note.id, branch="provenance")
+
+    act_as("alice")
+    response = await http.get(f"/api/memory/{note.id}/source")
+    assert response.status_code == 200, response.text
+    source = response.json()
+    assert source["document_id"] == "doc-17" and source["conversation_id"] == "thread-9"
+    assert source["provenance"] == [{"id": str(branch.id), "content": "Recorded provenance",
+                                     "created_at": source["provenance"][0]["created_at"]}]
+    assert source["extraction_run_id"] is None
+
+    act_as("admin", "admin")
+    assert (await http.get(f"/api/memory/{note.id}/source")).json()["document_id"] == "doc-17"
+    await _set(views, [note.id], status="soft_deleted", deleted_at=datetime.now(UTC))
+    hidden = (await http.get(f"/api/memory/{note.id}/source")).json()
+    assert hidden["document_id"] is None and hidden["conversation_id"] is None
+    assert hidden["actor_id"] is None and hidden["provenance"] == []
+
+    personal = await _raw(views, content="Alice's personal origin", scope="user", owner="alice")
+    await _set(views, [personal.id], metadata_={"document_id": "private-document"})
+    assert (await http.get(f"/api/memory/{personal.id}/source")).status_code == 404
+
+    foreign = await _raw(views, content="Other tenant source", scope="organizational", tenant=OTHER_TENANT)
+    assert (await http.get(f"/api/memory/{foreign.id}/source")).status_code == 404
+
+
 async def test_quarantine_and_release_are_audited_and_preflighted(views):
     http, act_as, seed = views["http"], views["act_as"], views["seed"]
     first, second = await seed("Suspicious note"), await seed("Another note")
