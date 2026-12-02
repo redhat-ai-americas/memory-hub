@@ -273,6 +273,36 @@ export type TimelineParams = Omit<BrowseParams, 'sort' | 'order' | 'page' | 'per
   to?: string;
 };
 
+/** One authorized memory in the point timeline; hidden content and people are redacted by Core. */
+export interface TimelineItem {
+  id: string;
+  at: string;
+  scope: string;
+  scope_id: string | null;
+  stub: string;
+  weight: number;
+  created_at: string;
+  updated_at: string;
+  version: number;
+  owner_id: string | null;
+  domains: string[];
+  redacted: boolean;
+}
+
+export interface TimelinePointsResponse {
+  items: TimelineItem[];
+  total: number;
+  first: string | null;
+  now: string;
+  truncated: boolean;
+}
+
+export type TimelinePointsParams = Omit<BrowseParams, 'sort' | 'order' | 'page' | 'per_page'> & {
+  days?: 0 | 7 | 30 | 90 | 365;
+  field?: TimelineField;
+  max_items?: number;
+};
+
 export interface MemorySource {
   linked: boolean;
   redacted?: boolean;

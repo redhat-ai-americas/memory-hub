@@ -16,7 +16,6 @@ const rowMenu = async (page: Page, text: string | RegExp) => {
   await row(page, text).getByRole('button', { name: 'Actions' }).click();
   return page.locator('tbody tr').filter({ hasText: text });
 };
-const bars = (page: Page) => page.getByRole('list', { name: /Memories per/ }).getByRole('listitem');
 
 test('semantic browse sends a relevance-ranked request without changing the text mode default', async ({ page }) => {
   const mock = memoryBrowser('user');
@@ -67,7 +66,7 @@ test('a visible near-duplicate score appears on its memory row', async ({ page }
   expectClean(bff, errors);
 });
 
-test('the timeline counts the table’s selection and narrows the table to a period', async ({ page }) => {
+test('the timeline plots visible memories by scope and preserves the browser selection', async ({ page }) => {
   const mock = memoryBrowser('user');
   const bff = await mockBff(page, 'user', undefined, [mock]);
   const errors = watch(page);
@@ -75,42 +74,29 @@ test('the timeline counts the table’s selection and narrows the table to a per
   await expect(row(page, 'Gripper torque limit')).toBeVisible();
   await page.getByRole('button', { name: 'Timeline' }).click();
   await expect(page).toHaveURL(/view=timeline/);
-  await expect(page.getByRole('heading', { name: '1 memory by creation' })).toBeVisible();
-  // The timeline gets the table's filters, never its paging or sort.
-  const timeline = mock.calls.find((c) => c.startsWith('GET /api/memories/timeline'))!;
+  await expect(page.getByRole('region', { name: 'Memory timeline' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Timeline of 1 memories' })).toBeVisible();
+  // The points endpoint uses the table's Core filters, not paging or sorting.
+  const timeline = mock.calls.find((c) => c.startsWith('GET /api/memories/timeline/points'))!;
   expect(timeline).toContain('scope=project');
-  expect(timeline).toContain('bucket=day');
+  expect(timeline).toContain('field=created');
   expect(timeline).not.toMatch(/page=|per_page=|sort=/);
   // The table's tab and the filters carried over stay visible.
   await expect(page.getByRole('tab', { name: /Current/ })).toBeVisible();
   await expect(page.getByText('Scope: Project')).toBeVisible();
 
   await page.getByRole('button', { name: 'Remove Scope: Project' }).click();
-  await expect(page.getByRole('heading', { name: '2 memories by creation' })).toBeVisible();
-  // Nine days between the two memories: every day is drawn, empty ones too.
-  await expect(bars(page)).toHaveCount(10);
-  await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'Week' }).click();
-  await expect(page).toHaveURL(/tbucket=week/);
-  await expect(bars(page)).toHaveCount(2);
-  await page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'Day' }).click();
-
-  // The newest day, 2026-11-18 (labels follow the browser's locale).
-  const newest = bars(page).last().getByRole('button');
-  await expect(newest).toHaveAccessibleName(/2026: 1 memory\. Show them in the table/);
-  await newest.click();
-  await expect(page).not.toHaveURL(/view=timeline/);
-  await expect(page).toHaveURL(/from=2026-11-18/);
-  await expect(page).toHaveURL(/to=2026-11-18/);
-  await expect(page.getByText('Created from 2026-11-18')).toBeVisible();
-  await expect(row(page, 'Gripper torque limit')).toBeVisible();
-  await expect(row(page, 'Organization travel policy')).toHaveCount(0);
-  expect(mock.calls[mock.calls.length - 1]).toContain('created_from=2026-11-18');
-
-  // By last update the bars only show counts: the table filters creation dates.
-  await page.goto('/#/memories?view=timeline&tfield=updated');
-  await expect(page.getByRole('heading', { name: /by last update/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Show them in the table/ })).toHaveCount(0);
-  expect(mock.calls[mock.calls.length - 1]).toContain('field=updated');
+  await page.getByRole('button', { name: /Project memory: Gripper torque limit/ }).click();
+  await expect(page.getByRole('complementary', { name: 'Selected memory' })).toContainText('Gripper torque limit');
+  await expect(page).toHaveURL(/sel=11111111/);
+  await page.getByRole('button', { name: 'Table' }).click();
+  await expect(page).toHaveURL(/sel=11111111/);
+  await page.getByRole('button', { name: 'Timeline' }).click();
+  await page.getByRole('button', { name: '7 days' }).click();
+  await expect(page).toHaveURL(/tdays=7/);
+  await page.getByRole('group', { name: 'Place memories by' }).getByRole('button', { name: 'Last changed' }).click();
+  await expect(page).toHaveURL(/tby=updated/);
+  expect(mock.calls.some((c) => c.includes('/api/memories/timeline/points') && c.includes('field=updated'))).toBe(true);
   expectClean(bff, errors);
 });
 
