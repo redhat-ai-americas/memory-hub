@@ -1,7 +1,7 @@
 """Record verified dashboard identities with a durable internal user id.
 
 Revision ID: 034_human_identities
-Revises: 033_ui_agent_owners
+Revises: 034_requests
 """
 
 import sqlalchemy as sa
@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "034_human_identities"
-down_revision = "033_ui_agent_owners"
+down_revision = "034_requests"
 branch_labels = None
 depends_on = None
 

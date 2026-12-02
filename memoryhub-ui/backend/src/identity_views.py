@@ -16,7 +16,7 @@ STALE_AFTER = timedelta(days=30)
 
 
 def people(settings: Settings) -> set[str]:
-    """Person names this deployment knows (its user and admin lists; RoleBindings with #744)."""
+    """Person names from the bootstrap lists when list-based roles are enabled."""
     return {name.strip() for names in (settings.ui_allowed_users, settings.ui_admin_users)
             for name in names.split(",") if name.strip()}
 

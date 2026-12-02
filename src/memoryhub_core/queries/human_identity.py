@@ -17,3 +17,12 @@ async def matching_profiles(
         ),
     ))
     return list(rows.scalars().all())
+
+
+async def active_usernames(db: AsyncSession, tenant_id: str) -> set[str]:
+    """Verified, enabled people eligible for owner assignment in this tenant."""
+    rows = await db.execute(select(HumanIdentity.username).where(
+        HumanIdentity.tenant_id == tenant_id,
+        HumanIdentity.disabled_at.is_(None),
+    ))
+    return set(rows.scalars().all())

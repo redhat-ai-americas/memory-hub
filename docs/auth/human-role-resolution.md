@@ -270,7 +270,7 @@ valid until they expire (`AUTH_ACCESS_TOKEN_TTL`, 15 minutes).
   the dashboard's `MEMORYHUB_UI_TENANT_ID`, or the shared registry will not
   match.
 - Existing person refresh tokens have no `subject_uid`; they end at their
-  next refresh after migration 004 (one new sign-in).
+  next refresh after auth migration 005 (one new sign-in).
 
 ## Stable identity
 

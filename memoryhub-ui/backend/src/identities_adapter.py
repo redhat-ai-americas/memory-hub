@@ -30,6 +30,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from memoryhub_core.exceptions import IdentityConflictError, IdentityForbiddenError
 from memoryhub_core.queries import identities as identity_queries
+from memoryhub_core.queries.human_identity import active_usernames
 from memoryhub_core.services import identities as identity_service
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,6 +65,12 @@ class NewKeyBody(BaseModel):
 
     label: str = Field(min_length=1, max_length=255)
     expires_in_days: int | None = Field(default=None, ge=1, le=365)
+
+
+async def _known_people(db: AsyncSession, settings: Settings, tenant_id: str) -> set[str]:
+    if settings.ui_role_source == "openshift-rbac":
+        return await active_usernames(db, tenant_id)
+    return people(settings)
 
 
 def _key_view(access: Access, client: dict, key: dict) -> dict:
@@ -140,8 +147,10 @@ async def set_owner(client_id: str, body: OwnerBody, db: DbDep, settings: Settin
         raise HTTPException(status_code=403, detail="Only an Admin assigns an agent's owner")
     client = await _client(settings, access, client_id)
     try:
-        await identity_service.assign_owner(db, access, client_id=client_id, owner=body.owner,
-                                            people=people(settings))
+        await identity_service.assign_owner(
+            db, access, client_id=client_id, owner=body.owner,
+            people=await _known_people(db, settings, access.principal.tenant_id),
+        )
         await db.commit()
     except IdentityConflictError as exc:
         await db.rollback()
@@ -161,7 +170,10 @@ async def link_identity(body: LinkBody, db: DbDep, settings: SettingsDep, access
                                                        "tenant_id": access.principal.tenant_id})
     client_id = proof.json()["client_id"]
     try:
-        await identity_service.link_identity(db, access, client_id=client_id, people=people(settings))
+        await identity_service.link_identity(
+            db, access, client_id=client_id,
+            people=await _known_people(db, settings, access.principal.tenant_id),
+        )
         await db.commit()
     except (IdentityConflictError, IdentityForbiddenError) as exc:
         await db.rollback()

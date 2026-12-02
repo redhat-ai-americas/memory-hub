@@ -7,9 +7,9 @@ commits. A binding takes effect on the person's next request, because the
 dashboard loads grants from it on every request
 (``queries.identities.load_human_grants``).
 
-``people`` identifies known human identities in the tenant. It prevents
-people from being treated as OAuth agents and validates owner assignments.
-Admins can assign an agent only to a person in this set; unknown usernames
+``people`` identifies names that must not be treated as OAuth agents. Bootstrap
+mode uses the dashboard lists; RBAC mode uses verified, enabled human profiles.
+Admins can assign an agent only to a person in this set; an unknown username
 cannot be preassigned.
 """
 
