@@ -25,7 +25,8 @@ ASSIGNED_FILTERS = ("me", "unassigned", "others")
 MAX_PAGE = 200
 
 
-def _filtered(access: Access, *, kinds=None, state="open", assigned=None, project=None):
+def _filtered(access: Access, *, kinds=None, state="open", assigned=None, project=None,
+              memory_status=None):
     stmt = select(ReviewRequest).where(access.review_request_clause(ReviewRequest))
     if kinds:
         stmt = stmt.where(ReviewRequest.kind.in_(kinds))
@@ -44,15 +45,23 @@ def _filtered(access: Access, *, kinds=None, state="open", assigned=None, projec
             ReviewRequest.target_scope_id == project,
             ReviewRequest.memory_scope_id == project,
         ))
+    if memory_status:
+        stmt = stmt.where(ReviewRequest.kind == "restore", select(MemoryNode.id).where(
+            MemoryNode.id == ReviewRequest.memory_id,
+            MemoryNode.tenant_id == ReviewRequest.tenant_id,
+            MemoryNode.status == memory_status,
+            MemoryNode.deleted_at.is_(None),
+        ).exists())
     return stmt
 
 
 async def queue(db: AsyncSession, access: Access, *, kinds: list[str] | None = None, state: str = "open",
                 assigned: str | None = None, project: str | None = None, page: int = 1,
-                per_page: int = 50) -> tuple[int, list[ReviewRequest]]:
+                per_page: int = 50, memory_status: str | None = None) -> tuple[int, list[ReviewRequest]]:
     """Requests the reviewer may decide, oldest open first (newest first for history)."""
     per_page = min(per_page, MAX_PAGE)
-    stmt = _filtered(access, kinds=kinds, state=state, assigned=assigned, project=project)
+    stmt = _filtered(access, kinds=kinds, state=state, assigned=assigned, project=project,
+                     memory_status=memory_status)
     total = (await db.execute(stmt.with_only_columns(func.count()).order_by(None))).scalar_one()
     order = (ReviewRequest.created_at.asc(),) if state == "open" else (ReviewRequest.updated_at.desc(),)
     rows = (await db.execute(stmt.order_by(*order, ReviewRequest.id).offset((page - 1) * per_page)
@@ -75,6 +84,12 @@ async def open_counts(db: AsyncSession, access: Access) -> dict[str, int]:
 async def assigned_to_me_count(db: AsyncSession, access: Access) -> int:
     """Open, reviewable requests currently assigned to this reviewer."""
     stmt = _filtered(access, state="open", assigned="me")
+    return (await db.execute(stmt.with_only_columns(func.count()).order_by(None))).scalar_one()
+
+
+async def quarantine_followup_count(db: AsyncSession, access: Access) -> int:
+    """Open restore requests for currently quarantined memories, with the same reviewer rule."""
+    stmt = _filtered(access, kinds=["restore"], memory_status="quarantined")
     return (await db.execute(stmt.with_only_columns(func.count()).order_by(None))).scalar_one()
 
 

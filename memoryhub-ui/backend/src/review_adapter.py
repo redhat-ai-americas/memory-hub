@@ -132,6 +132,7 @@ async def review_queue_list(
     state: Literal["open", "decided", "withdrawn", "all"] = "open",
     assigned: Literal["me", "unassigned", "others"] | None = None,
     project: Annotated[str | None, Query(max_length=255)] = None,
+    memory_status: Literal["quarantined"] | None = None,
     page: Page = 1, per_page: PerPage = 50,
 ):
     request_kinds = [k for k in kind or [] if k in REQUEST_KINDS]
@@ -139,11 +140,12 @@ async def review_queue_list(
     total, rows = (0, [])
     if want_requests:
         total, rows = await queue_queries.queue(db, access, kinds=request_kinds or None, state=state,
-                                                assigned=assigned, project=project, page=page, per_page=per_page)
+                                                assigned=assigned, project=project, page=page, per_page=per_page,
+                                                memory_status=memory_status)
     nodes = await queue_queries.request_memories(db, access, rows)
     open_reports = await queue_queries.open_contradictions(db, access)
     contradictions = []
-    if (not kind or "contradiction" in kind) and state == "open" and assigned is None:
+    if (not kind or "contradiction" in kind) and state == "open" and assigned is None and memory_status is None:
         contradictions = [r for r in open_reports if not project or r.__dict__["memory"].scope_id == project]
     counts = {**await queue_queries.open_counts(db, access), "contradiction": len(open_reports)}
     return {
@@ -151,6 +153,7 @@ async def review_queue_list(
         "contradictions": [_contradiction(r) for r in contradictions],
         "total": total, "page": page, "per_page": per_page, "counts": counts,
         "assigned_to_me": await queue_queries.assigned_to_me_count(db, access),
+        "quarantine_followups": await queue_queries.quarantine_followup_count(db, access),
         "viewer": access.principal.username,
     }
 
