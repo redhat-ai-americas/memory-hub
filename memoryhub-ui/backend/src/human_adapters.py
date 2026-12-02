@@ -196,10 +196,12 @@ async def _project_rows(db: AsyncSession, access: AccessDep, projects: list[Proj
     summaries = await project_queries.project_summaries(db, access, projects)
     own = await project_queries.own_project_stats(db, access, names)
     teams = await project_queries.project_teams(db, access.principal.tenant_id, names)
-    return [_project_row(access, p, summaries[p.name], own[p.name], teams[p.name]) for p in projects]
+    owners = await project_queries.project_owners(db, access.principal.tenant_id, names)
+    return [_project_row(access, p, summaries[p.name], own[p.name], teams[p.name], owners[p.name])
+            for p in projects]
 
 
-def _project_row(access: AccessDep, project: Project, summary, own, teams) -> dict:
+def _project_row(access: AccessDep, project: Project, summary, own, teams, owners) -> dict:
     member_count, memory_info, campaigns, my_role = summary
     own_writes, open_contradictions = own
     quota = project.memory_quota
@@ -215,7 +217,8 @@ def _project_row(access: AccessDep, project: Project, summary, own, teams) -> di
         "campaigns": [{"id": str(c.id), "name": c.name, "status": c.status} for c in campaigns],
         "my_role": my_role,
         "my_role_label": PROJECT_ROLE_LABELS.get(my_role) if my_role else None,
-        "owner": project.created_by,
+        "owner": owners[0] if owners else None,
+        "owners": owners,
         "archived": project.archived,
         "archived_at": project.archived_at,
         "archived_by": project.archived_by,

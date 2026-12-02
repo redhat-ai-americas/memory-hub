@@ -182,6 +182,9 @@ async def test_ownership_is_granted_and_kept_by_owners(pt):
     assert (await http.patch("/api/projects/orbit-p/members/carol", json={"role": "owner"})).status_code == 200
     assert (await http.patch("/api/projects/orbit-p/members/owner1", json={"role": "admin"})).status_code == 200
     detail = (await http.get("/api/projects/orbit-p")).json()
+    assert detail["owners"] == ["carol"]
+    assert detail["owner"] == "carol"
+    assert detail["created_by"] == "owner1"
     assert detail["can_grant_owner"] is False
     pt["act_as"]("manager2")
     # Administrators never remove themselves through the roster route.
