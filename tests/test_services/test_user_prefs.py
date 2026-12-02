@@ -46,7 +46,7 @@ def test_lists_are_normalized():
     {"write": {"default_weight": True}},
     {"write": {"default_weight": -0.1}},
     {"dreaming": {"enabled": "no"}},
-    {"dreaming": {"fade_after_days": 0}},
+    {"dreaming": {"fade_after_days": 13}},
     {"dreaming": {"fade_after_days": 366}},
     {"dreaming": {"fade_after_days": True}},
     {"behavior": {"confirmation": "sometimes"}},
