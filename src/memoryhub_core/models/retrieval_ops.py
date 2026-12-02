@@ -21,6 +21,7 @@ class SavedRetrievalQuery(Base):
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
     owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    surface: Mapped[str] = mapped_column(String(16), nullable=False, default="search")
     visibility: Mapped[str] = mapped_column(String(16), nullable=False, default="private")
     project_id: Mapped[str | None] = mapped_column(String(255))
     request: Mapped[dict] = mapped_column(_JSON, nullable=False)
@@ -32,6 +33,7 @@ class SavedRetrievalQuery(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("surface IN ('search', 'browse')", name="ck_saved_retrieval_surface"),
         CheckConstraint("visibility IN ('private', 'project')", name="ck_saved_retrieval_visibility"),
         CheckConstraint("(visibility = 'project') = (project_id IS NOT NULL)", name="ck_saved_retrieval_project"),
         Index("ix_saved_retrieval_tenant_owner", "tenant_id", "owner_id"),
