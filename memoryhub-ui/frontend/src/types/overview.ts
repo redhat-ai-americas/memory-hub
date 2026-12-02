@@ -1,6 +1,24 @@
 import type { AuditEvent } from './audit';
 import type { Scope } from './session';
 
+/** GET /api/overview: the same Core aggregates for User and Admin. */
+export interface OverviewSnapshot {
+  range_days: 1 | 7 | 30;
+  visibility: 'own' | 'service_and_self';
+  memories: { current: number; new_7d: number; previous_7d: number };
+  scopes: { scope: string; count: number }[];
+  categories: { name: string; memory_count: number }[];
+  activity: { date: string; writes: number; searches: number }[];
+  searches: { last_24h: number };
+  agent_usage: null | { days: number; served: number; used: number; skipped: number; full: number; use_rate: number | null; memories_served: number };
+}
+
+export interface SearchComponentHealth {
+  embedding: { configured: boolean; available: boolean; error: string | null };
+  reranker: { configured: boolean; available: boolean; error: string | null };
+  retrieval: 'vector' | 'text';
+}
+
 export type OverviewRange = 'all' | '1h' | '12h' | '1d' | '7d' | '30d';
 
 export interface HealthItem {

@@ -1,0 +1,27 @@
+import { expect, test } from '@playwright/test';
+import { mockBff } from './fixtures';
+
+test('person sees only own activity and can dismiss getting started', async ({ page }) => {
+  const bff = await mockBff(page, 'user');
+  await page.goto('/#/overview');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview');
+  await expect(page.getByText('Your agents’ searches · 24 hours')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Operation trends' })).toContainText('Memory operations');
+  await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('robotics');
+  await expect(page.getByRole('region', { name: 'Getting started' })).toBeVisible();
+  await page.getByRole('region', { name: 'Getting started' }).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByRole('region', { name: 'Getting started' })).toHaveCount(0);
+  expect(bff.calls).toContain('PATCH /api/me/prefs');
+  expect(bff.unknown).toEqual([]);
+});
+
+test('admin sees service-only trend and component health without agent-use figures', async ({ page }) => {
+  const bff = await mockBff(page, 'admin');
+  await page.goto('/#/overview');
+  await expect(page.getByText('Service searches · 24 hours')).toBeVisible();
+  await expect(page.getByText('Agent use of your memories')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Component health' })).toContainText('Embedding');
+  await page.getByRole('group', { name: 'Activity range' }).getByRole('button', { name: '30d' }).click();
+  expect(bff.calls).toContain('GET /api/overview');
+  expect(bff.unknown).toEqual([]);
+});
