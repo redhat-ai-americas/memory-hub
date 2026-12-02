@@ -197,6 +197,20 @@ async def test_semantic_browser_ranks_vectors_and_reuses_the_visible_selection_f
     assert {json.loads(line)["id"] for line in exported.text.splitlines()} == {str(matching.id), str(other.id)}
 
 
+async def test_browser_near_duplicate_scores_exclude_hidden_candidates(views):
+    http, seed = views["http"], views["seed"]
+    first = await seed("calibration torque limit")
+    second = await seed("calibration torque limit")
+    hidden = await _raw(views, content="private exact match", owner="bob",
+                        embedding=await MockEmbeddingService().embed("calibration torque limit"))
+    response = await http.get("/api/memories/browse")
+    assert response.status_code == 200, response.text
+    items = {item["id"]: item for item in response.json()["items"]}
+    assert items[str(first.id)]["near_duplicate"] >= 0.8
+    assert items[str(second.id)]["near_duplicate"] >= 0.8
+    assert str(hidden.id) not in items
+
+
 async def test_versions_carry_weight_and_writer_and_hide_writers_from_admins(views):
     http, act_as, seed = views["http"], views["act_as"], views["seed"]
     first = await seed("Torque limit 11 Nm", weight=0.6)

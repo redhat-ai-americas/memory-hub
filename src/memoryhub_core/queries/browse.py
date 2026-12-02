@@ -3,7 +3,7 @@
 import uuid
 from collections import Counter
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -121,6 +121,43 @@ async def browse_page(
                     }
                 )
     return total, memories, branch_counts, report_counts, entities_by_memory, search_mode, scores
+
+
+async def near_duplicate_scores(db: AsyncSession, access: Access, ids: list[uuid.UUID]) -> dict[uuid.UUID, float]:
+    """Score current, visible neighbours for one browser page in a single query.
+
+    The same 0.80 cosine threshold as the write-time curation check is used.
+    Hidden candidates cannot affect the result, including for admins.
+    """
+    if not ids:
+        return {}
+    source = aliased(MemoryNode)
+    candidate = aliased(MemoryNode)
+    distance = candidate.embedding.cosine_distance(source.embedding)
+    statement = (
+        select(source.id, func.max(1 - distance))
+        .join(candidate, and_(
+            candidate.tenant_id == source.tenant_id,
+            candidate.scope == source.scope,
+            candidate.scope_id.is_not_distinct_from(source.scope_id),
+            candidate.owner_id == source.owner_id,
+            candidate.logical_id != source.logical_id,
+            candidate.is_current.is_(True),
+            candidate.deleted_at.is_(None),
+            candidate.status == "active",
+            candidate.embedding.is_not(None),
+            access.live_content_clause(candidate),
+            distance <= 0.20,
+        ))
+        .where(
+            source.id.in_(ids),
+            source.tenant_id == access.principal.tenant_id,
+            source.embedding.is_not(None),
+            access.live_content_clause(source),
+        )
+        .group_by(source.id)
+    )
+    return {memory_id: round(float(score), 4) for memory_id, score in (await db.execute(statement)).all()}
 
 
 async def browse_facets(db: AsyncSession, access: Access):

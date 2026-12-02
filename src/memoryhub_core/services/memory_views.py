@@ -279,6 +279,7 @@ async def browse(
         query_embedding=query_embedding,
     )
     ids = [node.id for node in nodes]
+    duplicates = await browse_queries.near_duplicate_scores(db, access, ids)
     deletable = await delete_capabilities(db, access, list(nodes))
     pending = await open_lifecycle_requests(db, access, ids)
     items = [
@@ -295,6 +296,7 @@ async def browse(
     ]
     for item in items:
         item["score"] = scores.get(uuid.UUID(item["id"]))
+        item["near_duplicate"] = duplicates.get(uuid.UUID(item["id"]))
     tabs, facets = await browse_queries.browse_facets(db, access)
     admin = access.principal.role == "admin"
     return {

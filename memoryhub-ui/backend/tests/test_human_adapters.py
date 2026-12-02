@@ -683,7 +683,8 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
     foreign_project = node(scope="project", scope_id="other", owner_id="bob",
                            content="project text", stub="project stub")
     db.execute.side_effect = [
-        result(2), result(items=[personal, foreign_project]), result(rows=[]), result(rows=[]),
+        result(2), result(items=[personal, foreign_project]), result(rows=[]),  # duplicate scores
+        result(rows=[]), result(rows=[]),
         result(rows=[]),  # open restore and hard-delete requests
         result(1), result(1), result(0), result(0),
         # No "writers" facet query for an admin: per-person counts are individual activity.
