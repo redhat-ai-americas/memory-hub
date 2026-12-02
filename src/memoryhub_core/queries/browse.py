@@ -13,19 +13,23 @@ from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.queries.filters import (
     MemoryFilters,
     base_conditions,
+    browse_conditions,
     has_children,
     has_contradictions,
-    memory_conditions,
     memory_writer,
 )
 
 
 async def browse_page(
-    db: AsyncSession, access: Access, query: MemoryFilters, *, sort="updated", order="desc", page=1, per_page=20
+    db: AsyncSession, access: Access, query: MemoryFilters, *, sort="updated", order="desc", page=1, per_page=20,
+    query_embedding: list[float] | None = None,
 ):
     tenant = access.principal.tenant_id
-    filters = memory_conditions(access, query)
-    search_mode = "none" if not query.q else "metadata" if query.mode == "metadata" else "text"
+    filters = browse_conditions(access, query)
+    semantic = bool(query.q and query.mode == "semantic")
+    if semantic and query_embedding is None:
+        raise ValueError("Semantic search needs an embedding")
+    search_mode = "semantic" if semantic else "none" if not query.q else query.mode
     total = (await db.execute(select(func.count()).select_from(MemoryNode).where(*filters))).scalar_one()
     sort_col = {
         "updated": MemoryNode.updated_at,
@@ -34,19 +38,17 @@ async def browse_page(
         "relevance": MemoryNode.updated_at,
     }[sort]
     ordered = sort_col.asc() if order == "asc" else sort_col.desc()
-    memories = (
-        (
-            await db.execute(
-                select(MemoryNode)
-                .where(*filters)
-                .order_by(ordered, MemoryNode.id)
-                .offset((page - 1) * per_page)
-                .limit(per_page)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    if semantic:
+        distance = MemoryNode.embedding.cosine_distance(query_embedding)
+        stmt = select(MemoryNode, distance.label("distance")).where(*filters)
+        stmt = stmt.order_by(distance.asc(), MemoryNode.id)
+        rows = (await db.execute(stmt.offset((page - 1) * per_page).limit(per_page))).all()
+        memories = [row[0] for row in rows]
+        scores = {row[0].id: round(1 - float(row[1]), 4) for row in rows}
+    else:
+        stmt = select(MemoryNode).where(*filters).order_by(ordered, MemoryNode.id)
+        memories = (await db.execute(stmt.offset((page - 1) * per_page).limit(per_page))).scalars().all()
+        scores = {}
     memories = [
         memory
         for memory in memories
@@ -118,7 +120,7 @@ async def browse_page(
                         "type": (kind or "").removeprefix("entity:"),
                     }
                 )
-    return total, memories, branch_counts, report_counts, entities_by_memory, search_mode
+    return total, memories, branch_counts, report_counts, entities_by_memory, search_mode, scores
 
 
 async def browse_facets(db: AsyncSession, access: Access):
