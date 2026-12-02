@@ -72,6 +72,8 @@ async def test_saved_check_uses_shared_search_and_runs_can_be_compared(ops):
 
 
 async def test_saved_browse_filters_are_private_and_separate_from_retrieval_checks(ops):
+    blank = await ops["http"].post("/api/browse/saved-queries", json={"name": "  ", "filters": {}})
+    assert blank.status_code == 422
     response = await ops["http"].post("/api/browse/saved-queries", json={
         "name": "My project notes",
         "filters": {"tab": "current", "mode": "semantic", "q": "lighthouse", "project": "atlas-p"},
