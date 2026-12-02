@@ -380,6 +380,7 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 - Added Users & access for OpenShift RBAC grants, group visibility, profile suspension, and access policy (#725).
 - Added Users & access for OpenShift RBAC grants, group visibility, profile suspension, SSO invitations, and access policy (#725).
 - Added Users & access for OpenShift RBAC grants, team visibility, profile suspension, SSO invitations, and sign-up and privacy policy (#725).
+- Added client policy and trusted issuer management to OAuth clients & keys (#727).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
