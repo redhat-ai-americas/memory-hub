@@ -122,6 +122,18 @@ test('Who read my memories shows readers and reads, never their content when hid
   expectClean(bff, errors);
 });
 
+test('incident notices show only incident reads of the person’s memories', async ({ page }) => {
+  const mock = createAuditMock({ incidentRead: true });
+  const bff = await mockBff(page, 'user', undefined, [mock.fixture]);
+  const errors = watch(page);
+  await page.goto('/#/audit?view=incidents');
+  const notices = page.getByRole('region', { name: 'Incident notices' });
+  await expect(notices).toContainText('dosei opened');
+  await expect(notices.getByRole('link')).toHaveAttribute('href', `#/memory/${MEMORY}`);
+  await expect(notices).not.toContainText('jlee-agent');
+  expectClean(bff, errors);
+});
+
 test('admins have no My activity and never ask for one person’s events', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   const errors = watch(page);
