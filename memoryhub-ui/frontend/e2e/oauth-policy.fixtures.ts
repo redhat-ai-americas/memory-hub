@@ -13,11 +13,22 @@ export function createOauthPolicyMock(role: Role) {
       ['GET', /^\/api\/clients\/policy$/], ['GET', /^\/api\/clients\/issuers$/],
       ['POST', /^\/api\/clients\/issuers$/],
       ['POST', /^\/api\/clients\/issuers\/[^/]+\/verify$/], ['POST', /^\/api\/clients\/issuers\/[^/]+\/disable$/],
+      ['GET', /^\/api\/clients\/service-keys$/],
       ['GET', /^\/api\/clients\/[^/]+\/keys$/], ['POST', /^\/api\/clients\/[^/]+\/keys$/],
       ['POST', /^\/api\/clients\/[^/]+\/keys\/[^/]+\/revoke$/],
     ],
-    respond: (_role, method, path, _url, body) => {
+    respond: (_role, method, path, url, body) => {
       if (path === '/api/clients/policy') return { connection_methods: 'oauth_keys', key_lifetime_days: 90, key_lifetime_max_days: 365, can_create: true, identity_types: ['service'], scopes: ['memory:read:organizational'], default_scopes: ['memory:read:organizational'] };
+      if (path === '/api/clients/service-keys') {
+        if (role !== 'admin') return reply(403, { detail: 'Only an Admin lists service keys' });
+        const all = (keys['curator-agent'] ?? []).map((key) => ({ ...key,
+          client_name: 'curator-agent', client_active: true,
+          created_by: key.created_by === 'dosei' ? 'dosei' : null, revoked_by: null,
+        }));
+        const offset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number(url.searchParams.get('limit') ?? 50);
+        return { items: all.slice(offset, offset + limit), total: all.length, offset, limit };
+      }
       if (/^\/api\/clients\/[^/]+\/keys(?:\/[^/]+\/revoke)?$/.test(path)) {
         const clientId = path.split('/')[3];
         const list = keys[clientId] ?? (keys[clientId] = []);

@@ -14,6 +14,8 @@ export const ClientKeysPanel: React.FC<{ clients: ClientResponse[] }> = ({ clien
   const { role, me } = useApp();
   const toast = useToast();
   const [choice, setChoice] = useState('');
+  const [serviceOffset, setServiceOffset] = useState(0);
+  const serviceKeys = useApi(() => identitiesApi.serviceKeys(serviceOffset, 25), [serviceOffset]);
   const client = clients.find((item) => item.client_id === choice) ?? clients[0];
   const state = useApi(() => client ? identitiesApi.apiKeys(client.client_id) : Promise.resolve({ items: [] }), [client?.client_id]);
   const [issueOpen, setIssueOpen] = useState(false);
@@ -34,6 +36,7 @@ export const ClientKeysPanel: React.FC<{ clients: ClientResponse[] }> = ({ clien
       setIssueOpen(false);
       setLabel('');
       state.reload();
+      serviceKeys.reload();
     } catch (cause) { toast(errorMessage(cause), 'err'); }
     finally { setBusy(false); }
   };
@@ -53,6 +56,24 @@ export const ClientKeysPanel: React.FC<{ clients: ClientResponse[] }> = ({ clien
       <div className="secret"><code style={{ flex: 1, overflowWrap: 'anywhere' }}>{created.api_key}</code>
         <button type="button" className="btn bl sm" onClick={() => void copyText(created.api_key).then((ok) => toast(ok ? 'API key copied.' : 'Copy failed.', ok ? 'ok' : 'err'))}>Copy</button></div>
     </div>}
+    <section className="card" aria-label="Tenant service API keys">
+      <div className="ch"><h2 data-h="3">Service API keys across the tenant</h2><span className="sm muted">{serviceKeys.data?.total ?? '—'} total</span></div>
+      {serviceKeys.error && !serviceKeys.data ? <ErrorState error={serviceKeys.error} onRetry={serviceKeys.reload} />
+        : serviceKeys.loading && !serviceKeys.data ? <SkTable rows={3} cols={4} />
+          : !serviceKeys.data?.items.length ? <Empty compact title="No service API keys">Service keys appear here when issued.</Empty>
+            : <div className="scroll"><table className="tbl mid"><thead><tr>
+              <th>Key</th><th>Service client</th><th>Last used</th><th>Status</th>
+            </tr></thead><tbody>{serviceKeys.data.items.map((key) => <tr key={key.id}>
+              <td><b>{key.label}</b><div className="mono sm muted">{key.prefix}…</div></td>
+              <td><button type="button" className="link-btn" onClick={() => setChoice(key.client_id)}>{key.client_name}</button></td>
+              <td className="sm">{key.last_used_at ? fmtRelative(key.last_used_at) : 'Never'}</td>
+              <td>{key.client_active ? stateOf(key) : 'Client inactive'}</td>
+            </tr>)}</tbody></table></div>}
+      <div className="filters">
+        <button type="button" className="btn bg sm" disabled={serviceOffset === 0} onClick={() => setServiceOffset(Math.max(0, serviceOffset - 25))}>Previous</button>
+        <button type="button" className="btn bg sm" disabled={!serviceKeys.data || serviceOffset + 25 >= serviceKeys.data.total} onClick={() => setServiceOffset(serviceOffset + 25)}>Next</button>
+      </div>
+    </section>
     <section className="card" aria-label="Named API keys">
       <div className="ch"><h2 data-h="3">API keys{client ? ` · ${client.client_name}` : ''}</h2></div>
       {!client ? <Empty title="No clients yet">Create a client before issuing a key.</Empty>
@@ -80,7 +101,7 @@ export const ClientKeysPanel: React.FC<{ clients: ClientResponse[] }> = ({ clien
       </select></div>
     </Modal>}
     {revoking && client && <ConfirmModal title="Revoke API key?" confirmLabel="Revoke key" danger onClose={() => setRevoking(null)}
-      onConfirm={async () => { await identitiesApi.revokeApiKey(client.client_id, revoking.id); setRevoking(null); state.reload(); toast('API key revoked.'); }}>
+      onConfirm={async () => { await identitiesApi.revokeApiKey(client.client_id, revoking.id); setRevoking(null); state.reload(); serviceKeys.reload(); toast('API key revoked.'); }}>
       <b>{revoking.label}</b> stops working for {client.client_name}. Other keys and OAuth credentials remain active.
     </ConfirmModal>}
   </div>;

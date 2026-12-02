@@ -80,6 +80,18 @@ export interface ApiKeysResponse {
   items: ApiKey[];
 }
 
+export interface ServiceKey extends ApiKey {
+  client_name: string;
+  client_active: boolean;
+}
+
+export interface ServiceKeysPage {
+  items: ServiceKey[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface NewApiKey {
   label: string;
   expires_in_days?: number;
