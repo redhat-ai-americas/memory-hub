@@ -118,6 +118,14 @@ export interface BrowseParams {
   entity?: string;
 }
 
+export interface SavedBrowseQuery {
+  id: string;
+  name: string;
+  filters: Omit<BrowseParams, 'page' | 'per_page'>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface NodeBrief {
   id: string;
   stub: string;

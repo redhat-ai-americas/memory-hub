@@ -33,6 +33,40 @@ test('semantic browse sends a relevance-ranked request without changing the text
   expectClean(bff, errors);
 });
 
+test('a person can save, restore, rename and delete a private browser selection', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories?scope=project&q=gripper');
+  await page.getByRole('button', { name: 'Saved queries' }).click();
+  await page.getByLabel('Save current filters').fill('Atlas notes');
+  await page.getByRole('button', { name: 'Save query' }).click();
+  await expect(page.getByRole('button', { name: 'Atlas notes' })).toBeVisible();
+  expect(mock.saved[0].filters).toMatchObject({ q: 'gripper', scope: ['project'] });
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('New query name').fill('Atlas robotics');
+  await page.getByRole('button', { name: 'Save name' }).click();
+  await expect(page.getByRole('button', { name: 'Atlas robotics' })).toBeVisible();
+  await page.getByRole('button', { name: 'Atlas robotics' }).click();
+  await expect(page).toHaveURL(/scope=project/);
+  await expect(page).toHaveURL(/q=gripper/);
+  await page.getByRole('button', { name: 'Saved queries' }).click();
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('No saved queries yet.')).toBeVisible();
+  expectClean(bff, errors);
+});
+
+test('a visible near-duplicate score appears on its memory row', async ({ page }) => {
+  const mock = memoryBrowser('user');
+  mock.rows[0].near_duplicate = 0.96;
+  const bff = await mockBff(page, 'user', undefined, [mock]);
+  const errors = watch(page);
+  await page.goto('/#/memories');
+  await expect(row(page, 'Gripper torque limit')).toContainText('Near duplicate 96%');
+  expectClean(bff, errors);
+});
+
 test('the timeline counts the table’s selection and narrows the table to a period', async ({ page }) => {
   const mock = memoryBrowser('user');
   const bff = await mockBff(page, 'user', undefined, [mock]);

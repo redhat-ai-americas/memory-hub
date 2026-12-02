@@ -1,6 +1,7 @@
 import type {
   BrowseParams,
   BrowseResponse,
+  SavedBrowseQuery,
   MemoryContext,
   MemoryRecord,
   MemoryVersion,
@@ -8,11 +9,17 @@ import type {
   TimelineParams,
   TimelineResponse,
 } from '@/types';
-import { BASE, del, enc, get, post, qs } from './http';
+import { BASE, del, enc, get, patch, post, qs } from './http';
 
 /** Memories. */
 export const memoriesApi = {
   browse: (params: BrowseParams) => get<BrowseResponse>(`/memories/browse${qs(params as Record<string, unknown>)}`),
+  savedBrowseQueries: () => get<{ items: SavedBrowseQuery[] }>('/browse/saved-queries'),
+  saveBrowseQuery: (name: string, filters: SavedBrowseQuery['filters']) =>
+    post<SavedBrowseQuery>('/browse/saved-queries', { name, filters }),
+  renameBrowseQuery: (id: string, name: string) =>
+    patch<SavedBrowseQuery>(`/browse/saved-queries/${enc(id)}`, { name }),
+  deleteBrowseQuery: (id: string) => del<void>(`/browse/saved-queries/${enc(id)}`),
   /** The browse selection counted per day, week or month; same filters as browse. */
   timeline: (params: TimelineParams) => get<TimelineResponse>(`/memories/timeline${qs(params as Record<string, unknown>)}`),
   /** Paged version chain with weight and writer per version, newest first. */

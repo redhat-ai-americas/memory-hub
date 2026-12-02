@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '@/api/client';
-import { browseParams } from '@/utils/browse';
+import { browseParams, savedBrowseParams } from '@/utils/browse';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { Dropdown, Empty, ErrorState, Icon, Pager, ScopeLabel, SelectMenu, SkTable, SkLines, Standby, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -11,6 +11,7 @@ import { allCan, HardDeleteRequestModal, LifecycleBadge, lifecycleOf, PendingBad
 import { ConfirmModal, memoryHref, RelationshipModal, WriteMemoryModal } from './common';
 import MemoryGraph, { LockIcon } from './MemoryGraph';
 import MemoryTimeline from './MemoryTimeline';
+import { SavedBrowseQueries } from './SavedBrowseQueries';
 
 const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : []);
 const COLUMNS = ['scope', 'entities', 'owner', 'weight', 'version', 'branches', 'relevant', 'updated'] as const;
@@ -197,6 +198,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
         }
         actions={
           <>
+            <SavedBrowseQueries filters={params} onApply={(filters) => navigate('/memories', savedBrowseParams(filters))} />
             {view === 'table' && (
               <a className={`btn ${isAdmin ? 'bs' : 'bg'}`} href={api.exportUrl(params)} download aria-disabled={standby}>
                 {isAdmin ? 'Export metadata CSV' : 'Export JSONL'}
@@ -662,6 +664,9 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                               ))}
                               {!m.flags?.some((f) => f.kind === 'conflict') && m.open_contradictions > 0 && (
                                 <span className="lbl red">{m.open_contradictions === 1 ? 'open contradiction' : `${m.open_contradictions} open contradictions`}</span>
+                              )}
+                              {m.near_duplicate !== null && (
+                                <span className="lbl ylw">Near duplicate {Math.round(m.near_duplicate * 100)}%</span>
                               )}
                               {!m.flags?.length && <LifecycleBadge memory={m} />}
                               <PendingBadges pending={m.pending_requests} />
