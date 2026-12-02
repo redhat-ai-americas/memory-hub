@@ -18,6 +18,7 @@ import {
 import type { EntityRef, MemoryContext, MemoryVersionEntry } from '@/types';
 import { errorMessage, fmtDateTime, fmtMonthDay, fmtRelative, fmtShortDateTime, fmtWeight, scopeMeta, shortId, truncate } from '@/utils/format';
 import { ConfirmModal, memoryHref, MemoryLink, RelationshipModal } from './common';
+import { MemoryInsights } from './MemoryInsights';
 
 type Version = MemoryVersionEntry;
 
@@ -265,6 +266,10 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
               { value: 'versions', label: 'Versions', count: data ? totalVersions : null },
               { value: 'branches', label: 'Branches', count: data ? data.branches.length : null },
               { value: 'relationships', label: 'Relationships', count: data ? data.relationships.length : null },
+              ...(!userView ? [] : [{ value: 'access', label: 'Access log' }]),
+              { value: 'usage', label: 'Usage' },
+              { value: 'source', label: 'Source' },
+              { value: 'similar', label: 'Similar', count: data ? data.similar.length : null },
             ]}
           />
         }
@@ -285,6 +290,8 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
               </div>
             </div>
           </div>
+        ) : data && m && ['access', 'usage', 'source', 'similar'].includes(tab) ? (
+          <MemoryInsights id={id} tab={tab} detail={data} admin={!userView} />
         ) : data && m && userView && tab === 'details' ? (
           <UserMemoryView
             data={data}
