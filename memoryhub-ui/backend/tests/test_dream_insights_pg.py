@@ -98,7 +98,7 @@ async def test_personal_fade_period_applies_only_to_own_memories(dreams_env):
         await db.execute(update(MemoryNode).where(MemoryNode.id.in_([personal.id, shared.id]))
                          .values(updated_at=datetime.now(UTC) - timedelta(days=15)))
         await db.commit()
-    updated = await http.patch("/api/me/prefs", json={"dreaming": {"fade_after_days": 10}})
+    updated = await http.patch("/api/me/prefs", json={"dreaming": {"fade_after_days": 14}})
     assert updated.status_code == 200, updated.text
     created = await http.post("/api/dreams/run")
     assert created.status_code == 200, created.text
