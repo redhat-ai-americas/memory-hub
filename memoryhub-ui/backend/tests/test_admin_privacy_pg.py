@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.curation import CuratorRule
@@ -38,7 +39,6 @@ from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.entity import find_or_create_entity
 from memoryhub_core.services.exceptions import CurationBlockedError
 from memoryhub_core.services.memory import create_memory, delete_memory, update_memory
-from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.services.project import list_projects_for_tenant
 from memoryhub_core.services.project_governance import create_project
 from sqlalchemy import delete, event, select, text
