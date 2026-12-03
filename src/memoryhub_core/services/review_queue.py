@@ -85,12 +85,18 @@ def default_lifecycle() -> LifecycleService | None:
 
 async def _locked_for(session: AsyncSession, access: Access, request_id: uuid.UUID) -> ReviewRequest:
     request = await request_queries.request_row(session, request_id, access.principal.tenant_id, lock=True)
-    if request is None or not access.can_decide_request(request):
+    if request is None:
         # A request the caller may not review is not shown to exist.
         raise RequestNotFoundError(request_id)
+    _require_reviewer(access, request)
     if request.state != "open":
         raise RequestNotOpenError(request_id, request.state)
     return request
+
+
+def _require_reviewer(access: Access, request: ReviewRequest) -> None:
+    if not access.can_decide_request(request):
+        raise RequestNotFoundError(request.id)
 
 
 async def assign(session: AsyncSession, access: Access, request_id: uuid.UUID, *, take: bool) -> ReviewRequest:
@@ -155,6 +161,7 @@ async def decide(
     return await mark_decided(
         session, request.id, tenant_id=request.tenant_id, decided_by=access.principal.username,
         outcome="approved" if approve else "rejected", reason=reason, details=details,
+        authorize=lambda locked: _require_reviewer(access, locked),
     )
 
 
