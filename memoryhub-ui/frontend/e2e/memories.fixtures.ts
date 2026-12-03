@@ -367,7 +367,7 @@ export function memoryPage(role: Role, kind: PageKind): MemoryPageFixture {
       const redacted = (!admin && removed) || fixture.lifecycle === 'deleted';
       if (path.endsWith('/access-log')) {
         if (admin) return reply(403, { detail: 'Per-person activity is not shown to admins' });
-        return { total: 1, page: 1, per_page: 50, items: [{ id: 7, timestamp: daysAgo(1), event_type: 'memory.read',
+        return { total: 1, page: 1, per_page: 50, days: Number(url.searchParams.get('days') ?? 30), items: [{ id: 7, timestamp: daysAgo(1), event_type: 'memory.read',
           operation: 'Memory read', actor_id: 'mchen', driver_id: 'claude-code-mchen', decision: 'allowed' }] };
       }
       if (path.endsWith('/usage')) return { days: Number(url.searchParams.get('days') ?? 30), served: 8, used: 3,

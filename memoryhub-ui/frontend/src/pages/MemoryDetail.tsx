@@ -18,7 +18,7 @@ import {
 import type { EntityRef, MemoryContext, MemoryVersionEntry } from '@/types';
 import { errorMessage, fmtDateTime, fmtMonthDay, fmtRelative, fmtShortDateTime, fmtWeight, scopeMeta, shortId, truncate } from '@/utils/format';
 import { ConfirmModal, memoryHref, MemoryLink, RelationshipModal } from './common';
-import { MemoryInsights } from './MemoryInsights';
+import { AccessLogPanel, AgentUsageCard, MemoryInsights } from './MemoryInsights';
 
 type Version = MemoryVersionEntry;
 
@@ -72,7 +72,8 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   const { refreshCounts, role, me } = useApp();
   const userView = role === 'user';
   const requestedTab = route.params.get('tab') || 'details';
-  const tab = !userView && (requestedTab === 'access' || requestedTab === 'usage') ? 'details' : requestedTab;
+  const validTabs = ['details', 'versions', 'branches', 'relationships', ...(userView ? ['access'] : [])];
+  const tab = validTabs.includes(requestedTab) ? requestedTab : 'details';
   const { data, error, loading, reload } = useApi<MemoryContext>(() => api.memoryContext(id), [id]);
   const [modal, setModal] = useState<
     null | 'contradiction' | 'branch' | 'edit' | 'delete' | 'relate' | 'quarantine' | 'release' | 'hardDelete' | 'restoreRequest' | 'promote'
@@ -261,16 +262,13 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           <Tabs
             label="Memory sections"
             value={tab}
-            onChange={(t) => (t === 'relationships' ? navigate('/memories', { view: 'graph', gfocus: 'memory', focus: id, sel: id }) : setTab(t))}
+            onChange={setTab}
             tabs={[
               { value: 'details', label: 'Details' },
               { value: 'versions', label: 'Versions', count: data ? totalVersions : null },
               { value: 'branches', label: 'Branches', count: data ? data.branches.length : null },
               { value: 'relationships', label: 'Relationships', count: data ? data.relationships.length : null },
-              ...(!userView ? [] : [{ value: 'access', label: 'Access log' }]),
-              ...(userView ? [{ value: 'usage', label: 'Usage' }] : []),
-              { value: 'source', label: 'Source' },
-              { value: 'similar', label: 'Similar', count: data ? data.similar.length : null },
+              ...(!userView || hidden || deleted ? [] : [{ value: 'access', label: 'Access log', count: data ? data.access_count : null }]),
             ]}
           />
         }
@@ -291,17 +289,18 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
               </div>
             </div>
           </div>
-        ) : data && m && ['access', 'usage', 'source', 'similar'].includes(tab) ? (
-          <MemoryInsights id={id} tab={tab} detail={data} admin={!userView} />
-        ) : data && m && userView && tab === 'details' ? (
+        ) : data && m && userView ? (
           <UserMemoryView
+            id={id}
             data={data}
             byVersion={byVersion}
+            tab={tab}
             canWrite={canWrite}
             canDelete={canDelete}
             deleted={deleted}
             onDelete={() => setModal('delete')}
             onRelate={() => setModal('relate')}
+            onViewAccess={() => setTab('access')}
             olderCount={totalVersions - versions.length}
             loadingOlder={loadingOlder}
             onLoadOlder={loadOlder}
@@ -455,7 +454,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                   </div>
                 )}
 
-                {tab === 'details' && (
+                {(tab === 'details' || tab === 'relationships') && (
                   <div className="card">
                     <div className="ch">
                       <h2 data-h="3">Relationships</h2>
@@ -838,17 +837,20 @@ export default MemoryDetail;
 /** Do agents act on this memory when search returns it? From the audit log. */
 
 const UserMemoryView: React.FC<{
+  id: string;
   data: MemoryContext;
   byVersion: Version[];
+  tab: string;
   canWrite: boolean;
   canDelete: boolean;
   deleted: boolean;
   onDelete: () => void;
   onRelate: () => void;
+  onViewAccess: () => void;
   olderCount: number;
   loadingOlder: boolean;
   onLoadOlder: () => void;
-}> = ({ data, byVersion, canWrite, canDelete, deleted, onDelete, onRelate, olderCount, loadingOlder, onLoadOlder }) => {
+}> = ({ id, data, byVersion, tab, canWrite, canDelete, deleted, onDelete, onRelate, onViewAccess, olderCount, loadingOlder, onLoadOlder }) => {
   const { me } = useApp();
   const m = data.memory;
   const [compare, setCompare] = useState(false);
@@ -872,7 +874,7 @@ const UserMemoryView: React.FC<{
             </div>
           </div>
         )}
-        <section className="card">
+        {tab === 'details' && <section className="card">
           <div className="ch">
             <h2 data-h="3">Content</h2>
             <span className="sm muted">
@@ -895,9 +897,9 @@ const UserMemoryView: React.FC<{
               ))}
             </div>
           )}
-        </section>
+        </section>}
 
-        <section className="card">
+        {tab === 'details' && <section className="card">
           <h2 data-h="3" style={{ marginBottom: 12 }}>Details</h2>
           <dl className="kv wide">
             <dt>Owner (scope)</dt>
@@ -912,10 +914,10 @@ const UserMemoryView: React.FC<{
             <dd>
               <span className={`lbl ${lifecycleOf(m) === 'active' ? 'grn' : 'ylw'}`}>{LIFECYCLE_LABEL[lifecycleOf(m)]}</span>
             </dd>
-            <dt>Entities</dt>
-            <dd>
-              <EntityLinks entities={m.entities} />
-            </dd>
+            {m.entities?.length ? <>
+              <dt>Entities</dt>
+              <dd><EntityLinks entities={m.entities} /></dd>
+            </> : null}
             <dt>Weight</dt>
             <dd>
               {fmtWeight(m.weight)} · {m.injection === 'full' ? 'agents get the full text' : 'agents get a stub'}
@@ -926,10 +928,12 @@ const UserMemoryView: React.FC<{
             </dd>
             <dt>Indexing</dt>
             <dd>{m.embedding_dims ? <span className="ok">● Indexed · searchable</span> : <span className="muted">Not indexed — found by text only</span>}</dd>
+            <dt>Provenance</dt>
+            <dd>{m.source || 'Not recorded'}</dd>
           </dl>
-        </section>
+        </section>}
 
-        <section className="card">
+        {(tab === 'details' || tab === 'versions') && <section className="card">
           <div className="ch">
             <h2 data-h="3">Version history</h2>
             {previous && !m.redacted && (
@@ -969,7 +973,34 @@ const UserMemoryView: React.FC<{
               ))}
             </div>
           )}
-        </section>
+        </section>}
+
+        {tab === 'details' && !m.redacted && !deleted && <AccessLogPanel id={id} preview onViewAll={onViewAccess} />}
+        {tab === 'access' && (
+          m.redacted || deleted
+            ? <div className="card">Access activity is unavailable for this memory.</div>
+            : <MemoryInsights id={id} tab="access" />
+        )}
+
+        {tab === 'branches' && <section className="card">
+          <h2 data-h="3">Branches</h2>
+          {data.branches.length ? data.branches.map((branch) => (
+            <div className="side-item" key={branch.id}>
+              <span className="tag">{branch.branch_type ?? 'branch'}</span>{' '}
+              <span className={branch.redacted ? 'muted' : ''}>{branch.redacted ? 'Content hidden' : branch.content}</span>
+            </div>
+          )) : <p className="muted">No branches yet.</p>}
+        </section>}
+
+        {tab === 'relationships' && <section className="card">
+          <div className="ch"><h2 data-h="3">Relationships</h2>{!deleted && canWrite && <button type="button" className="btn bl sm" onClick={onRelate}>+ Add</button>}</div>
+          {data.relationships.length ? data.relationships.map((relationship) => (
+            <div className="side-item row" key={relationship.id}>
+              <span className="tag">{relationship.type}</span>
+              <MemoryLink id={relationship.other.id} className="sm">{relationship.other.stub}</MemoryLink>
+            </div>
+          )) : <p className="muted">No relationships yet.</p>}
+        </section>}
 
       </div>
 
@@ -1053,6 +1084,8 @@ const UserMemoryView: React.FC<{
             Only memories you can read are compared.
           </p>
         </section>
+
+        {!m.redacted && !deleted && <AgentUsageCard id={id} />}
 
         {canDelete && !deleted && (
           <button type="button" className="btn bd outline" style={{ alignSelf: 'flex-start' }} onClick={onDelete}>
