@@ -7,9 +7,11 @@ commits. A binding takes effect on the person's next request, because the
 dashboard loads grants from it on every request
 (``queries.identities.load_human_grants``).
 
-``people`` is the set of person names the deployment knows. Today it comes
-from the dashboard's user and admin lists; with role provisioning from
-OpenShift groups (#744) it comes from the role bindings instead.
+``people`` identifies names that must not be treated as OAuth agents. It is
+also used when a person proves ownership of an unclaimed agent. An Admin may
+assign an agent to an exact SSO username that has not signed in yet, as with
+an OpenShift subject grant; the binding takes effect for that username when
+they authenticate.
 """
 
 from __future__ import annotations
@@ -29,15 +31,16 @@ async def assign_owner(
 ) -> str | None:
     """An Admin sets (or, with ``owner=None``, clears) the person a client belongs to.
 
-    Returns the previous owner. The new owner must be a known person, and a
-    person's own name is never an agent.
+    Returns the previous owner. Admins can preassign a tenant-scoped SSO
+    username before its first sign-in. A person identity itself is never an
+    OAuth agent.
     """
     if not access.can_manage_identity_owners():
         raise IdentityForbiddenError("Only an Admin assigns an agent's owner")
     if client_id in people:
         raise IdentityConflictError("This identity is a person, not an agent")
-    if owner is not None and owner not in people:
-        raise IdentityConflictError(f"{owner} is not a person in this deployment")
+    if owner is not None and owner == client_id:
+        raise IdentityConflictError("An agent cannot be assigned to itself")
     tenant = access.principal.tenant_id
     binding = await identity_queries.owner_binding(session, tenant, client_id, lock=True)
     previous = binding.owner if binding is not None else None

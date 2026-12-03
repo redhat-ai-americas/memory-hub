@@ -256,7 +256,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   with 24-hour activity, owner assignment, linking an agent by its API key, and
   stand-alone API keys under `/api/clients/{id}/keys`. Client lists show last
   use and status where the viewer may see them; suspending and resuming a
-  client is audited. Owner names stay in the auth service (#721, #726, #727).
+  client is audited. The admin identity directory exposes only status, last
+  call and acts-for metadata in addition to the identity's table fields;
+  detailed personal activity and credentials remain private (#721, #726, #727).
 - HTTP contradiction review now uses the shared Core locked query, keeps the
   live-memory restriction, and reports typed self-review/state conflicts
   consistently (#738).

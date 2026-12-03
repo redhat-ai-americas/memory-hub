@@ -58,3 +58,27 @@ def identity_view(access: Access, client: dict) -> dict:
         "status": _status(client.get("active", False), client.get("created_at"), client.get("last_used_at"),
                           visible),
     }
+
+
+def admin_directory_view(client: dict) -> dict:
+    """The deliberately small metadata projection used by the admin table.
+
+    Admins may see an identity's status, last call and the person or tenant
+    it acts for in this directory. Identity detail returns the same projection;
+    no activity counts, credential details, memory, or other fields are added.
+    """
+    identity_type = client.get("identity_type")
+    owner = client.get("owner")
+    return {
+        "client_id": client["client_id"],
+        "name": client.get("client_name"),
+        "identity_type": identity_type,
+        "acts_for": owner or ("tenant" if identity_type == "service" else None),
+        "last_call": client.get("last_used_at"),
+        "status": _status(
+            client.get("active", False),
+            client.get("created_at"),
+            client.get("last_used_at"),
+            visible=True,
+        ),
+    }
