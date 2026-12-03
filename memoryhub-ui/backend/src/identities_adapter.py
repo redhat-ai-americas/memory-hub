@@ -132,9 +132,17 @@ async def list_identities(db: DbDep, settings: SettingsDep, access: AccessDep, s
     roles = await role_queries.roles_for_identities(
         db, access.principal.tenant_id, [item["client_id"] for item in items]
     )
-    for item in items:
-        item["roles"] = roles[item["client_id"]]
-    return {"items": items, "stale_after_days": STALE_AFTER.days}
+    items = [{**item, "roles": roles[item["client_id"]]} for item in items]
+    service_api_keys = None
+    if access.principal.role == "admin":
+        # The auth service owns key storage and its service-only count.
+        response = await auth_proxy._admin_request(
+            settings, "GET", "/admin/service-keys?limit=1&offset=0",
+            tenant_id=access.principal.tenant_id,
+        )
+        service_api_keys = response.json()["total"]
+    return {"items": items, "stale_after_days": STALE_AFTER.days,
+            "service_api_keys": service_api_keys}
 
 
 @router.get("/api/identities/{client_id}")
