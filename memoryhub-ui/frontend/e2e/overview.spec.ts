@@ -40,6 +40,8 @@ test('admin sees the tenant layout with service-only activity and six ranges', a
   await expect(page.getByRole('link', { name: /Manage users/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Memories by scope' })).toContainText('Private');
   await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('robotics');
+  await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('23%');
+  await expect(page.getByRole('region', { name: 'Memory categories' })).toContainText('Showing the 8 most used of 10 categories.');
   await expect(page.getByRole('region', { name: 'Recent activity' })).toContainText('curator-service');
   await expect(page.getByRole('region', { name: 'Agent usage' })).toContainText('50%');
   await expect(page.getByRole('region', { name: 'Agent usage' })).toContainText('Personal agent activity is excluded');

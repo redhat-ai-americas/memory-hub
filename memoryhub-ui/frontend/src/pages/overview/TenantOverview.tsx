@@ -79,7 +79,8 @@ const TenantOverview: React.FC = () => {
   const services = actors.filter((a) => a.kind === "service");
   const actorMax = Math.max(1, ...actors.map((a) => a.writes + a.searches));
   const categories = data?.categories ?? [];
-  const categoryTotal = categories.reduce((sum, c) => sum + c.memory_count, 0);
+  const categoryTotal = data?.category_assignments_total ?? categories.reduce((sum, c) => sum + c.memory_count, 0);
+  const categoryNamesTotal = data?.category_names_total ?? categories.length;
   const categoryMax = Math.max(1, ...categories.map((c) => c.memory_count));
   const badHealth =
     health.data?.items.filter(
@@ -393,7 +394,7 @@ const TenantOverview: React.FC = () => {
                   <h2 data-h="3">Memory categories</h2>
                   <p className="sm muted">
                     Category mix across visible shared memories, by domain tag.
-                    Shares are of the categories shown.
+                    A memory can have more than one category, so shares are of all assignments.
                   </p>
                 </div>
               </div>
@@ -405,37 +406,44 @@ const TenantOverview: React.FC = () => {
                   <span style={{ textAlign: "right" }}>Share</span>
                 </div>
                 {categories.length ? (
-                  categories.map((c, i) => (
-                    <a
-                      className="cat-row link-plain"
-                      key={c.name}
-                      href={buildHash("/memories", { domain: c.name })}
-                    >
-                      <span className="cat-name">
-                        <span className="cat-rank">{i + 1}</span>
-                        {c.name}
-                      </span>
-                      <span className="bar thin">
-                        <span
-                          style={{
-                            width: `${(c.memory_count / categoryMax) * 100}%`,
-                          }}
-                        />
-                      </span>
-                      <span className="mono" style={{ textAlign: "right" }}>
-                        {fmtInt(c.memory_count)}
-                      </span>
-                      <span
-                        className="mono muted"
-                        style={{ textAlign: "right" }}
+                  <>
+                    {categories.map((c, i) => (
+                      <a
+                        className="cat-row link-plain"
+                        key={c.name}
+                        href={buildHash("/memories", { domain: c.name })}
                       >
-                        {categoryTotal
-                          ? Math.round((c.memory_count / categoryTotal) * 100)
-                          : 0}
-                        %
-                      </span>
-                    </a>
-                  ))
+                        <span className="cat-name">
+                          <span className="cat-rank">{i + 1}</span>
+                          {c.name}
+                        </span>
+                        <span className="bar thin">
+                          <span
+                            style={{
+                              width: `${(c.memory_count / categoryMax) * 100}%`,
+                            }}
+                          />
+                        </span>
+                        <span className="mono" style={{ textAlign: "right" }}>
+                          {fmtInt(c.memory_count)}
+                        </span>
+                        <span
+                          className="mono muted"
+                          style={{ textAlign: "right" }}
+                        >
+                          {categoryTotal
+                            ? Math.round((c.memory_count / categoryTotal) * 100)
+                            : 0}
+                          %
+                        </span>
+                      </a>
+                    ))}
+                    {categoryNamesTotal > categories.length && (
+                      <p className="sm muted">
+                        Showing the {categories.length} most used of {fmtInt(categoryNamesTotal)} categories.
+                      </p>
+                    )}
+                  </>
                 ) : (
                   <p className="sm muted">No categories in visible memories.</p>
                 )}
