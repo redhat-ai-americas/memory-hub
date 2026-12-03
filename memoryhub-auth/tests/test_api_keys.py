@@ -1,6 +1,7 @@
 """Stand-alone API keys, client last use and owner in client responses (migration 003)."""
 import os
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select, update
@@ -8,7 +9,7 @@ from sqlalchemy import select, update
 os.environ.setdefault("AUTH_ADMIN_KEY", "test-admin-key")
 os.environ["AUTH_INTERNAL_SERVICE_KEY"] = "test-service-key"
 
-from src.models import AgentOwnerBinding, ApiKey, OAuthClient  # noqa: E402
+from src.models import AgentOwnerBinding, ApiKey, KeyAuditEvent, OAuthClient  # noqa: E402
 
 from tests.conftest import TEST_CLIENT_SECRET  # noqa: E402
 
@@ -95,6 +96,28 @@ class TestApiKeys:
         assert revoked.json()["revoked_by"] == "alice" and revoked.json()["revoked_at"] is not None
         refused = await client.post("/internal/validate-api-key", json={"api_key": body["api_key"]}, headers=SERVICE)
         assert refused.status_code == 401
+        events = (await db_session.execute(select(KeyAuditEvent).order_by(KeyAuditEvent.created_at))).scalars().all()
+        assert [event.event_type for event in events] == ["identity.key_issued", "identity.key_revoked"]
+        assert all(event.tenant_id == "test-tenant" and event.key_id == body["id"] for event in events)
+        assert all(body["api_key"] not in repr(event.__dict__) for event in events)
+
+    async def test_audit_failure_rolls_back_key_issue_and_revocation(self, client, owned_client, db_session):
+        with patch("src.routes.admin._stage_key_audit", side_effect=RuntimeError("audit unavailable")), \
+             pytest.raises(RuntimeError, match="audit unavailable"):
+            await _issue(client, label="must roll back")
+        assert (await db_session.execute(select(ApiKey))).scalars().all() == []
+        assert (await db_session.execute(select(KeyAuditEvent))).scalars().all() == []
+
+        issued = (await _issue(client)).json()
+        with patch("src.routes.admin._stage_key_audit", side_effect=RuntimeError("audit unavailable")), \
+             pytest.raises(RuntimeError, match="audit unavailable"):
+            await client.post(f"/admin/clients/test-agent/keys/{issued['id']}/revoke", params=SCOPED,
+                              json={"revoked_by": "alice"}, headers=ADMIN)
+        db_session.expire_all()
+        key = (await db_session.execute(select(ApiKey))).scalar_one()
+        assert key.revoked_at is None
+        events = (await db_session.execute(select(KeyAuditEvent))).scalars().all()
+        assert [event.event_type for event in events] == ["identity.key_issued"]
 
     async def test_expired_keys_and_inactive_clients_are_refused(self, client, owned_client, db_session):
         expired = (await _issue(client)).json()

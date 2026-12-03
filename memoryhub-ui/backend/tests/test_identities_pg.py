@@ -278,6 +278,24 @@ async def test_stand_alone_keys(auth):
         ("identity.key_issued", "alice", "alice", "mh-key-k1"), ("identity.key_revoked", "admin", "alice", "mh-key-k1")]
 
 
+async def test_key_response_reflects_auth_commit_when_core_projection_fails(auth):
+    http, act_as = auth["http"], auth["act_as"]
+    act_as("alice")
+    with patch("src.identities_adapter.identity_service.record_identity_event",
+               side_effect=RuntimeError("Core audit unavailable")):
+        issued = await http.post("/api/clients/alice-agent/keys", json={"label": "laptop"})
+    assert issued.status_code == 201 and issued.json()["api_key"] == "secret-k1"
+    assert issued.headers["X-Identity-Audit-Projection"] == "failed"
+    assert "k1" in auth["fake"].keys
+
+    with patch("src.identities_adapter.identity_service.record_identity_event",
+               side_effect=RuntimeError("Core audit unavailable")):
+        revoked = await http.post("/api/clients/alice-agent/keys/k1/revoke")
+    assert revoked.status_code == 200 and revoked.json()["revoked_at"] is not None
+    assert revoked.headers["X-Identity-Audit-Projection"] == "failed"
+    assert auth["fake"].keys["k1"]["revoked_at"] is not None
+
+
 async def test_an_admin_never_learns_a_user_agents_owner_from_its_keys(auth):
     """#667/#738: key history of a user agent does not name its person to an Admin."""
     http, act_as = auth["http"], auth["act_as"]

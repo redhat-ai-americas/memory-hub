@@ -24,10 +24,11 @@ Admin sees them for service identities only (#667).
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from memoryhub_core.exceptions import IdentityConflictError, IdentityForbiddenError
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.services import identities as identity_service
@@ -41,6 +42,7 @@ from src.database import get_db
 from src.identity_views import STALE_AFTER, identity_view, people
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 Status = Literal["new", "active", "stale", "revoked"]
@@ -199,7 +201,8 @@ async def list_service_keys(settings: SettingsDep, access: AccessDep,
 
 
 @router.post("/api/clients/{client_id}/keys", status_code=201)
-async def issue_key(client_id: str, body: NewKeyBody, db: DbDep, settings: SettingsDep, access: AccessDep):
+async def issue_key(client_id: str, body: NewKeyBody, db: DbDep, settings: SettingsDep,
+                    access: AccessDep, http_response: Response):
     # Only the agent's owner holds its credentials; an Admin issues keys for their own clients only.
     client = await _client(settings, access, client_id, own=True)
     response = await auth_proxy._admin_request(
@@ -208,14 +211,32 @@ async def issue_key(client_id: str, body: NewKeyBody, db: DbDep, settings: Setti
         tenant_id=access.principal.tenant_id, owner=access.principal.username,
     )
     key = response.json()
-    identity_service.record_identity_event(db, access, "identity.key_issued", client_id, client.get("owner"),
-                                           {"key_id": key["id"], "prefix": key["prefix"]})
-    await db.commit()
+    await _project_key_event(db, access, http_response, "identity.key_issued", client_id,
+                             client.get("owner"), key)
     return key
 
 
+async def _project_key_event(db: AsyncSession, access: Access, response: Response, event_type: str,
+                             client_id: str, owner: str | None, key: dict) -> None:
+    """Project the auth-owned audit event into Core activity when available.
+
+    The auth service committed the key and its authoritative security event
+    together. A failed Core projection cannot undo that commit or lose a newly
+    issued plaintext key, so the HTTP response must still reflect the change.
+    """
+    try:
+        identity_service.record_identity_event(db, access, event_type, client_id, owner,
+                                               {"key_id": key["id"], "prefix": key["prefix"]})
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        response.headers["X-Identity-Audit-Projection"] = "failed"
+        log.exception("Core identity audit projection failed for %s", event_type)
+
+
 @router.post("/api/clients/{client_id}/keys/{key_id}/revoke")
-async def revoke_key(client_id: str, key_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
+async def revoke_key(client_id: str, key_id: str, db: DbDep, settings: SettingsDep,
+                     access: AccessDep, http_response: Response):
     # Revoking protects a tenant, so an Admin may revoke any client's key; a User only their own.
     client = await _client(settings, access, client_id)
     owner = access.principal.username if access.principal.role == "user" else None
@@ -224,7 +245,6 @@ async def revoke_key(client_id: str, key_id: str, db: DbDep, settings: SettingsD
         json_body={"revoked_by": access.principal.username}, tenant_id=access.principal.tenant_id, owner=owner,
     )
     key = response.json()
-    identity_service.record_identity_event(db, access, "identity.key_revoked", client_id, client.get("owner"),
-                                           {"key_id": key["id"], "prefix": key["prefix"]})
-    await db.commit()
+    await _project_key_event(db, access, http_response, "identity.key_revoked", client_id,
+                             client.get("owner"), key)
     return _key_view(access, client, key)
