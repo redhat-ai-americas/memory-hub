@@ -21,7 +21,7 @@ import src.entitlements as entitlements
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.config import settings
-from src.models import AgentOwnerBinding, AuthSession, HumanIdentity, OAuthClient, RefreshToken
+from src.models import AgentOwnerBinding, ApiKey, AuthSession, HumanIdentity, OAuthClient, RefreshToken
 from src.tokens import create_refresh_token
 
 from tests.conftest import TEST_CLIENT_SECRET, TEST_CLIENT_SECRET_HASH
@@ -397,6 +397,42 @@ async def test_personal_agent_stops_when_owner_loses_role_and_resumes_when_resto
     assert (await client_credentials(client)).status_code == 403
     openshift.grant("alice")
     assert (await client_credentials(client)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key_kind", ["legacy", "named"])
+@pytest.mark.parametrize("denial", ["role_revoked", "profile_disabled"])
+async def test_personal_agent_api_key_rechecks_owner(openshift, monkeypatch, client, sample_client, db, db_session,
+                                                     key_kind, denial):
+    monkeypatch.setenv("AUTH_INTERNAL_SERVICE_KEY", "test-service-key")
+    await add_profile(db, "alice", "uid-alice")
+    await own(db)
+    raw_key = f"mh-dev-personal-{key_kind}-{denial}"
+    digest = hashlib.sha256(raw_key.encode()).hexdigest()
+    if key_kind == "legacy":
+        sample_client.api_key_hash = digest
+        await db_session.commit()
+    else:
+        db.add(ApiKey(id=str(uuid.uuid4()), client_id="test-agent", tenant_id=TENANT,
+                      key_hash=digest, prefix="mh-dev", label="Laptop", created_by="alice",
+                      created_at=datetime.now(UTC)))
+        await db.commit()
+
+    async def validate():
+        return await client.post("/internal/validate-api-key", json={"api_key": raw_key},
+                                 headers={"X-Service-Key": "test-service-key"})
+
+    assert (await validate()).status_code == 200
+    if denial == "role_revoked":
+        openshift.revoke_all()
+    else:
+        profile = (await db.execute(select(HumanIdentity).where(HumanIdentity.username == "alice"))).scalar_one()
+        profile.disabled_at = datetime.now(UTC)
+        await db.commit()
+    assert (await validate()).status_code == 403
+    if denial == "role_revoked":
+        openshift.grant("alice")
+        assert (await validate()).status_code == 200
 
 
 @pytest.mark.asyncio
