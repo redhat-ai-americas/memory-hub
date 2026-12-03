@@ -1,73 +1,27 @@
 import React, { useState } from 'react';
 import { identitiesApi } from '@/api/identities';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
-import { Empty, ErrorState, Icon, Modal, Seg, SkLines, SkTable, useToast } from '@/components/ui';
+import { Empty, ErrorState, Icon, Seg, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { IdentityStatus } from '@/types/identities';
-import { avatarColor, errorMessage, initials } from '@/utils/format';
+import type { AdminIdentityDirectoryRow, IdentityStatus, IdentityView } from '@/types/identities';
+import { avatarColor, initials } from '@/utils/format';
 import { CreateClientModal } from '../Clients';
 import { AdminDirectory } from './AdminDirectory';
 import { IdentityPanel } from './IdentityPanel';
 import { LinkAgentModal } from './LinkAgentModal';
+import { RoleAssignmentModal } from './RoleAssignmentModal';
 import { activityVisible, lastUsedText, ownerText, StatusLabel, TYPE_LABEL } from './shared';
 
 const STATUSES: IdentityStatus[] = ['new', 'active', 'stale', 'revoked'];
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[]): T | '' => (allowed.includes(value as T) ? (value as T) : '');
 
-const AssignRoleModal: React.FC<{ onClose: () => void; onAssigned: (clientId: string) => void }> = ({ onClose, onAssigned }) => {
-  const { data: identities, error: identitiesError, loading: identitiesLoading, reload } = useApi(() => identitiesApi.identities({}), []);
-  const { data: roles } = useApi(() => identitiesApi.roleScopes(), []);
-  const [clientId, setClientId] = useState('');
-  const [roleName, setRoleName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const assign = async () => {
-    if (!clientId || !roleName.trim()) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      await identitiesApi.assignIdentityRole(clientId, roleName.trim());
-      onAssigned(clientId);
-    } catch (error) {
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal title="Assign memory role" onClose={onClose} actions={<>
-      <button type="button" className="btn bs" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn bp" disabled={busy || !clientId || !roleName.trim()} onClick={() => void assign()}>Assign role</button>
-    </>}>
-      <p className="hint">Memory roles grant access to role-scoped memories. They do not grant dashboard administrator access.</p>
-      {identitiesError ? <ErrorState error={identitiesError} onRetry={reload} compact /> : identitiesLoading && !identities ? <SkLines lines={2} /> : (
-        <>
-          <label htmlFor="assign-role-identity">Agent</label>
-          <select id="assign-role-identity" className="in" value={clientId} onChange={(event) => setClientId(event.target.value)}>
-            <option value="">Choose an agent</option>
-            {identities?.items.map((identity) => <option key={identity.client_id} value={identity.client_id}>
-              {identity.name || identity.client_id} ({identity.client_id})
-            </option>)}
-          </select>
-          <label htmlFor="assign-role-name">Memory role</label>
-          <input id="assign-role-name" className="in" list="assign-role-options" value={roleName} onChange={(event) => setRoleName(event.target.value)}
-            pattern="[a-z][a-z0-9_.:-]*" maxLength={100} placeholder="Role name" />
-          <datalist id="assign-role-options">{roles?.items.map((name) => <option key={name} value={name} />)}</datalist>
-        </>
-      )}
-      {problem && <p className="sm err" role="alert">{problem}</p>}
-    </Modal>
-  );
-};
-
 /**
  * Agents & identities (GET /api/identities). A person sees the agents bound
- * to them; an Admin sees the tenant's clients. Status (new, active, stale,
- * revoked), last use and 24-hour activity appear where the viewer may see
- * them: never a user agent's for an Admin. Owner names are never shown, only
- * whether an identity is bound and whether it is the viewer's.
+ * to them. Admin directory rows have a deliberate metadata-only projection:
+ * status, last call and who an identity acts for. Detail, keys and personal
+ * memory remain inaccessible to Admins.
  */
 const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
@@ -77,9 +31,12 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const status = pick(route.params.get('status'), STATUSES);
   const selectedId = route.params.get('id');
   const [q, setQ] = useState('');
-  const [modal, setModal] = useState<null | 'create' | 'link' | 'role'>(null);
+  const [modal, setModal] = useState<null | 'create' | 'link'>(null);
+  const [roleDialog, setRoleDialog] = useState<'new' | { kind: 'person' | 'client'; id: string } | null>(null);
   const { data, error, loading, reload } = useApi(
-    () => identitiesApi.identities(isUser ? { status: status || undefined } : {}),
+    () => isUser
+      ? identitiesApi.identities<IdentityView>({ status: status || undefined })
+      : identitiesApi.identities<AdminIdentityDirectoryRow>({}),
     [isUser, status],
   );
   const accounts = useApi(
@@ -98,10 +55,17 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     navigate(route.path, next, { replace: true });
   };
 
+  const userItems = (data?.items ?? []).filter(
+    (item): item is IdentityView => 'scopes' in item,
+  );
+  const adminItems = (data?.items ?? []).filter(
+    (item): item is AdminIdentityDirectoryRow => !('scopes' in item),
+  );
   const needle = q.trim().toLowerCase();
-  const rows = (data?.items ?? [])
+  const rows = userItems
     .filter((i) => !needle || `${i.name ?? ''} ${i.client_id}`.toLowerCase().includes(needle))
-    .sort((a, b) => Number(b.active) - Number(a.active) || (a.name ?? a.client_id).localeCompare(b.name ?? b.client_id));
+    .sort((a, b) => Number(b.status !== 'revoked') - Number(a.status !== 'revoked')
+      || (a.name ?? a.client_id).localeCompare(b.name ?? b.client_id));
   const selected = rows.find((r) => r.client_id === selectedId) ?? null;
   const filtered = Boolean(status || needle);
   const canCreate = Boolean(me?.capabilities.clients.can_create);
@@ -211,7 +175,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         description={
           isUser
             ? 'The agents that act for you: their status, last use, the last 24 hours of activity and their API keys.'
-            : 'Every identity that can call MemoryHub in this tenant: people, user agents and service identities, with their roles and status. OAuth clients, keys and trusted issuers have their own screen.'
+            : 'People, user agents and service identities in this tenant, with memory roles and operational status. Personal memories and detailed activity stay private.'
         }
         actions={
           isUser ? (
@@ -225,7 +189,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             </>
           ) : (
             <>
-              <button type="button" className="btn bs" onClick={() => setModal('role')}>Assign role</button>
+              <button type="button" className="btn bs" onClick={() => setRoleDialog('new')}>Assign role</button>
               <button type="button" className="btn bp" disabled={!canCreate} onClick={() => setModal('create')}>
                 <Icon.Plus /> New service identity
               </button>
@@ -244,18 +208,17 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
       <div className="body">
         {!isUser ? (
           <AdminDirectory
-            clients={data?.items ?? []}
+            clients={adminItems}
             accounts={accounts.data?.items ?? []}
             roles={roleDirectory.data?.roles ?? []}
             subjectRoles={roleDirectory.data?.subject_roles ?? {}}
             serviceApiKeys={data?.service_api_keys ?? null}
             view={view}
-            selectedId={selectedId}
             clientError={error}
             accountError={accounts.error}
             loading={loading || accounts.loading}
             onRetry={() => { reload(); accounts.reload(); roleDirectory.reload(); }}
-            onSelect={(id) => setParam({ id: id ?? undefined })}
+            onEditRoles={(kind, id) => setRoleDialog({ kind, id })}
             onChanged={() => { reload(); roleDirectory.reload(); }}
           />
         ) : (
@@ -278,13 +241,14 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         )}
       </div>
       {modal === 'create' && <CreateClientModal onClose={() => setModal(null)} onCreated={() => reload()} />}
-      {modal === 'role' && <AssignRoleModal onClose={() => setModal(null)} onAssigned={(clientId) => {
-        setModal(null);
-        setParam({ view: undefined, id: clientId });
-        reload();
-        roleDirectory.reload();
-        toast(`Memory role assigned to ${clientId}.`);
-      }} />}
+      {roleDialog && <RoleAssignmentModal
+        key={typeof roleDialog === 'string' ? 'new-role' : `${roleDialog.kind}:${roleDialog.id}`}
+        people={accounts.data?.items ?? []}
+        identities={adminItems}
+        initial={typeof roleDialog === 'string' ? undefined : roleDialog}
+        onClose={() => setRoleDialog(null)}
+        onChanged={() => { reload(); roleDirectory.reload(); }}
+      />}
       {modal === 'link' && (
         <LinkAgentModal
           onClose={() => setModal(null)}

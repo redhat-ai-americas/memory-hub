@@ -176,10 +176,32 @@ export interface IdentityView {
   status: IdentityStatus | null;
   /** Tenant-scoped role grants, projected only for platform admins. */
   roles?: string[];
+  /** Admin directory-only projection. Never present on identity detail responses. */
+  acts_for?: string | null;
+  /** Admin directory-only timestamp; does not include event details or counts. */
+  last_call?: string | null;
 }
 
-export interface IdentitiesResponse {
-  items: IdentityView[];
+/** Admin table contract. Personal identity detail and credential fields are absent by design. */
+export interface AdminIdentityDirectoryRow {
+  client_id: string;
+  name: string | null;
+  identity_type: IdentityType;
+  acts_for: string | null;
+  last_call: string | null;
+  status: IdentityStatus;
+  roles: string[];
+}
+
+export interface IdentityDirectoryPerson {
+  username: string;
+  display_name: string | null;
+  status: 'active' | 'disabled' | 'not_signed_in';
+  last_call: string | null;
+}
+
+export interface IdentitiesResponse<TIdentity = IdentityView> {
+  items: TIdentity[];
   stale_after_days: number;
   /** Auth-owned count of service identity keys; null for a person. */
   service_api_keys?: number | null;
