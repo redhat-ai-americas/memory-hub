@@ -66,7 +66,7 @@ const Source: React.FC<{ id: string }> = ({ id }) => {
       <dt>Extraction run</dt><dd>{data?.extraction_run_id ?? 'Not recorded'}</dd>
     </dl>
     <h3 data-h="4">Provenance notes</h3>
-    {data?.provenance.length ? data.provenance.map((branch) => <div className="side-item" key={branch.id}>
+    {data?.provenance?.length ? data.provenance.map((branch) => <div className="side-item" key={branch.id}>
       <div style={{ whiteSpace: 'pre-wrap' }}>{branch.content}</div><div className="sm muted">{fmtDateTime(branch.created_at)}</div>
     </div>) : <p className="muted">No provenance note recorded.</p>}
   </section>;
