@@ -1,5 +1,6 @@
 """OpenShift gateway for named dashboard user grants."""
 
+import logging
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -7,6 +8,7 @@ from src.kube import KubeClient, KubeConflict, KubeNotFound
 
 ROLES = {"admin": "memoryhub-dashboard-admin", "user": "memoryhub-dashboard-user"}
 MANAGED_LABEL = "memoryhub.io/managed-by"
+log = logging.getLogger(__name__)
 
 
 class GrantConflictError(ValueError):
@@ -105,6 +107,8 @@ class KubeRoleGrantGateway:
                 try:
                     await self.client.delete_role_binding(self.namespace, binding_name(username, role))
                 except Exception:
-                    pass  # The durable audit intent permits reconciliation.
+                    # Preserve the original error, but surface failed
+                    # compensation for the grant reconciler and operators.
+                    log.exception("Failed to compensate dashboard grant for %s (%s)", username, role)
             raise
         return old_role
