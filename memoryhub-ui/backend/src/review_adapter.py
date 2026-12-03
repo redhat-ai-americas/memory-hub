@@ -55,10 +55,10 @@ Kind = Literal["promotion", "shared_knowledge", "project_access", "restore", "ha
 
 
 class DecisionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     decision: Literal["approve", "reject"]
-    comment: str | None = Field(default=None, max_length=MAX_REASON)
+    comment: str = Field(min_length=1, max_length=MAX_REASON)
 
 
 class AssignBody(BaseModel):
