@@ -8,12 +8,13 @@ test('admin sees RBAC roles without individual activity or personal data', async
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Users & access');
   await expect(page.getByRole('region', { name: 'People' })).toContainText('mchen');
   await expect(page.getByRole('region', { name: 'People' })).toContainText('External binding');
-  await expect(page.getByText('Individual activity is hidden.')).toBeVisible();
+  await expect(page.getByText('Individual activity is hidden.')).toHaveCount(0);
+  await expect(page.getByText('Dashboard administration never grants access to a person\'s memory or activity.')).toHaveCount(0);
   await expect(page.getByText(/Last sign.in|Last activity|memory count/i)).toHaveCount(0);
-  await page.getByRole('tab', { name: /Groups/ }).click();
-  await expect(page.getByRole('region', { name: 'Group grants' })).toContainText('engineers');
-  await page.getByRole('tab', { name: 'Access policy' }).click();
-  await expect(page.getByRole('region', { name: 'Access policy' })).toContainText('OpenShift RBAC');
+  await page.getByRole('tab', { name: 'Teams' }).click();
+  await expect(page.getByRole('region', { name: 'Teams' })).toContainText('engineers');
+  await page.getByRole('tab', { name: 'Sign-up & privacy policy' }).click();
+  await expect(page.getByRole('region', { name: 'Sign-up and privacy policy' })).toContainText('OpenShift role assignments');
   expect(bff.unknown).toEqual([]);
 });
 
@@ -47,7 +48,10 @@ test('admin creates a one-time SSO invitation without leaking the code in the li
   const mock = createAccountsMock('admin');
   const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);
   await page.goto('/#/accounts');
-  await page.getByRole('button', { name: 'Invite people' }).click();
+  await page.getByRole('tab', { name: 'Invites' }).click();
+  await expect(page.getByRole('heading', { name: 'No invites yet' })).toBeVisible();
+  await expect(page.getByText('Invited people skip the approval queue.')).toBeVisible();
+  await page.getByRole('button', { name: 'Invite people' }).first().click();
   await page.getByLabel('SSO username').fill('alice');
   await page.getByRole('button', { name: 'Create invitation' }).click();
   await expect(page.getByLabel('Invitation link')).toHaveValue(new RegExp(mock.code));

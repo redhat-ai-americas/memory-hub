@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { accountsApi } from '@/api/accounts';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
-import { Empty, ErrorState, Icon, SkTable, useToast } from '@/components/ui';
+import { Empty, ErrorState, Icon, Modal, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import type { AccountRow } from '@/types/accounts';
 import { errorMessage } from '@/utils/format';
 
-type Tab = 'people' | 'groups' | 'invites' | 'policy';
+type Tab = 'people' | 'teams' | 'invites' | 'policy';
 
 /** OpenShift grants decide access; the local profile can only be suspended. */
 const Accounts: React.FC = () => {
@@ -16,6 +16,7 @@ const Accounts: React.FC = () => {
   const policy = useApi(() => accountsApi.policy(), []);
   const invites = useApi(() => accountsApi.invites(), []);
   const [tab, setTab] = useState<Tab>('people');
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteUsername, setInviteUsername] = useState('');
   const [createdLink, setCreatedLink] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -60,6 +61,7 @@ const Accounts: React.FC = () => {
       const created = await accountsApi.createInvite(inviteUsername.trim());
       setCreatedLink(`${window.location.origin}${window.location.pathname}#/invite?code=${encodeURIComponent(created.code)}`);
       setInviteUsername('');
+      setInviteOpen(false);
       invites.reload();
       toast('Invitation created. Share the link with the named SSO user.');
     } catch (cause) {
@@ -71,14 +73,13 @@ const Accounts: React.FC = () => {
 
   return <>
     <PageHeader title="Users & access" crumbs={[{ label: 'Users & access' }]}
-      description={`People in ${me?.tenant_id ?? 'this tenant'}, their dashboard grants, and what each role can access. OpenShift manages group membership.`}
-      actions={<button type="button" className="btn bp" disabled={policy.data?.signup_mode !== 'rbac'}
-        onClick={() => setTab('invites')}><Icon.Plus /> Invite people</button>}
+      description={`People in ${me?.tenant_id ?? 'this tenant'}, invitations, who can create an account, and what each role sees.`}
+      actions={<button type="button" className="btn bp" onClick={() => { setTab('invites'); setInviteOpen(true); }}><Icon.Plus /> Invite people</button>}
       tabs={<Tabs label="Users & access" value={tab} onChange={(value) => setTab(value as Tab)} tabs={[
         { value: 'people', label: 'People', count: data?.items.length ?? null },
-        { value: 'groups', label: 'Groups', count: data?.group_grants.length ?? null },
+        { value: 'teams', label: 'Teams', count: data?.group_grants.length ?? null },
         { value: 'invites', label: 'Invites', count: invites.data?.items.filter((item) => item.state === 'open').length ?? null },
-        { value: 'policy', label: 'Access policy' },
+        { value: 'policy', label: 'Sign-up & privacy policy' },
       ]} />} />
     <div className="body">
       {error && !data ? <ErrorState error={error} onRetry={reload} /> : loading && !data ? <div className="card"><SkTable rows={6} cols={5} /></div> : tab === 'people' ? <>
@@ -115,22 +116,8 @@ const Accounts: React.FC = () => {
             </td>
           </tr>)}</tbody></table></div>}
         </section>
-        <p className="sm muted">{data?.note}</p>
-        <AccessSummary mode={policy.data?.signup_mode} />
-      </> : tab === 'invites' ? <section className="card" aria-label="Invitations">
-        <h2 data-h="3">Invitations</h2>
-        <p className="sm muted">Invite a specific OpenShift SSO username. Their dashboard user role is granted only when that person signs in and accepts the link. Codes expire after seven days and are shown once.</p>
-        <form onSubmit={(event) => void createInvite(event)} className="filters">
-          <label htmlFor="invite-username">SSO username</label>
-          <input id="invite-username" className="in" value={inviteUsername} maxLength={255}
-            onChange={(event) => setInviteUsername(event.target.value)} required />
-          <button type="submit" className="btn bp" disabled={busy === 'invite' || policy.data?.signup_mode !== 'rbac'}>Create invitation</button>
-        </form>
-        {createdLink && <div className="alert" role="status"><span>Copy this invitation link now. It will not be shown again.</span>
-          <input className="in" readOnly aria-label="Invitation link" value={createdLink} onFocus={(event) => event.target.select()} />
-          <button type="button" className="btn bs" onClick={() => void navigator.clipboard.writeText(createdLink).then(() => toast('Link copied.'), () => toast('Select and copy the link.', 'err'))}>Copy link</button>
-        </div>}
-        {invites.error ? <ErrorState error={invites.error} onRetry={invites.reload} /> : invites.data?.items.length ?
+      </> : tab === 'invites' ? <section className="card" aria-label="Invitations" style={{ padding: 0 }}>
+        {invites.error ? <ErrorState error={invites.error} onRetry={invites.reload} /> : invites.loading && !invites.data ? <div style={{ padding: 24 }}><SkTable rows={3} cols={4} /></div> : invites.data?.items.length ?
           <div className="scroll"><table className="tbl mid"><thead><tr><th>SSO username</th><th>State</th><th>Expires</th><th>Action</th></tr></thead>
             <tbody>{invites.data.items.map((item) => <tr key={item.id}><td>{item.username}</td><td>{item.state}</td>
               <td>{new Date(item.expires_at).toLocaleDateString()}</td><td>{item.state === 'open' &&
@@ -138,34 +125,41 @@ const Accounts: React.FC = () => {
                   if (window.confirm(`Revoke the invitation for ${item.username}?`))
                     void run(item.id, () => accountsApi.revokeInvite(item.id), 'Invitation revoked.').then(() => invites.reload());
                 }}>Revoke</button>}</td></tr>)}</tbody></table></div>
-          : <Empty title="No invitations yet">Create a single-use link for an SSO user.</Empty>}
-      </section> : tab === 'groups' ? <section className="card" aria-label="Group grants">
-        <h2 data-h="3">OpenShift groups</h2>
-        <p>Group members are managed in OpenShift. Individual members and their activity are not shown here.</p>
-        {data?.group_grants.length ? <ul>{data.group_grants.map((grant) => <li key={`${grant.group}:${grant.role}`}>{grant.group} · {grant.role === 'admin' ? 'Platform admin' : 'User'}</li>)}</ul> : <Empty title="No group grants">Direct grants may still provide access.</Empty>}
-      </section> : <section aria-label="Access policy">
-        {policy.error ? <ErrorState error={policy.error} onRetry={policy.reload} /> : policy.data ? <AccessSummary mode={policy.data.signup_mode} /> : <div className="card"><SkTable rows={3} cols={2} /></div>}
+          : <Empty title="No invites yet" action={<button type="button" className="btn bs" onClick={() => setInviteOpen(true)}>Invite people</button>}>
+            Invite codes are single-use and expire. Invited people skip the approval queue.
+          </Empty>}
+      </section> : tab === 'teams' ? <section className="card" aria-label="Teams">
+        <h2 data-h="3">Teams</h2>
+        <p>Team membership is managed in OpenShift. Individual members and their activity are not shown here.</p>
+        {data?.group_grants.length ? <ul>{data.group_grants.map((grant) => <li key={`${grant.group}:${grant.role}`}>{grant.group} · {grant.role === 'admin' ? 'Platform admin' : 'User'}</li>)}</ul> : <Empty title="No teams">Direct dashboard grants may still provide access.</Empty>}
+      </section> : <section className="card" aria-label="Sign-up and privacy policy">
+        <h2 data-h="3">Sign-up & privacy policy</h2>
+        {policy.error ? <ErrorState error={policy.error} onRetry={policy.reload} /> : policy.data ? <dl className="detail-kv">
+          <div><dt>Dashboard access</dt><dd>{policy.data.signup_mode === 'rbac' ? 'OpenShift role assignments' : 'Deployment-managed user lists'}</dd></div>
+          <div><dt>Invitations</dt><dd>Single-use links for a specific SSO username, valid for seven days. Access is granted after the invited person signs in and accepts.</dd></div>
+          <div><dt>Personal memory</dt><dd>Platform administrators cannot read a person’s private memory or individual activity.</dd></div>
+        </dl> : <SkTable rows={3} cols={2} />}
       </section>}
     </div>
+    {inviteOpen && <Modal title="Invite people" onClose={() => setInviteOpen(false)} actions={<>
+      <button type="submit" form="create-invitation" className="btn bp" disabled={busy === 'invite'}>{busy === 'invite' ? 'Creating…' : 'Create invitation'}</button>
+      <button type="button" className="btn bg" onClick={() => setInviteOpen(false)}>Cancel</button>
+    </>}>
+      <p className="sm muted">Invite a specific OpenShift SSO username. Their user role is granted after they sign in and accept the link. The code expires after seven days and can only be used once.</p>
+      <form id="create-invitation" onSubmit={(event) => void createInvite(event)}>
+        <div className="f"><label htmlFor="invite-username">SSO username</label>
+          <input id="invite-username" className="in" value={inviteUsername} maxLength={255}
+            onChange={(event) => setInviteUsername(event.target.value)} required /></div>
+      </form>
+    </Modal>}
+    {createdLink && <Modal title="Invitation created" onClose={() => setCreatedLink(null)} actions={<>
+      <button type="button" className="btn bp" onClick={() => void navigator.clipboard.writeText(createdLink).then(() => { toast('Link copied.'); setCreatedLink(null); }, () => toast('Select and copy the link.', 'err'))}>Copy invitation link</button>
+      <button type="button" className="btn bg" onClick={() => setCreatedLink(null)}>Close</button>
+    </>}>
+      <p className="sm">Copy and send this link to the invited SSO user. It will not be shown again after closing.</p>
+      <input className="in" readOnly aria-label="Invitation link" value={createdLink} onFocus={(event) => event.target.select()} />
+    </Modal>}
   </>;
 };
 
 export default Accounts;
-
-/** Keep the reference page's three policy cards while showing only enforced RBAC rules. */
-const AccessSummary: React.FC<{ mode?: 'rbac' | 'lists' }> = ({ mode }) => <>
-  <div className="acc-cards">
-    <section className="card"><h2 data-h="3">Who can create an account</h2>
-      <p className="sm muted">{mode === 'lists' ? 'Deployment lists' : 'OpenShift RBAC'} grants dashboard access. Group membership is managed in OpenShift.</p>
-    </section>
-    <section className="card"><h2 data-h="3">Admin access to memory content</h2>
-      <p className="sm muted">Platform admins can moderate authorized shared scopes. Personal memory content is never readable to admins.</p>
-      <div className="scope-checks"><span className="scope-check dis">Personal · unavailable</span></div>
-    </section>
-    <section className="card"><h2 data-h="3">What each role sees</h2>
-      <ul className="role-sees"><li><span className="lbl blue">User</span> Own memory and member scopes</li>
-        <li><span className="lbl role-pa">PA</span> Tenant controls and authorized metadata</li></ul>
-    </section>
-  </div>
-  <div className="alert" role="note"><Icon.Info size={16} /><span className="sm">Dashboard administration never grants access to a person's memory or activity.</span></div>
-</>;
