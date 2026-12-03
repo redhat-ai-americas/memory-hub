@@ -146,7 +146,9 @@ def _options(body: SearchBody) -> SearchOptions:
     disabled = set(body.disabled_signals) | ({"reranker"} if not body.rerank else set())
     return SearchOptions(
         query=body.query, scope=body.scope, owner_id=body.identity,
-        max_results=body.offset + body.max_results, weight_threshold=body.weight_threshold,
+        # Normalize branches before slicing a page. A page-dependent retrieval
+        # cut would change the top-level order when a parent appears later.
+        max_results=MAX_RESULTS, weight_threshold=body.weight_threshold,
         current_only=body.current_only, mode=body.mode, focus=body.focus,
         session_focus_weight=body.session_focus_weight, domains=body.domains,
         domain_boost_weight=body.domain_boost_weight, graph_depth=body.graph_depth,
@@ -260,7 +262,7 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
         {"key": "matched", "label": "Candidates considered", "count": trace.pool},
         {"key": "filters", "label": "Ranked after retrieval unit and chunk expansion", "count": len(trace.order),
          "dropped": max(0, trace.pool - len(trace.order))},
-        {"key": "limit", "label": "Within the retrieval cut (offset + max_results)", "count": retrieved,
+        {"key": "limit", "label": "Within the 200-result retrieval cap", "count": retrieved,
          "dropped": max(0, len(trace.order) - retrieved)},
         {"key": "rbac", "label": "Readable on recheck", "count": len(visible),
          "dropped": retrieved - len(visible)},
@@ -274,10 +276,7 @@ async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding
     returned = {r["id"]: r for r in results}
     explain = await _explain(db, access, body, trace, returned, allowed, top, nested)
     next_offset = body.offset + len(page)
-    has_more = bool(page) and next_offset < MAX_RESULTS and (
-        len(top) > next_offset
-        or (retrieved == options.max_results and outcome.total_matching > retrieved)
-    )
+    has_more = bool(page) and next_offset < MAX_RESULTS and next_offset < len(top)
     return {
         "run_as": access.principal.username,
         "retrieval": "vector" if outcome.retrieval == "vector" else "text",

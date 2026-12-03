@@ -20,7 +20,7 @@ from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate
 from memoryhub_core.queries.identities import load_human_grants
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.memory import create_memory, update_memory
-from memoryhub_core.services.search import SearchOptions, human_search_grants, run_search
+from memoryhub_core.services.search import SearchOptions, SearchOutcome, human_search_grants, run_search
 from memoryhub_core.services.search_trace import SearchTrace
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -243,9 +243,35 @@ async def test_pages_are_disjoint_and_follow_one_ranking(sp):
     assert [r["rank"] for r in second["results"]] == [4, 5, 6]
     assert first["has_more"] and first["next_offset"] == 3 and first["total_matching"] == 7
     explain = await sp["search"](query="lighthouse keeper log", max_results=3, explain=[everything[5]])
-    assert explain["explain"][0]["stage"] == "below_limit" and explain["explain"][0]["rank"] == 6
+    assert explain["explain"][0]["stage"] == "after_page" and explain["explain"][0]["rank"] == 6
     response = await sp["http"].post("/api/search", json={"query": "x", "max_results": 150, "offset": 100})
     assert response.status_code == 422
+
+
+async def test_parent_on_later_page_does_not_shift_pagination(sp, monkeypatch):
+    parent = await sp["seed"]("lighthouse parent")
+    child = await sp["seed"]("lighthouse child", parent=parent.id, branch="rationale")
+    first_note = await sp["seed"]("lighthouse first")
+    second_note = await sp["seed"]("lighthouse second")
+    ranked = [(node, 1.0 - rank / 10) for rank, node in enumerate(
+        (child, first_note, second_note, parent)
+    )]
+    cuts = []
+
+    async def ranked_search(_db, _embedding, options, _grants, *, trace, **_kwargs):
+        cuts.append(options.max_results)
+        trace.pool = len(ranked)
+        trace.record_order(ranked, options.max_results)
+        return SearchOutcome(results=ranked[:options.max_results], total_matching=len(ranked))
+
+    monkeypatch.setattr(search_adapter, "run_search", ranked_search)
+    pages = [await sp["search"](query="lighthouse", max_results=1, offset=offset)
+             for offset in range(3)]
+    assert cuts == [200, 200, 200]
+    assert [ids(page) for page in pages] == [
+        [str(first_note.id)], [str(second_note.id)], [str(parent.id)],
+    ]
+    assert [page["next_offset"] for page in pages] == [1, 2, None]
 
 
 async def test_explain_reports_ranking_signals(sp):
