@@ -30,15 +30,46 @@ async def memory_trend(db: AsyncSession, access: Access) -> dict:
     return {"current": row[0], "new_7d": row[1], "previous_7d": row[2]}
 
 
-async def categories(db: AsyncSession, access: Access, *, limit=8) -> list[dict]:
-    """Domain counts of current visible memories; policy runs before unnest."""
-    names = (select(func.unnest(MemoryNode.domains).label("name"))
-             .where(*_memory_where(access)).subquery())
+async def categories(db: AsyncSession, access: Access, *, limit=8) -> dict:
+    """Aggregate visible domain-tag assignments and report totals for the full set.
+
+    Domains are crosscutting tags stored on memories, not a separate category
+    registry. Count each (memory, tag) pair once, even if a malformed legacy
+    row repeats a tag. Apply tenant and visibility predicates before unnesting
+    so hidden personal memories never affect names, counts, or shares.
+    """
+    assignments = (
+        select(
+            MemoryNode.id.label("memory_id"),
+            func.unnest(MemoryNode.domains).label("name"),
+        )
+        .where(*_memory_where(access))
+        .distinct()
+        .subquery()
+    )
+    grouped = (
+        select(assignments.c.name, func.count().label("memory_count"))
+        .where(
+            assignments.c.name.is_not(None),
+            func.length(func.trim(assignments.c.name)) > 0,
+        )
+        .group_by(assignments.c.name)
+        .subquery()
+    )
+    totals = (await db.execute(
+        select(func.coalesce(func.sum(grouped.c.memory_count), 0), func.count())
+        .select_from(grouped)
+    )).one()
     rows = (await db.execute(
-        select(names.c.name, func.count()).where(names.c.name.is_not(None))
-        .group_by(names.c.name).order_by(func.count().desc(), names.c.name).limit(limit)
+        select(grouped.c.name, grouped.c.memory_count)
+        .order_by(grouped.c.memory_count.desc(), grouped.c.name.asc())
+        .limit(limit)
     )).all()
-    return [{"name": name, "memory_count": count} for name, count in rows]
+    return {
+        "items": [{"name": name, "memory_count": count} for name, count in rows],
+        "assignments_total": int(totals[0]),
+        "names_total": int(totals[1]),
+    }
 
 
 ACTIVITY_WINDOWS = {
