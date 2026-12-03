@@ -53,6 +53,16 @@ How a request is checked:
 The token is never logged, returned to the browser, or sent to MCP or the
 auth service.
 
+## Memory roles
+
+Memory roles are tenant-local names used for `role`-scope memories. They are
+separate from dashboard roles and OpenShift permissions. Admins can grant a
+memory role directly to a verified person or OAuth client; Core stores the
+grant in `RoleAssignment` and audits the change in the same transaction.
+People and agents receive only their own direct grants. An agent does not
+inherit its owner's roles. Revoking the last grant removes the role from the
+active directory while its memories remain inaccessible until another grant.
+
 ## Granting and revoking access
 
 Bind groups wherever possible; MemoryHub manages its own RoleBindings and

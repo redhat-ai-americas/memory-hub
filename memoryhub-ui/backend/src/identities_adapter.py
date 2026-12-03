@@ -9,6 +9,7 @@ activity are decided in Core (``services.identities``,
   directory (status, last call and acts-for metadata). ``?status=`` filters.
 - ``GET  /api/identities/{client_id}``: a User's identity and 24-hour activity;
   an Admin receives only the same narrow directory projection.
+  Memory roles are added for Admins through a separate Core query.
 - ``PUT  /api/identities/{client_id}/owner``: an Admin assigns, changes or
   clears the owner.
 - ``POST /api/identities/link``: a User links an unowned agent by showing
@@ -129,7 +130,7 @@ async def list_identities(db: DbDep, settings: SettingsDep, access: AccessDep, s
         items = [i for i in items if i["status"] == status]
     if identity_type:
         items = [i for i in items if i["identity_type"] == identity_type]
-    roles = await role_queries.roles_for_identities(
+    roles = await role_queries.roles_for_subjects(
         db, access.principal.tenant_id, [item["client_id"] for item in items]
     )
     items = [{**item, "roles": roles[item["client_id"]]} for item in items]
@@ -149,13 +150,14 @@ async def list_identities(db: DbDep, settings: SettingsDep, access: AccessDep, s
 async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _client(settings, access, client_id)
     if access.principal.role == "admin":
-        return admin_directory_view(client)
+        return {**admin_directory_view(client),
+                "roles": await role_queries.roles_for_subject(db, access.principal.tenant_id, client_id)}
     view = identity_view(access, client)
     activity = None
     if access.can_see_identity_activity(client_id, client.get("identity_type")):
         activity = await identity_queries.identity_activity(db, access.principal.tenant_id, client_id)
     return {**view, "activity_24h": activity,
-            "roles": await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)}
+            "roles": await role_queries.roles_for_subject(db, access.principal.tenant_id, client_id)}
 
 
 @router.get("/api/roles")
@@ -167,7 +169,7 @@ async def list_role_scopes(db: DbDep, access: AccessDep,
     if len(subject) > 200 or any(not name or len(name) > 255 for name in subject):
         raise HTTPException(status_code=422, detail="Up to 200 identity names are allowed")
     roles = await role_queries.role_directory(db, access.principal.tenant_id)
-    subject_roles = await role_queries.roles_for_identities(
+    subject_roles = await role_queries.roles_for_subjects(
         db, access.principal.tenant_id, list(dict.fromkeys(subject))
     ) if subject else {}
     return {"items": [role["name"] for role in roles],
@@ -178,7 +180,7 @@ async def list_role_scopes(db: DbDep, access: AccessDep,
 @router.get("/api/identities/{client_id}/roles")
 async def identity_roles(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     await _client(settings, access, client_id)
-    return {"items": await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)}
+    return {"items": await role_queries.roles_for_subject(db, access.principal.tenant_id, client_id)}
 
 
 @router.put("/api/identities/{client_id}/roles/{role}")
@@ -187,7 +189,8 @@ async def assign_identity_role(client_id: str, role: RoleName, db: DbDep, settin
         raise HTTPException(status_code=403, detail="Only platform admins manage agent role grants")
     client = await _client(settings, access, client_id)
     try:
-        changed = await role_service.assign(db, access, client_id=client_id, role=role, owner=client.get("owner"))
+        changed = await role_service.assign(db, access, subject_id=client_id, subject_kind="client",
+                                            role=role, owner=client.get("owner"))
         await db.commit()
     except role_service.RoleGrantConflictError as exc:
         await db.rollback()
@@ -195,7 +198,7 @@ async def assign_identity_role(client_id: str, role: RoleName, db: DbDep, settin
     except Exception:
         await db.rollback()
         raise
-    items = await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)
+    items = await role_queries.roles_for_subject(db, access.principal.tenant_id, client_id)
     return {"changed": changed, "items": items}
 
 
@@ -205,13 +208,54 @@ async def revoke_identity_role(client_id: str, role: RoleName, db: DbDep, settin
         raise HTTPException(status_code=403, detail="Only platform admins manage agent role grants")
     client = await _client(settings, access, client_id)
     try:
-        changed = await role_service.revoke(db, access, client_id=client_id, role=role, owner=client.get("owner"))
+        changed = await role_service.revoke(db, access, subject_id=client_id, subject_kind="client",
+                                            role=role, owner=client.get("owner"))
         await db.commit()
     except Exception:
         await db.rollback()
         raise
-    items = await role_queries.roles_for_identity(db, access.principal.tenant_id, client_id)
+    items = await role_queries.roles_for_subject(db, access.principal.tenant_id, client_id)
     return {"changed": changed, "items": items}
+
+
+def _validate_username(username: str) -> None:
+    if not username or len(username) > 255 or any(char in username for char in "\r\n\x00/"):
+        raise HTTPException(status_code=422, detail="Invalid username")
+
+
+async def _change_person_role(username: str, role: str, db: AsyncSession, access: Access, *, revoke: bool):
+    if access.principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only platform admins manage memory-role grants")
+    _validate_username(username)
+    try:
+        operation = role_service.revoke if revoke else role_service.assign
+        changed = await operation(
+            db,
+            access,
+            subject_id=username,
+            subject_kind="person",
+            role=role,
+            owner=username,
+        )
+        await db.commit()
+    except role_service.RoleGrantConflictError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
+    return {"changed": changed,
+            "items": await role_queries.roles_for_subject(db, access.principal.tenant_id, username)}
+
+
+@router.put("/api/people/{username}/roles/{role}")
+async def assign_person_role(username: str, role: RoleName, db: DbDep, access: AccessDep):
+    return await _change_person_role(username, role, db, access, revoke=False)
+
+
+@router.delete("/api/people/{username}/roles/{role}")
+async def revoke_person_role(username: str, role: RoleName, db: DbDep, access: AccessDep):
+    return await _change_person_role(username, role, db, access, revoke=True)
 
 
 @router.put("/api/identities/{client_id}/owner")

@@ -271,9 +271,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   named OpenShift user; the dashboard User role is granted only after that
   person signs in and accepts. Recycled usernames and disabled profiles are
   refused before a RoleBinding is created.
-- Identity role endpoints list tenant role scopes and grant or revoke them for
-  an OAuth client. Core owns the mutation and stages its audit event in the
-  same transaction (#726).
+- Identity role endpoints list tenant role scopes and grant or revoke direct
+  grants for people and OAuth clients through the shared Core service. Roles
+  grant access to matching role-scope memories; they do not change dashboard,
+  project or OpenShift permissions. Mutations and audit share one transaction
+  (#726).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
