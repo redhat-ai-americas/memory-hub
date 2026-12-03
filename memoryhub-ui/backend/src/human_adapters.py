@@ -694,10 +694,14 @@ async def memory_timeline_points(
     branch_type: str | None = None,
     flag: list[str] | None = Query(None),
     entity: uuid.UUID | None = None,
-    days: Literal[0, 7, 30, 90, 365] = 0,
+    # Query parameters arrive as strings. An integer Literal rejects "0"
+    # before Core sees it, even though the UI sends a valid period.
+    days: int = Query(0, ge=0, le=365),
     field: Literal["created", "updated"] = "created",
     max_items: int = Query(1500, ge=1, le=1500),
 ):
+    if days not in (0, 7, 30, 90, 365):
+        raise HTTPException(status_code=422, detail="days must be one of 0, 7, 30, 90, or 365")
     return await memory_views.timeline_points(
         db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
                              created_from, created_to, branch_type, flag, entity),
