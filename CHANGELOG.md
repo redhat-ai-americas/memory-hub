@@ -260,6 +260,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   adds `entities`, `total_versions` and lifecycle fields and opens quarantined
   and deleted memories for moderators. Quarantine, release and contradiction
   reports use Core memory moderation (#712, #713).
+- The admin identity directory shares the RBAC-backed people projection and
+  adds only a last-call timestamp per person; it does not return activity
+  events, identifiers or counts (#725, #726).
 - **Users and access (#725)**: administrators can view direct dashboard
   grants and verified profiles without per-person activity, manage named
   user grants in OpenShift RBAC, and suspend signed-in profiles. External
