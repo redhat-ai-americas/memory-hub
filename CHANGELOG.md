@@ -197,7 +197,8 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   and `POST /api/me/requests/{id}/withdraw` (users only).
 - Review queue endpoints: `GET /api/review`, `GET /api/review/{id}`,
   `POST /api/review/{id}/assign`, `POST /api/review/{id}/decision` and
-  `POST /api/memory/{id}/hard-delete-request`.
+  `POST /api/memory/{id}/hard-delete-request`. Approval and rejection require
+  a non-empty decision reason.
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
