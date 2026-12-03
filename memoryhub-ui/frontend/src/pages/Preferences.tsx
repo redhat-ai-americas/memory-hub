@@ -15,6 +15,9 @@ import { errorMessage, fmtInt } from '@/utils/format';
  * the person asked never to store (`profile.enforced`), and Dreaming skips a
  * person who turned it off.
  */
+/** GET /api/me source: how the person signed in. */
+const SIGN_IN_LABEL: Record<string, string> = { 'oauth-proxy': 'OpenShift sign-in', open: 'Open mode', password: 'Password', api_key: 'API key' };
+
 const Preferences: React.FC = () => {
   const toast = useToast();
   const { me } = useApp();
@@ -156,31 +159,6 @@ const Preferences: React.FC = () => {
                   </div>
                 </section>
 
-                <BehaviorSection p={p} setP={setP} profile={data.profile} saved={data.prefs.behavior} history={data.behavior_history} />
-
-                <section className="card" aria-labelledby="dr-h">
-                  <h2 data-h="3" id="dr-h">
-                    Dreaming
-                  </h2>
-                  <div className="row">
-                    <span>
-                      <b className="sm">Turn my agents&apos; conversations into memories</b>
-                      <span className="hint" style={{ display: 'block' }}>
-                        When off, Dreaming extracts nothing from conversations your agents take part in, whoever starts the run.
-                      </span>
-                    </span>
-                    <Switch on={p.dreaming.enabled} onChange={(on) => setP({ ...p, dreaming: { ...p.dreaming, enabled: on } })} label="Turn my agents' conversations into memories" />
-                  </div>
-                  {me?.labs && <div className="row">
-                    <span><b className="sm">Suggest fading a memory after</b>
-                      <span className="hint" style={{ display: 'block' }}>Applies to your personal memories. Shared memories follow the tenant policy.</span></span>
-                    <input className="in auto" aria-label="Dreaming fade days" type="number" min={14} max={365}
-                      value={p.dreaming.fade_after_days}
-                      onChange={(e) => setP({ ...p, dreaming: { ...p.dreaming, fade_after_days: Number(e.target.value) } })}
-                      style={{ width: 90 }} />
-                  </div>}
-                </section>
-
                 <section className="card" aria-labelledby="pv-h">
                   <h2 data-h="3" id="pv-h">
                     Privacy
@@ -225,6 +203,34 @@ const Preferences: React.FC = () => {
                   </div>
                 </section>
 
+                <BehaviorSection p={p} setP={setP} profile={data.profile} saved={data.prefs.behavior} history={data.behavior_history} />
+
+                <section className="card" aria-labelledby="dr-h">
+                  <h2 data-h="3" id="dr-h">
+                    Dreaming
+                  </h2>
+                  <div className="row">
+                    <span>
+                      <b className="sm">Turn my agents&apos; conversations into memories</b>
+                      <span className="hint" style={{ display: 'block' }}>
+                        When off, Dreaming extracts nothing from conversations your agents take part in, whoever starts the run.
+                      </span>
+                    </span>
+                    <Switch on={p.dreaming.enabled} onChange={(on) => setP({ ...p, dreaming: { ...p.dreaming, enabled: on } })} label="Turn my agents' conversations into memories" />
+                  </div>
+                  {me?.labs && <div className="f" style={{ marginTop: 14 }}>
+                    <label htmlFor="fade-days">Suggest fading a memory after</label>
+                    <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <input id="fade-days" className="in auto" aria-label="Dreaming fade days" type="number" min={14} max={365}
+                        value={p.dreaming.fade_after_days}
+                        onChange={(e) => setP({ ...p, dreaming: { ...p.dreaming, fade_after_days: Number(e.target.value) } })}
+                        style={{ width: 90 }} />
+                      <span className="sm">days without use</span>
+                    </span>
+                    <span className="hint">Applies to your personal memories. Shared memories follow the tenant policy.</span>
+                  </div>}
+                </section>
+
                 <section className="card" aria-labelledby="yd-h">
                   <h2 data-h="3" id="yd-h">
                     Your data
@@ -252,8 +258,20 @@ const Preferences: React.FC = () => {
                   <dl className="dl" style={{ marginTop: 14 }}>
                     <dt>Username</dt>
                     <dd className="mono">{a.username}</dd>
+                    {me?.email && (
+                      <>
+                        <dt>Email</dt>
+                        <dd>{me.email}</dd>
+                      </>
+                    )}
                     <dt>Role</dt>
                     <dd>{ROLE_LABEL[a.role]}</dd>
+                    {me?.source && (
+                      <>
+                        <dt>Signed in via</dt>
+                        <dd>{SIGN_IN_LABEL[me.source] ?? me.source}</dd>
+                      </>
+                    )}
                   </dl>
                 </section>
                 <section className="card" aria-labelledby="rd-h">
