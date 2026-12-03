@@ -76,3 +76,14 @@ async def test_failed_old_binding_removal_compensates_new_grant():
     with pytest.raises(RuntimeError):
         await KubeRoleGrantGateway(client, "ui").set_direct_role("alice", "admin", "admin")
     assert names == [binding_name("alice", "user"), binding_name("alice", "admin")]
+
+
+@pytest.mark.asyncio
+async def test_failed_compensation_is_logged_for_reconciliation(caplog):
+    client = AsyncMock()
+    client.role_bindings.return_value = [binding("alice", "user")]
+    client.delete_role_binding.side_effect = RuntimeError("Kubernetes unavailable")
+    with pytest.raises(RuntimeError, match="Kubernetes unavailable"):
+        await KubeRoleGrantGateway(client, "ui").set_direct_role("alice", "admin", "admin")
+    assert "Failed to compensate dashboard grant for alice (admin)" in caplog.text
+    assert client.delete_role_binding.await_count == 2
