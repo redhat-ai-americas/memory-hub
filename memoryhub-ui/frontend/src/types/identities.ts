@@ -13,7 +13,7 @@ export interface ClientResponse {
   identity_type: 'user' | 'service';
   tenant_id: string;
   default_scopes: string[];
-  active: boolean;
+  active: boolean | null;
   public?: boolean;
   created_at: string;
   updated_at: string;
@@ -125,7 +125,7 @@ export interface IdentityView {
   name: string | null;
   identity_type: IdentityType;
   scopes: string[];
-  active: boolean;
+  active: boolean | null;
   created_at: string | null;
   /** Bound to a person (an owner binding exists). */
   bound: boolean;

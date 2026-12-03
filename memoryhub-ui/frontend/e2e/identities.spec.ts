@@ -133,7 +133,7 @@ test.describe('admin: Agents & identities', () => {
     await page.goto('/#/identities');
     await expect(row(page, 'copilot-jlee')).toContainText('Not visible');
     await expect(row(page, 'copilot-jlee')).toContainText('Bound to a person');
-    await expect(row(page, 'retired-bot-mchen')).toContainText('Revoked');
+    await expect(row(page, 'retired-bot-mchen')).toContainText('Not visible');
     await expect(row(page, 'curator-agent')).toContainText('Active');
     await expect(row(page, 'curator-agent')).toContainText('You');
     await expect(row(page, 'ingest-svc')).toContainText('Stale');
