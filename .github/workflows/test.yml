@@ -154,7 +154,8 @@ jobs:
         run: >
           bash -n scripts/verified-openshift-build.sh
           memoryhub-ui/deploy/build.sh memory-hub-mcp/deploy/build.sh
-          memoryhub-auth/build.sh
+          memoryhub-auth/build.sh memoryhub-auth/deploy.sh
+          memory-hub-mcp/deploy/deploy-minimal.sh
 
   cli-tests:
     name: CLI Tests

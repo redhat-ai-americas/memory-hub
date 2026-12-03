@@ -206,6 +206,7 @@ apply_manifest
 # Build
 echo "→ Building container image..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../scripts/verified-openshift-build.sh"
 BUILD_DIR=$(mktemp -d)
 trap "rm -rf $BUILD_DIR" EXIT
 
@@ -221,7 +222,7 @@ if [ "$FIXED_COUNT" -gt "0" ]; then
     find "$BUILD_DIR" -name "*.py" -perm 600 -exec chmod 644 {} \;
 fi
 
-oc start-build --context "$CONTEXT" auth-server --from-dir="$BUILD_DIR" --follow -n "$PROJECT"
+start_verified_build "$CONTEXT" "$PROJECT" auth-server "$BUILD_DIR"
 
 ROUTE_HOST=$(oc get route --context "$CONTEXT" auth-server -n "$PROJECT" -o jsonpath='{.spec.host}' 2>/dev/null || echo "")
 if [ -n "$ROUTE_HOST" ]; then
