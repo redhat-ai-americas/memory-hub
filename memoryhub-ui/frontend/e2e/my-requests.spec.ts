@@ -78,15 +78,15 @@ test('lists open, decided and withdrawn requests, filtered by state on the serve
   await expect(row(page, requestIds.rejected)).toContainText('Rejected');
   await expect(row(page, requestIds.rejected)).toContainText('Superseded by the 2026 calibration');
 
-  await page.getByRole('group', { name: 'Request type' }).getByRole('button', { name: 'Restore' }).click();
-  await expect(page).toHaveURL(/kind=restore/);
+  // No type filter in the design; a link with ?kind= still narrows the list.
+  await page.goto('/#/review?tab=decided&kind=restore');
   await expect(page.locator('tr[data-request]')).toHaveCount(1);
   await expect(row(page, requestIds.rejected)).toBeVisible();
-  await page.getByRole('group', { name: 'Request type' }).getByRole('button', { name: 'Project access' }).click();
+  await page.goto('/#/review?tab=decided&kind=project_access');
   await expect(page.getByText('No requests of this type')).toBeVisible();
 
+  await page.goto('/#/review');
   await tabs(page).getByRole('tab', { name: /Withdrawn/ }).click();
-  await page.getByRole('group', { name: 'Request type' }).getByRole('button', { name: 'All types' }).click();
   await expect(row(page, requestIds.withdrawn)).toContainText('Shared knowledge');
   expectClean(bff, errors);
 });
