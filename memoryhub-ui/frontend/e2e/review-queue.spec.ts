@@ -76,9 +76,15 @@ test.describe('admin: Review queue', () => {
     await tabs(page).getByRole('tab', { name: 'Assigned to me' }).click();
     await expect(item(page, reviewIds.promotion)).toBeVisible();
     await item(page, reviewIds.promotion).click();
-    await detail(page).getByLabel('Reason (the requester sees it)').fill('Applies to every arm');
+    const reason = detail(page).getByLabel('Reason (required; the requester sees it)');
+    const approve = detail(page).getByRole('button', { name: 'Approve and promote' });
+    await expect(approve).toBeDisabled();
+    await reason.fill('   ');
+    await expect(approve).toBeDisabled();
+    await expect(detail(page).getByRole('button', { name: 'Reject' })).toBeDisabled();
+    await reason.fill('Applies to every arm');
     const decision = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/review/${reviewIds.promotion}/decision`));
-    await detail(page).getByRole('button', { name: 'Approve and promote' }).click();
+    await approve.click();
     expect((await decision).postDataJSON()).toEqual({ decision: 'approve', comment: 'Applies to every arm' });
     await expect(item(page, reviewIds.promotion)).toHaveCount(0);
     await tabs(page).getByRole('tab', { name: 'History' }).click();
@@ -95,16 +101,18 @@ test.describe('admin: Review queue', () => {
     const bff = await mockBff(page, 'admin', undefined, [queue]);
     const errors = watch(page);
     await page.goto(`/#/review?kind=hard_delete&id=${reviewIds.ownHardDelete}`);
+    await detail(page).getByLabel('Reason (required; the requester sees it)').fill('Needs another reviewer');
     await detail(page).getByRole('button', { name: 'Reject' }).click();
     await expect(detail(page).getByRole('alert')).toContainText('You cannot decide your own request');
 
     await item(page, reviewIds.hardDelete).click();
+    await detail(page).getByLabel('Reason (required; the requester sees it)').fill('Contains a leaked token');
     await detail(page).getByRole('button', { name: 'Remove for good' }).click();
     const confirm = page.getByRole('dialog', { name: 'Remove this memory for good?' });
     await expect(confirm).toContainText('cannot be restored');
     await confirm.getByRole('button', { name: 'Remove for good' }).click();
     await expect(page.locator('button[data-review]')).toHaveCount(1);
-    expect(queue.log).toContain(`approve ${reviewIds.hardDelete}`);
+    expect(queue.log).toContain(`approve ${reviewIds.hardDelete} "Contains a leaked token"`);
     expectClean(bff, errors);
   });
 
@@ -114,10 +122,11 @@ test.describe('admin: Review queue', () => {
     const errors = watch(page);
     await page.goto(`/#/review?id=${reviewIds.restore}`);
     await expect(detail(page)).toContainText('Deleted');
+    await detail(page).getByLabel('Reason (required; the requester sees it)').fill('Restore after review');
     await detail(page).getByRole('button', { name: 'Approve and restore' }).click();
     await expect(detail(page).getByRole('alert')).toContainText('This server cannot apply restore decisions yet.');
     await expect(item(page, reviewIds.restore)).toBeVisible();
-    // Rejecting needs no lifecycle.
+    // Rejecting needs no lifecycle, but it still needs a reason.
     await detail(page).getByRole('button', { name: 'Reject' }).click();
     await expect(item(page, reviewIds.restore)).toHaveCount(0);
     expectClean(bff, errors);
@@ -132,9 +141,10 @@ test.describe('admin: Review queue', () => {
     await expect(item(page, reviewIds.quarantineRestore)).toBeVisible();
     await expect(item(page, reviewIds.restore)).toHaveCount(0);
     await item(page, reviewIds.quarantineRestore).click();
+    await detail(page).getByLabel('Reason (required; the requester sees it)').fill('Quarantine cleared');
     await detail(page).getByRole('button', { name: 'Approve and restore' }).click();
     await expect(item(page, reviewIds.quarantineRestore)).toHaveCount(0);
-    expect(queue.log).toContain(`approve ${reviewIds.quarantineRestore}`);
+    expect(queue.log).toContain(`approve ${reviewIds.quarantineRestore} "Quarantine cleared"`);
     expectClean(bff, errors);
   });
 

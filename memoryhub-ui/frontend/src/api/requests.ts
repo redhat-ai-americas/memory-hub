@@ -28,8 +28,8 @@ export const requestsApi = {
   reviewRequest: (id: string) => get<ReviewRequestDetail>(`/review/${enc(id)}`),
   /** Take a request (take = true) or hand it back. */
   assignReview: (id: string, take: boolean) => post<ReviewRequestItem>(`/review/${enc(id)}/assign`, { take }),
-  decideReview: (id: string, decision: 'approve' | 'reject', comment?: string) =>
-    post<ReviewDecisionResult>(`/review/${enc(id)}/decision`, { decision, ...(comment ? { comment } : {}) }),
+  decideReview: (id: string, decision: 'approve' | 'reject', comment: string) =>
+    post<ReviewDecisionResult>(`/review/${enc(id)}/decision`, { decision, comment }),
   /** A moderator asks for a memory to be removed for good; another moderator decides. */
   requestHardDelete: (memoryId: string, reason: string) =>
     post<{ id: string; kind: 'hard_delete'; state: 'open' }>(`/memory/${enc(memoryId)}/hard-delete-request`, { reason }),

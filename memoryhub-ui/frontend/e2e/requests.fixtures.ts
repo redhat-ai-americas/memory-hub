@@ -240,11 +240,13 @@ export function createRequestsMock(role: Role, { lifecycle = true, moreReviews =
       return view(r);
     }
     if (r.requested_by === viewer) return fail(409, 'You cannot decide your own request');
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : '';
+    if (!comment || comment.length > 2000) return fail(422, 'Give a reason for this decision');
     const approve = body.decision === 'approve';
     if (approve && !lifecycle && (r.kind === 'restore' || r.kind === 'hard_delete')) return fail(501, 'Restore and hard delete decisions need the memory lifecycle');
-    Object.assign(r, { state: 'decided', outcome: approve ? 'approved' : 'rejected', decided_by: viewer, decided_at: at(0), decision_reason: (body.comment as string) ?? null, can_decide: false });
+    Object.assign(r, { state: 'decided', outcome: approve ? 'approved' : 'rejected', decided_by: viewer, decided_at: at(0), decision_reason: comment, can_decide: false });
     event(r, 'request.decided', { outcome: r.outcome });
-    log.push(`${approve ? 'approve' : 'reject'} ${r.id}${body.comment ? ` "${body.comment}"` : ''}`);
+    log.push(`${approve ? 'approve' : 'reject'} ${r.id} "${comment}"`);
     return { id: r.id, state: r.state, outcome: r.outcome };
   }
 
