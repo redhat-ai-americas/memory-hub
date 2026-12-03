@@ -31,7 +31,44 @@ async def test_person_overview_excludes_other_people_and_tenants(env):
     assert data["searches"]["last_24h"] == 1
     assert data["visibility"] == "own"
     assert data["categories"] == [{"name": "visible-domain", "memory_count": 1}]
+    assert data["category_assignments_total"] == 1
+    assert data["category_names_total"] == 1
     assert data["agent_usage"] is not None
+
+
+async def test_category_aggregates_count_distinct_visible_assignments_and_full_totals(env):
+    domain_tags = [f"domain-{index:02}" for index in range(10)]
+    created = await env["http"].post("/api/memories", json={
+        "content": "A categorized project memory",
+        "scope": "project",
+        "scope_id": "atlas-p",
+        "domains": [*domain_tags, "domain-00", "   "],
+    })
+    assert created.status_code == 201, created.text
+    second = await env["seed"]("Another categorized project memory")
+    hidden = await env["seed"]("Another person's private memory", scope="user", owner="dana", actor="dana-agent")
+    async with env["sessions"]() as db:
+        (await db.get(MemoryNode, second.id)).domains = ["domain-00", "domain-09"]
+        (await db.get(MemoryNode, hidden.id)).domains = ["private-only"]
+        await db.commit()
+
+    response = await env["http"].get("/api/overview")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["category_assignments_total"] == 12
+    assert data["category_names_total"] == 10
+    assert data["categories"] == [
+        {"name": "domain-00", "memory_count": 2},
+        {"name": "domain-09", "memory_count": 2},
+        *[{"name": f"domain-{index:02}", "memory_count": 1} for index in range(1, 7)],
+    ]
+    assert all(item["name"] != "private-only" for item in data["categories"])
+
+    env["act_as"]("admin", "admin")
+    admin_data = (await env["http"].get("/api/overview")).json()
+    assert admin_data["category_assignments_total"] == 12
+    assert admin_data["category_names_total"] == 10
+    assert all(item["name"] != "private-only" for item in admin_data["categories"])
 
 
 async def test_person_recent_activity_links_only_readable_memories(audit_env):
