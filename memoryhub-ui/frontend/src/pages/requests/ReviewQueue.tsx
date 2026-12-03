@@ -304,6 +304,7 @@ const RequestReview: React.FC<{
   const r = { ...(data ?? summary), ...local };
   const open = r.state === "open";
   const mine = r.assigned_to === viewer;
+  const canDecide = comment.trim().length > 0;
 
   const act = async (
     run: () => Promise<Partial<ReviewRequestItem>>,
@@ -329,7 +330,7 @@ const RequestReview: React.FC<{
   const decide = (decision: "approve" | "reject") =>
     act(
       () =>
-        requestsApi.decideReview(r.id, decision, comment.trim() || undefined),
+        requestsApi.decideReview(r.id, decision, comment.trim()),
       decision === "approve" ? "Request approved." : "Request rejected.",
     );
 
@@ -443,13 +444,14 @@ const RequestReview: React.FC<{
         <div className="rq-decide">
           <div>
             <label htmlFor="rv-comment" className="flabel">
-              Reason (the requester sees it)
+              Reason (required; the requester sees it)
             </label>
             <textarea
               id="rv-comment"
               className="in"
               rows={3}
               maxLength={2000}
+              required
               value={comment}
               onChange={(e) => setComment(e.target.value)}
             />
@@ -459,7 +461,7 @@ const RequestReview: React.FC<{
               <button
                 type="button"
                 className="btn bd"
-                disabled={busy}
+                disabled={busy || !canDecide}
                 onClick={() => setConfirmRemove(true)}
               >
                 {APPROVE_LABEL[r.kind]}
@@ -468,7 +470,7 @@ const RequestReview: React.FC<{
               <button
                 type="button"
                 className="btn bp"
-                disabled={busy}
+                disabled={busy || !canDecide}
                 onClick={() => decide("approve")}
               >
                 {APPROVE_LABEL[r.kind]}
@@ -477,7 +479,7 @@ const RequestReview: React.FC<{
             <button
               type="button"
               className="btn bs"
-              disabled={busy}
+              disabled={busy || !canDecide}
               onClick={() => decide("reject")}
             >
               Reject
@@ -524,7 +526,7 @@ const RequestReview: React.FC<{
             await requestsApi.decideReview(
               r.id,
               "approve",
-              comment.trim() || undefined,
+              comment.trim(),
             );
             toast("Memory removed for good.");
             reload();
