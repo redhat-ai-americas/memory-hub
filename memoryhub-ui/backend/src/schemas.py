@@ -119,7 +119,7 @@ class ClientResponse(BaseModel):
     identity_type: str
     tenant_id: str
     default_scopes: list[str]
-    active: bool
+    active: bool | None
     created_at: datetime
     updated_at: datetime
     # True when this human is the bound owner (AgentOwner) of the client, which

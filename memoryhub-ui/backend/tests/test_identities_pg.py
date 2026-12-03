@@ -45,6 +45,7 @@ def test_admin_cannot_infer_personal_agent_status_from_revocation():
         "active": False, "created_at": NOW.isoformat(),
     })
     assert view["status"] is None
+    assert view["active"] is None
 
 
 class FakeAuth:
@@ -132,7 +133,8 @@ async def auth(env):
         await db.execute(delete(AgentOwner).where(AgentOwner.tenant_id == TENANT))
         db.add(AgentOwner(tenant_id=TENANT, client_id="alice-agent", owner="alice"))
         db.add(AgentOwner(tenant_id=TENANT, client_id="svc-bot", owner="admin"))
-        await db.execute(text("delete from audit_log where tenant_id = :t"), {"t": TENANT})
+        # Append-only RLS makes DELETE a no-op; isolate each case explicitly.
+        await db.execute(text("TRUNCATE audit_log"))
         await db.commit()
     base = app.dependency_overrides[get_settings]()
     app.dependency_overrides[get_settings] = lambda: base.model_copy(
@@ -166,11 +168,13 @@ async def test_an_admin_sees_service_activity_and_never_a_user_agents(auth):
     assert (items["svc-bot"]["status"], items["svc-bot"]["last_used_at"] is not None) == ("stale", True)
     assert (items["alice-agent"]["last_used_at"], items["alice-agent"]["status"], items["alice-agent"]["bound"]) == (
         None, None, True)
+    assert items["alice-agent"]["active"] is None
     assert (items["orphan-bot"]["bound"], items["orphan-bot"]["status"]) == (False, None)
     assert all("owner" not in item for item in items.values())
     clients = (await http.get("/api/clients")).json()
     assert all("owner" not in c for c in clients)
     assert {c["client_id"]: c["last_used_at"] is not None for c in clients}["alice-agent"] is False
+    assert next(c for c in clients if c["client_id"] == "alice-agent")["active"] is None
     svc = (await http.get("/api/identities/svc-bot")).json()["activity_24h"]
     assert (svc["searches"], svc["writes"], svc["denied"], svc["total"]) == (1, 1, 1, 3)
     assert (await http.get("/api/identities/alice-agent")).json()["activity_24h"] is None
