@@ -233,7 +233,8 @@ async def test_failed_role_audit_rolls_back_the_grant(auth, monkeypatch):
     monkeypatch.setattr(role_service, "stage_event", broken_audit)
     async with auth["sessions"]() as db:
         with pytest.raises(Exception):
-            await role_service.assign(db, ADMIN, client_id="svc-bot", role="audit_failure", owner="admin")
+            await role_service.assign(db, ADMIN, subject_id="svc-bot", subject_kind="client",
+                                      role="audit_failure", owner="admin")
             await db.commit()
         await db.rollback()
     async with auth["sessions"]() as db:
@@ -251,7 +252,7 @@ async def test_admin_identity_list_exposes_only_the_approved_directory_metadata(
     assert (items["alice-agent"]["last_call"], items["alice-agent"]["status"], items["alice-agent"]["acts_for"]) == (
         NOW.isoformat(), "active", "alice")
     assert (items["orphan-bot"]["acts_for"], items["orphan-bot"]["status"]) == (None, "stale")
-    allowed = {"client_id", "name", "identity_type", "acts_for", "last_call", "status"}
+    allowed = {"client_id", "name", "identity_type", "acts_for", "last_call", "status", "roles"}
     assert all(set(item) == allowed for item in items.values())
     clients = (await http.get("/api/clients")).json()
     assert all("owner" not in c for c in clients)
@@ -261,7 +262,7 @@ async def test_admin_identity_list_exposes_only_the_approved_directory_metadata(
     assert set(service_detail) == allowed
     assert service_detail["last_call"] == (NOW - timedelta(days=45)).isoformat()
     detail = (await http.get("/api/identities/alice-agent")).json()
-    assert set(detail) == {"client_id", "name", "identity_type", "acts_for", "last_call", "status"}
+    assert set(detail) == {"client_id", "name", "identity_type", "acts_for", "last_call", "status", "roles"}
     assert detail["last_call"] == NOW.isoformat()
     stale = (await http.get("/api/identities", params={"status": "stale"})).json()["items"]
     assert [i["client_id"] for i in stale] == ["svc-bot", "orphan-bot"]
