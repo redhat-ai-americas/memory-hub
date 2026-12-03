@@ -288,6 +288,22 @@ async def test_parent_on_later_page_does_not_shift_pagination(sp, monkeypatch):
     assert [page["next_offset"] for page in pages] == [1, 2, None]
 
 
+async def test_result_cap_never_advertises_an_unreachable_page(sp, monkeypatch):
+    note = await sp["seed"]("lighthouse cap")
+    ranked = [(note, 1.0)] * 200
+
+    async def capped_search(_db, _embedding, options, _grants, *, trace, **_kwargs):
+        trace.pool = 201
+        trace.record_order(ranked, options.max_results)
+        return SearchOutcome(results=ranked[:options.max_results], total_matching=201)
+
+    monkeypatch.setattr(search_adapter, "run_search", capped_search)
+    last = await sp["search"](query="lighthouse", max_results=1, offset=199)
+    assert last["returned"] == 1
+    assert last["has_more"] is False
+    assert last["next_offset"] is None
+
+
 async def test_explain_reports_ranking_signals(sp):
     c = await _corpus(sp)
     payload = await sp["search"](query="lighthouse beacon", explain=[str(c["kite"].id)])
