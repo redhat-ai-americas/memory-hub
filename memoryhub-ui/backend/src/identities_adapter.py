@@ -5,12 +5,10 @@ Thin routes. Clients and keys live in the auth service (its admin API, via
 activity are decided in Core (``services.identities``,
 ``queries.identities``, ``Access``). Nothing here builds SQL.
 
-- ``GET  /api/identities``: the viewer's agents (User) or the tenant's
-  clients (Admin), with whether each is bound to a person, last use and
-  status (new, active, stale, revoked). ``?status=`` filters. The owner's
-  name stays in the auth service (#738).
-- ``GET  /api/identities/{client_id}``: one identity and its activity over
-  the last 24 hours, where the viewer may see it.
+- ``GET  /api/identities``: a User's agents or the Admin's narrow identity
+  directory (status, last call and acts-for metadata). ``?status=`` filters.
+- ``GET  /api/identities/{client_id}``: a User's identity and 24-hour activity;
+  an Admin receives only the same narrow directory projection.
 - ``PUT  /api/identities/{client_id}/owner``: an Admin assigns, changes or
   clears the owner.
 - ``POST /api/identities/link``: a User links an unowned agent by showing
@@ -18,8 +16,9 @@ activity are decided in Core (``services.identities``,
 - ``GET  /api/clients/{client_id}/keys``, ``POST .../keys``,
   ``POST .../keys/{key_id}/revoke``: stand-alone API keys.
 
-Last use and activity of a user agent are that person's activity, so an
-Admin sees them for service identities only (#667).
+An Admin's directory list is a narrow metadata exception: it includes status,
+last call and who an identity acts for. Detail, keys and memory endpoints
+continue to hide personal activity and content (#667).
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ from src import routes as auth_proxy
 from src.authorization import Access, AccessDep
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.identity_views import STALE_AFTER, identity_view, people
+from src.identity_views import STALE_AFTER, admin_directory_view, identity_view, people
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -111,7 +110,11 @@ async def _client(settings: Settings, access: Access, client_id: str, *, own: bo
 @router.get("/api/identities")
 async def list_identities(settings: SettingsDep, access: AccessDep, status: Status | None = None,
                           identity_type: Annotated[Literal["user", "service"] | None, Query(alias="type")] = None):
-    items = [identity_view(access, c) for c in await _clients(settings, access)]
+    clients = await _clients(settings, access)
+    if access.principal.role == "admin":
+        items = [admin_directory_view(client) for client in clients]
+    else:
+        items = [identity_view(access, client) for client in clients]
     if status:
         items = [i for i in items if i["status"] == status]
     if identity_type:
@@ -122,6 +125,8 @@ async def list_identities(settings: SettingsDep, access: AccessDep, status: Stat
 @router.get("/api/identities/{client_id}")
 async def identity_detail(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _client(settings, access, client_id)
+    if access.principal.role == "admin":
+        return admin_directory_view(client)
     view = identity_view(access, client)
     activity = None
     if access.can_see_identity_activity(client_id, client.get("identity_type")):

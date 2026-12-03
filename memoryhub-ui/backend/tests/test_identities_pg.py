@@ -158,28 +158,31 @@ async def _audit(env, actor, event_type, decision="allowed"):
         await db.commit()
 
 
-async def test_an_admin_sees_service_activity_and_never_a_user_agents(auth):
+async def test_admin_identity_list_exposes_only_the_approved_directory_metadata(auth):
     http, act_as = auth["http"], auth["act_as"]
     for actor, event, decision in (("svc-bot", "memory.search", "allowed"), ("svc-bot", "memory.write", "allowed"),
                                    ("svc-bot", "memory.read", "denied"), ("alice-agent", "memory.search", "allowed")):
         await _audit(auth, actor, event, decision)
     act_as("admin", "admin")
     items = {i["client_id"]: i for i in (await http.get("/api/identities")).json()["items"]}
-    assert (items["svc-bot"]["status"], items["svc-bot"]["last_used_at"] is not None) == ("stale", True)
-    assert (items["alice-agent"]["last_used_at"], items["alice-agent"]["status"], items["alice-agent"]["bound"]) == (
-        None, None, True)
-    assert items["alice-agent"]["active"] is None
-    assert (items["orphan-bot"]["bound"], items["orphan-bot"]["status"]) == (False, None)
-    assert all("owner" not in item for item in items.values())
+    assert (items["svc-bot"]["status"], items["svc-bot"]["last_call"] is not None) == ("stale", True)
+    assert (items["alice-agent"]["last_call"], items["alice-agent"]["status"], items["alice-agent"]["acts_for"]) == (
+        NOW.isoformat(), "active", "alice")
+    assert (items["orphan-bot"]["acts_for"], items["orphan-bot"]["status"]) == (None, "stale")
+    allowed = {"client_id", "name", "identity_type", "acts_for", "last_call", "status"}
+    assert all(set(item) == allowed for item in items.values())
     clients = (await http.get("/api/clients")).json()
     assert all("owner" not in c for c in clients)
     assert {c["client_id"]: c["last_used_at"] is not None for c in clients}["alice-agent"] is False
     assert next(c for c in clients if c["client_id"] == "alice-agent")["active"] is None
-    svc = (await http.get("/api/identities/svc-bot")).json()["activity_24h"]
-    assert (svc["searches"], svc["writes"], svc["denied"], svc["total"]) == (1, 1, 1, 3)
-    assert (await http.get("/api/identities/alice-agent")).json()["activity_24h"] is None
+    service_detail = (await http.get("/api/identities/svc-bot")).json()
+    assert set(service_detail) == allowed
+    assert service_detail["last_call"] == NOW.isoformat()
+    detail = (await http.get("/api/identities/alice-agent")).json()
+    assert set(detail) == {"client_id", "name", "identity_type", "acts_for", "last_call", "status"}
+    assert detail["last_call"] == NOW.isoformat()
     stale = (await http.get("/api/identities", params={"status": "stale"})).json()["items"]
-    assert [i["client_id"] for i in stale] == ["svc-bot"]
+    assert [i["client_id"] for i in stale] == ["svc-bot", "orphan-bot"]
 
     act_as("alice")
     mine = (await http.get("/api/identities")).json()["items"]
