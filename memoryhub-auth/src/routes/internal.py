@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
 from src.queries import active_client_for_key
+from src.routes.token import _require_responsible_person
 from src.schemas import ValidateApiKeyRequest, ValidateApiKeyResponse
 
 log = logging.getLogger("memoryhub-auth.routes.internal")
@@ -37,6 +38,9 @@ async def validate_api_key(
     if found is None:
         raise HTTPException(status_code=401, detail="Invalid API key")
     client, key = found
+    # Both OAuth tokens and MCP API keys must recheck the human responsible
+    # for a personal agent before a new session can be established.
+    await _require_responsible_person(client, session)
     if key is not None:
         key.last_used_at = now
     client.last_used_at = now
