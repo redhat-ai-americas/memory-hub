@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.services.audit import record_event, record_served
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tests.test_admin_privacy_pg import TENANT, database, env  # noqa: F401 - shared fixtures
 
@@ -212,3 +212,20 @@ async def test_served_rows_take_scope_and_owner_from_the_memory(env):
     rows = await _rows(env, event_type="memory.served")
     assert [(r.memory_id, r.scope, r.owner_id, r.event_metadata["delivery"], r.event_metadata["rank"])
             for r in rows] == [(note.id, "project", "alice", "full", 1), (personal.id, "user", "alice", "stub", 2)]
+
+
+async def test_optional_audit_failure_leaves_search_transaction_usable(env):
+    note = await env["seed"]("Audit savepoint probe")
+    async with env["sessions"]() as db:
+        # NOT VALID avoids rejecting historical rows while forcing a real
+        # PostgreSQL statement error on each new optional audit insert.
+        await db.execute(text(
+            "ALTER TABLE audit_log ADD CONSTRAINT test_optional_audit_failure "
+            "CHECK (event_type NOT IN ('memory.served', 'memory.read')) NOT VALID"
+        ))
+        await record_event(db, "memory.read", "bot-1", "bot-1", "project", "alice", note.id,
+                           "allowed", TENANT)
+        await record_served(db, actor_id="bot-1", driver_id="bot-1", tenant_id=TENANT,
+                            served=[(note.id, "full")])
+        assert (await db.execute(text("SELECT 1"))).scalar_one() == 1
+        await db.rollback()  # Also removes the temporary constraint.
