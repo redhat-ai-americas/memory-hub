@@ -6,6 +6,7 @@ import type {
   ClientCreatedResponse,
   ClientResponse,
   CreateClientPayload,
+  IdentityDirectoryPerson,
   IdentitiesResponse,
   IdentityDetail,
   IdentityStatus,
@@ -30,10 +31,10 @@ export const identitiesApi = {
   rotateApiKey: (clientId: string) => post<ApiKeyRotatedResponse>(`/clients/${enc(clientId)}/rotate-api-key`),
 
   /** Agents and identities with status and last use where the viewer may see them. */
-  identities: (filters: { status?: IdentityStatus; type?: IdentityType } = {}) =>
-    get<IdentitiesResponse>(`/identities${qs(filters)}`),
+  identities: <TIdentity = IdentityView>(filters: { status?: IdentityStatus; type?: IdentityType } = {}) =>
+    get<IdentitiesResponse<TIdentity>>(`/identities${qs(filters)}`),
   /** Account directory is owned by the Users & access capability. */
-  people: () => get<{ items: { username: string; role: 'admin' | 'user' | null; status: 'active' | 'disabled' | 'not_signed_in' }[] }>('/accounts'),
+  people: () => get<{ items: IdentityDirectoryPerson[] }>('/accounts/identity-directory'),
   identity: (clientId: string) => get<IdentityDetail>(`/identities/${enc(clientId)}`),
   roleScopes: (subjects: string[] = []) => {
     const query = new URLSearchParams();
@@ -41,6 +42,14 @@ export const identitiesApi = {
     return get<{ items: string[]; roles?: { name: string; members: number; memories: number }[];
       subject_roles?: Record<string, string[]> }>(`/roles${query.size ? `?${query}` : ''}`);
   },
+  assignRole: (kind: 'person' | 'client', subjectId: string, role: string) =>
+    kind === 'person'
+      ? put<{ changed: boolean; items: string[] }>(`/people/${enc(subjectId)}/roles/${enc(role)}`, {})
+      : put<{ changed: boolean; items: string[] }>(`/identities/${enc(subjectId)}/roles/${enc(role)}`, {}),
+  revokeRole: (kind: 'person' | 'client', subjectId: string, role: string) =>
+    kind === 'person'
+      ? del<{ changed: boolean; items: string[] }>(`/people/${enc(subjectId)}/roles/${enc(role)}`)
+      : del<{ changed: boolean; items: string[] }>(`/identities/${enc(subjectId)}/roles/${enc(role)}`),
   identityRoles: (clientId: string) => get<{ items: string[] }>(`/identities/${enc(clientId)}/roles`),
   assignIdentityRole: (clientId: string, role: string) =>
     put<{ changed: boolean; items: string[] }>(`/identities/${enc(clientId)}/roles/${enc(role)}`, {}),

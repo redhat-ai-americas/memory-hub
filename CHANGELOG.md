@@ -388,6 +388,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 - Added shared Overview activity trends, category breakdown, agent usage, onboarding and admin component health (#711, #724).
 - Identity details show memory role scopes. Admins can assign and revoke
   grants without changing dashboard administrator access (#726).
+- The admin Agents & identities screen follows the directory design: it shows
+  only identity status, last call, acts-for metadata, role grants and the
+  client identifier, without opening personal detail or credential panels.
+- Admins can assign and revoke direct memory-role grants for people and agents;
+  these grants do not change dashboard or OpenShift permissions (#726).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
