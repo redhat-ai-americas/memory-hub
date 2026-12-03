@@ -1,11 +1,13 @@
 """Dashboard account projection, profile controls and SSO invitations."""
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from memoryhub_core.queries import dashboard_invites as invite_queries
 from memoryhub_core.queries.human_identity import tenant_profiles
+from memoryhub_core.queries.identity_directory import last_calls_by_actor
 from memoryhub_core.services import dashboard_invites as invite_service
 from memoryhub_core.services.dashboard_access import SelfRoleChangeError, set_dashboard_role
 from memoryhub_core.services.human_accounts import (
@@ -34,7 +36,15 @@ class AccountRow(BaseModel):
     role: Literal["admin", "user"] | None
     status: Literal["active", "disabled", "not_signed_in"]
     role_source: Literal["direct", "external", "profile", "lists"]
+    display_name: str | None = None
     last_sign_in: None = None  # Per-person activity is private under #667.
+
+
+class IdentityDirectoryPerson(BaseModel):
+    username: str
+    display_name: str | None
+    status: Literal["active", "disabled", "not_signed_in"]
+    last_call: datetime | None
 
 
 class AccountsResponse(BaseModel):
@@ -182,12 +192,7 @@ async def account_policy(
     return AccountPolicy(signup_mode="rbac" if settings.ui_role_source == "openshift-rbac" else "lists")
 
 
-@router.get("/api/accounts", response_model=AccountsResponse)
-async def accounts(
-    principal: Annotated[Principal, Depends(get_principal)],
-    settings: Annotated[Settings, Depends(get_settings)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> AccountsResponse:
+async def _accounts_response(principal: Principal, settings: Settings, db: AsyncSession) -> AccountsResponse:
     require_admin(principal)
     profiles = await tenant_profiles(db, principal.tenant_id)
     by_name = {profile.username: profile for profile in profiles}
@@ -229,6 +234,7 @@ async def accounts(
             status="disabled" if profile and profile.disabled_at else (
                 "active" if profile else "not_signed_in"
             ),
+            display_name=profile.display_name if profile else None,
             role_source=("external" if username in external_users else "direct")
             if source == "direct" and username in direct else (
                 source if username in direct else "profile"
@@ -238,6 +244,38 @@ async def accounts(
         items=items, group_grants=group_grants,
         note="Group members and cluster-wide grants are not expanded. Individual activity is hidden.",
     )
+
+
+@router.get("/api/accounts", response_model=AccountsResponse)
+async def accounts(
+    principal: Annotated[Principal, Depends(get_principal)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AccountsResponse:
+    return await _accounts_response(principal, settings, db)
+
+
+@router.get("/api/accounts/identity-directory")
+async def identity_directory(
+    principal: Annotated[Principal, Depends(get_principal)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    """Admin table projection: account state and one last-call timestamp only."""
+    require_admin(principal)
+    response = await _accounts_response(principal, settings, db)
+    last_calls = await last_calls_by_actor(
+        db, principal.tenant_id, [item.username for item in response.items]
+    )
+    return {"items": [
+        IdentityDirectoryPerson(
+            username=item.username,
+            display_name=item.display_name,
+            status=item.status,
+            last_call=last_calls.get(item.username),
+        )
+        for item in response.items
+    ]}
 
 
 @router.patch("/api/accounts/{profile_id}", status_code=204)
