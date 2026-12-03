@@ -62,7 +62,7 @@ from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.project import get_projects_for_user
 from memoryhub_core.services.promotion import promote_memory
-from memoryhub_core.services.requests import mark_decided
+from memoryhub_core.services.requests import mark_decided, require_decision_reason
 
 
 class LifecycleService(Protocol):
@@ -141,7 +141,7 @@ async def decide(
     request_id: uuid.UUID,
     *,
     approve: bool,
-    reason: str | None = None,
+    reason: str,
     embedding_service: EmbeddingService | None = None,
     lifecycle: LifecycleService | None = None,
 ) -> ReviewRequest:
@@ -153,6 +153,7 @@ async def decide(
     reviewer then rejects it), and ``DecisionUnavailableError`` when the
     owning service does not exist yet.
     """
+    reason = require_decision_reason(reason)
     request = await _locked_for(session, access, request_id)
     details = {}
     if approve:

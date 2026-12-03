@@ -81,9 +81,9 @@ async def _submit(env, access, **kwargs):
         return request.id
 
 
-async def _decide(env, access, request_id, *, approve=True, lifecycle=None):
+async def _decide(env, access, request_id, *, approve=True, reason="Reviewed", lifecycle=None):
     async with env["sessions"]() as db:
-        request = await review_queue.decide(db, access, request_id, approve=approve,
+        request = await review_queue.decide(db, access, request_id, approve=approve, reason=reason,
                                             embedding_service=MockEmbeddingService(), lifecycle=lifecycle)
         await db.commit()
         return request
@@ -133,7 +133,8 @@ async def test_admin_decides_owner_requested_promotion_without_reading_personal_
         assert body["items"] == [] and body["counts"]["promotion"] == 0, who
         assert (await http.get("/api/nav-counts")).json()["review_queue"] == 0, who
         assert (await http.get(f"/api/review/{made['id']}")).status_code == 404
-        assert (await http.post(f"/api/review/{made['id']}/decision", json={"decision": "approve"})).status_code == 404
+        assert (await http.post(f"/api/review/{made['id']}/decision", json={
+            "decision": "approve", "comment": "Reviewed"})).status_code == 404
 
     act_as("admin", "admin")
     decided = await http.post(f"/api/review/{made['id']}/decision", json={"decision": "approve", "comment": "Yes"})
@@ -241,7 +242,8 @@ async def test_deletion_restore_and_hard_delete_go_through_the_lifecycle_contrac
     restore_id = await _submit(req, ALICE, kind="restore", memory_id=gone.id)
     # Without C7 the decision is refused and nothing changes.
     act_as("admin", "admin")
-    refused = await http.post(f"/api/review/{restore_id}/decision", json={"decision": "approve"})
+    refused = await http.post(f"/api/review/{restore_id}/decision", json={
+        "decision": "approve", "comment": "Reviewed"})
     assert refused.status_code == 501
     assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == restore_id)] == ["open"]
     lifecycle = FakeLifecycle()
@@ -292,6 +294,22 @@ async def test_assignment(req):
     assert events == ["request.created", "request.assigned", "request.unassigned", "request.decided"]
 
 
+async def test_decision_requires_a_reason_before_applying_the_change(req):
+    request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
+    req["act_as"]("admin", "admin")
+    for body in ({"decision": "approve"}, {"decision": "reject", "comment": ""},
+                 {"decision": "approve", "comment": "   "}):
+        response = await req["http"].post(f"/api/review/{request_id}/decision", json=body)
+        assert response.status_code == 422, response.text
+    async with req["sessions"]() as db:
+        with pytest.raises(RequestValidationError, match="reason"):
+            await review_queue.decide(db, ADMIN, request_id, approve=True, reason="  ")
+        await db.rollback()
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
+    assert await _rows(req, ProjectMembership, ProjectMembership.user_id == "dana") == []
+    assert await _rows(req, AuditLog, AuditLog.event_type == "request.decided") == []
+
+
 async def test_two_reviewers_deciding_at_once_apply_the_change_once(req):
     request_id = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
     first_locked = asyncio.Event()
@@ -299,7 +317,7 @@ async def test_two_reviewers_deciding_at_once_apply_the_change_once(req):
     async def decide(reviewer, *, hold):
         async with req["sessions"]() as db:
             try:
-                await review_queue.decide(db, reviewer, request_id, approve=True)
+                await review_queue.decide(db, reviewer, request_id, approve=True, reason="Reviewed")
                 if hold:
                     first_locked.set()
                     await asyncio.sleep(0.3)  # keep the row lock while the other reviewer waits for it
@@ -328,7 +346,7 @@ async def test_a_failed_audit_write_rolls_back_the_decision_and_the_change(req, 
     monkeypatch.setattr(request_service, "stage_event", broken_audit)
     async with req["sessions"]() as db:
         with pytest.raises(Exception):  # noqa: B017 - the NOT NULL violation of the audit row
-            await review_queue.decide(db, ADMIN, request_id, approve=True)
+            await review_queue.decide(db, ADMIN, request_id, approve=True, reason="Reviewed")
             await db.commit()
         await db.rollback()
     assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
@@ -398,7 +416,8 @@ async def test_contradictions_are_listed_but_decided_on_their_own_path(req):
     assert [(c["id"], c["kind"], c["decide_at"]) for c in body["contradictions"]] == [
         (str(report.id), "contradiction", f"/api/contradictions/{report.id}")]
     assert body["counts"]["contradiction"] == 1
-    assert (await http.post(f"/api/review/{report.id}/decision", json={"decision": "approve"})).status_code == 404
+    assert (await http.post(f"/api/review/{report.id}/decision", json={
+        "decision": "approve", "comment": "Reviewed"})).status_code == 404
     act_as("carol")
     assert (await http.get("/api/review")).json()["contradictions"] == []
 
