@@ -192,7 +192,7 @@ export interface MemorySource {
   document_id: string | null;
   conversation_id: string | null;
   extraction_run_id: string | null;
-  provenance: { id: string; content: string; created_at: string }[];
+  provenance?: { id: string; content: string; created_at: string }[] | null;
 }
 
 export interface MemoryContext {
