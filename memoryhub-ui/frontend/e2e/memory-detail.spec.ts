@@ -28,6 +28,12 @@ test('a person reads every version with its weight and writer, and the entities 
   expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/versions?offset=100&limit=100`);
   await expect(page.getByRole('tab', { name: /Versions/ })).toContainText('120');
   await expect(page.getByRole('link', { name: 'Atlas arm' })).toHaveAttribute('href', `#/entity/${ENTITY}`);
+  await page.getByRole('tab', { name: 'Branches' }).click();
+  await expect(page).toHaveURL(/tab=branches/);
+  await expect(page.getByRole('heading', { name: 'Branches' }).first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Relationships' }).click();
+  await expect(page).toHaveURL(/tab=relationships/);
+  await expect(page.getByRole('heading', { name: 'Relationships' }).first()).toBeVisible();
   // People never get moderation actions.
   for (const name of ['Quarantine', 'Release from quarantine', 'Ask to remove for good…', 'Ask to restore']) {
     await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
@@ -35,26 +41,28 @@ test('a person reads every version with its weight and writer, and the entities 
   expectClean(bff, errors);
 });
 
-test('memory insights load audited access, usage and recorded source on demand', async ({ page }) => {
+test('memory detail keeps access in its tab and agent usage in the side panel', async ({ page }) => {
   const mock = memoryPage('user', 'live');
   const bff = await mockBff(page, 'user', undefined, [mock]);
   const errors = watch(page);
   await page.goto(`/#/memory/${PAGE_ID}`);
+  await expect(page.getByRole('tab', { name: 'Versions' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Branches' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Relationships' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Usage' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Source' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /Similar/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Agent usage · 30 d' })).toBeVisible();
+  await expect(page.getByText('Served in search')).toBeVisible();
+  await expect(page.getByText('3 (60%)')).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Purpose' })).toBeVisible();
+  await expect(page.getByText('claude-code-mchen · for mchen')).toBeVisible();
   await page.getByRole('tab', { name: 'Access log' }).click();
   await expect(page.getByRole('heading', { name: 'Access log' })).toBeVisible();
-  await expect(page.getByText('Memory read')).toBeVisible();
-  await page.getByRole('tab', { name: 'Usage' }).click();
-  await expect(page.getByText('Delivered to agents')).toBeVisible();
-  await expect(page.getByText('8', { exact: true })).toBeVisible();
-  await page.getByLabel('Period').selectOption('7');
-  await page.getByRole('tab', { name: 'Source' }).click();
-  await expect(page.getByText('doc-17')).toBeVisible();
-  await expect(page.getByText('From the Atlas runbook')).toBeVisible();
-  await page.getByRole('tab', { name: /Similar/ }).click();
-  await expect(page.getByRole('heading', { name: 'Similar memories' })).toBeVisible();
-  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/access-log?page=1`);
-  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/usage?days=7`);
-  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/source`);
+  await expect(page.getByRole('heading', { name: 'Agent usage · 30 d' })).toBeVisible();
+  await expect(page.getByText('read_memory')).toBeVisible();
+  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/access-log?page=1&days=30`);
+  expect(mock.calls).toContain(`GET /api/memory/${PAGE_ID}/usage?days=30`);
   expectClean(bff, errors);
 });
 
@@ -65,8 +73,8 @@ test('an administrator cannot request individual access or usage activity', asyn
   await page.goto(`/#/memory/${PAGE_ID}`);
   await expect(page.getByRole('tab', { name: 'Access log' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Usage' })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Source' }).click();
-  await expect(page.getByText('Not available')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Source' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /Similar/ })).toHaveCount(0);
   expect(mock.calls.some((call) => call.includes('/access-log'))).toBe(false);
   expect(mock.calls.some((call) => call.includes('/usage'))).toBe(false);
   expectClean(bff, errors);

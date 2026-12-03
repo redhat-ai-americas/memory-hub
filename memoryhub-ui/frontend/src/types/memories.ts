@@ -173,6 +173,7 @@ export interface MemoryAccessLog {
   total: number;
   page: number;
   per_page: number;
+  days: number;
   items: {
     id: number;
     timestamp: string;
@@ -180,6 +181,7 @@ export interface MemoryAccessLog {
     operation: string;
     actor_id: string | null;
     driver_id: string | null;
+    actor_type?: 'dashboard' | null;
     decision: string;
   }[];
 }
