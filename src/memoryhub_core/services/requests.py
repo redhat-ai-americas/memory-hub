@@ -52,6 +52,16 @@ PROJECT_ROLES = ("member", "admin")
 MAX_REASON = 2000
 
 
+def require_decision_reason(reason: str | None) -> str:
+    """Normalize a decision reason before any requested change is applied."""
+    if reason is None or not reason.strip():
+        raise RequestValidationError("Give a reason for this decision")
+    reason = reason.strip()
+    if len(reason) > MAX_REASON:
+        raise RequestValidationError(f"The reason is limited to {MAX_REASON} characters")
+    return reason
+
+
 async def create_request(
     session: AsyncSession,
     access: Access,
@@ -150,7 +160,7 @@ async def mark_decided(
     tenant_id: str,
     decided_by: str,
     outcome: str,
-    reason: str | None = None,
+    reason: str,
     authorize: Callable[[ReviewRequest], None],
 ) -> ReviewRequest:
     """Move an open request to ``decided`` under its row lock.
@@ -159,14 +169,12 @@ async def mark_decided(
     locked row before any state check. Whoever calls this applies the requested
     change in the same transaction and commits both together. Raises
     ``RequestNotOpenError`` when the request was decided or withdrawn
-    meanwhile, and ``RequestSelfDecisionError`` for the requester. The
-    transition stores an optional reason; the review endpoint owns any
-    stricter input requirement.
+    meanwhile, and ``RequestSelfDecisionError`` for the requester. Every
+    decision stores a non-empty reason.
     """
+    reason = require_decision_reason(reason)
     if outcome not in REQUEST_OUTCOMES:
         raise RequestValidationError(f"Unknown outcome '{outcome}'")
-    if reason is not None and len(reason) > MAX_REASON:
-        raise RequestValidationError(f"The reason is limited to {MAX_REASON} characters")
     request = await request_queries.request_row(session, request_id, tenant_id, lock=True)
     if request is None:
         raise RequestNotFoundError(request_id)
@@ -179,7 +187,7 @@ async def mark_decided(
     request.outcome = outcome
     request.decided_by = decided_by
     request.decided_at = datetime.now(UTC)
-    request.decision_reason = reason or None
+    request.decision_reason = reason
     await session.flush()
     _audit(session, request, "request.decided", decided_by, outcome=outcome)
     return request

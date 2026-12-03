@@ -19,7 +19,12 @@ import uuid
 
 import pytest
 from memoryhub_core.authorization.human import Access, Principal
-from memoryhub_core.exceptions import RequestForbiddenError, RequestNotOpenError, RequestSelfDecisionError
+from memoryhub_core.exceptions import (
+    RequestForbiddenError,
+    RequestNotOpenError,
+    RequestSelfDecisionError,
+    RequestValidationError,
+)
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import Project
@@ -190,11 +195,18 @@ async def test_decided_is_final_and_never_by_the_requester(req):
     request_id = uuid.UUID(made["id"])
     with pytest.raises(TypeError, match="authorize"):
         await request_service.mark_decided(None, request_id, tenant_id=TENANT, decided_by="bob",
-                                           outcome="approved")
+                                           outcome="approved", reason="Approved")
+    with pytest.raises(TypeError, match="reason"):
+        await request_service.mark_decided(None, request_id, tenant_id=TENANT, decided_by="bob",
+                                           outcome="approved", authorize=lambda _: None)
+    for invalid_reason in (None, "", "   ", "x" * (request_service.MAX_REASON + 1)):
+        with pytest.raises(RequestValidationError, match="reason"):
+            await request_service.mark_decided(None, request_id, tenant_id=TENANT, decided_by="bob",
+                                               outcome="approved", reason=invalid_reason, authorize=lambda _: None)
     async with req["sessions"]() as db:
         with pytest.raises(RequestSelfDecisionError):
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="alice",
-                                               outcome="approved", authorize=lambda _: None)
+                                               outcome="approved", reason="Self review", authorize=lambda _: None)
         await db.rollback()
     async with req["sessions"]() as db:
         def deny(_request):
@@ -202,13 +214,13 @@ async def test_decided_is_final_and_never_by_the_requester(req):
 
         with pytest.raises(RequestForbiddenError, match="Reviewer is not authorized"):
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="carol",
-                                               outcome="rejected", authorize=deny)
+                                               outcome="rejected", reason="Rejected", authorize=deny)
         await db.rollback()
     assert [r.state for r in await _rows(req, ReviewRequest, id=request_id)] == ["open"]
     seen = []
     async with req["sessions"]() as db:
         await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="bob", outcome="rejected",
-                                           reason="Personal preference", authorize=seen.append)
+                                           reason="  Personal preference  ", authorize=seen.append)
         await db.commit()
     assert [r.id for r in seen] == [request_id]
     body = (await http.get(f"/api/me/requests/{made['id']}")).json()
@@ -218,7 +230,7 @@ async def test_decided_is_final_and_never_by_the_requester(req):
     async with req["sessions"]() as db:
         with pytest.raises(RequestNotOpenError):
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="bob",
-                                               outcome="approved", authorize=seen.append)
+                                               outcome="approved", reason="Already decided", authorize=seen.append)
     decided = (await _rows(req, AuditLog, event_type="request.decided"))[0]
     # The requester sees others' decisions on their requests through owner_id.
     assert (decided.actor_id, decided.owner_id, decided.event_metadata["outcome"]) == ("bob", "alice", "rejected")
@@ -235,7 +247,7 @@ async def test_a_decision_and_a_withdrawal_racing_end_in_one_final_state(req):
     async def decide():
         async with req["sessions"]() as db:
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="bob",
-                                               outcome="approved", authorize=lambda _: None)
+                                               outcome="approved", reason="Ready to publish", authorize=lambda _: None)
             decided_locked.set()
             await asyncio.sleep(0.3)  # hold the row lock while the withdrawal waits for it
             await db.commit()
@@ -290,7 +302,7 @@ async def test_a_failed_audit_write_rolls_the_change_back(req, monkeypatch):
     async with req["sessions"]() as db:
         with pytest.raises(Exception):  # noqa: B017 - the NOT NULL violation of the audit row
             await request_service.mark_decided(db, request_id, tenant_id=TENANT, decided_by="bob",
-                                               outcome="approved", authorize=lambda _: None)
+                                               outcome="approved", reason="Ready to publish", authorize=lambda _: None)
             await db.commit()
         await db.rollback()
     assert [r.state for r in await _rows(req, ReviewRequest, id=request_id)] == ["open"]

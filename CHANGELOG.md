@@ -137,7 +137,8 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 - Requests (`models/requests.py`, `queries/requests.py`, `services/requests.py`,
   migration `034_requests`): submit, withdraw and the locked decided
   transition for promotion, shared-knowledge, project-access and restore
-  requests. Every change is audited in its own transaction (#719, #730).
+  requests. Decisions require a non-empty reason. Every change is audited
+  in its own transaction (#719, #730).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.
