@@ -51,7 +51,8 @@ def identity_view(access: Access, client: dict) -> dict:
     return {
         "client_id": client["client_id"], "name": client.get("client_name"),
         "identity_type": client.get("identity_type"), "scopes": client.get("default_scopes", []),
-        "active": client.get("active", False), "created_at": client.get("created_at"),
+        "active": client.get("active", False) if visible else None,
+        "created_at": client.get("created_at"),
         "bound": client.get("owner") is not None, "owned": client["client_id"] in access.agents,
         "last_used_at": client.get("last_used_at") if visible else None,
         "status": _status(client.get("active", False), client.get("created_at"), client.get("last_used_at"),

@@ -560,7 +560,8 @@ def _with_ownership(client: dict, access: AccessDep, *, owned: bool | None = Non
     view = identity_view(access, client)
     return {
         **client, "owned": client.get("client_id") in access.agents if owned is None else owned,
-        "bound": view["bound"], "last_used_at": view["last_used_at"], "status": view["status"],
+        "bound": view["bound"], "active": view["active"],
+        "last_used_at": view["last_used_at"], "status": view["status"],
     }
 
 
