@@ -76,9 +76,15 @@ async def test_access_log_is_for_the_author_and_project_admins(env):
     http, act_as = env["http"], env["act_as"]
     note = await env["seed"]("Atlas deploys on Fridays")
     await _audit(env, "memory.read", "carol", note.id)
+    await _audit(env, "memory.read", "dana", note.id, minutes_ago=31 * 24 * 60)
     act_as("alice")
     log = await http.get(f"/api/memory/{note.id}/access-log")
-    assert log.status_code == 200 and [e["actor_id"] for e in log.json()["items"]] == ["carol"]
+    assert log.status_code == 200
+    assert [e["actor_id"] for e in log.json()["items"]] == ["carol"]
+    assert log.json()["total"] == 1 and log.json()["days"] == 30
+    longer = await http.get(f"/api/memory/{note.id}/access-log", params={"days": 90})
+    assert [e["actor_id"] for e in longer.json()["items"]] == ["dana", "carol"]
+    assert longer.json()["total"] == 2 and longer.json()["days"] == 90
     act_as("bob")
     assert (await http.get(f"/api/memory/{note.id}/access-log")).status_code == 200
     act_as("carol")

@@ -76,14 +76,15 @@ def _event(access: Access, event: AuditLog, node: MemoryNode | None = None) -> d
 
 @router.get("/api/memory/{memory_id}/access-log")
 async def memory_access_log(memory_id: uuid.UUID, db: DbDep, access: AccessDep, page: Page = 1,
-                            per_page: PerPage = 50):
+                            per_page: PerPage = 50, days: Days = 30):
     node = await _readable_memory(db, access, memory_id)
     if not access.can_view_access_log(node):
         raise HTTPException(status_code=403, detail="Only the author and project admins see who read this memory")
     tenant = access.principal.tenant_id
     ids = await audit_queries.version_ids(db, node.id, tenant)
-    total, events = await audit_queries.access_log(db, ids, tenant, page=page, per_page=per_page)
-    return {"total": total, "page": page, "per_page": per_page, "items": [_event(access, e, node) for e in events]}
+    total, events = await audit_queries.access_log(db, ids, tenant, page=page, per_page=per_page, days=days)
+    return {"total": total, "page": page, "per_page": per_page, "days": days,
+            "items": [_event(access, e, node) for e in events]}
 
 
 @router.get("/api/memory/{memory_id}/usage")

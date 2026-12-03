@@ -72,10 +72,11 @@ async def version_ids(db: AsyncSession, memory_id: uuid.UUID, tenant: str) -> li
 
 
 async def access_log(db: AsyncSession, ids: list[uuid.UUID], tenant: str, *, page: int = 1,
-                     per_page: int = 50) -> tuple[int, list[AuditLog]]:
-    """Events on these memories, newest first. Only for viewers allowed the log."""
+                     per_page: int = 50, days: int = 30) -> tuple[int, list[AuditLog]]:
+    """Recent events on these memories, newest first, for viewers allowed the log."""
     per_page = min(per_page, MAX_PAGE)
-    where = (AuditLog.tenant_id == tenant, AuditLog.memory_id.in_(ids))
+    where = (AuditLog.tenant_id == tenant, AuditLog.memory_id.in_(ids),
+             AuditLog.timestamp >= since(days))
     total = (await db.execute(select(func.count()).select_from(AuditLog).where(*where))).scalar_one()
     rows = (await db.execute(
         select(AuditLog).where(*where).order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
