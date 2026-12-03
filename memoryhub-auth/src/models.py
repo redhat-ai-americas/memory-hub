@@ -57,6 +57,21 @@ class ApiKey(Base):
     revoked_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class KeyAuditEvent(Base):
+    """Authoritative security record committed with a key mutation."""
+
+    __tablename__ = "key_audit_events"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class AgentOwnerBinding(Base):
     """Shared dashboard owner binding, committed with the OAuth client."""
 

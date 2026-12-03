@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
-from src.models import AgentOwnerBinding, ApiKey, OAuthClient
+from src.models import AgentOwnerBinding, ApiKey, KeyAuditEvent, OAuthClient
 from src.queries import active_client_for_key, service_keys_page
 from src.schemas import (
     ApiKeyCreatedResponse,
@@ -331,6 +331,17 @@ def _key_to_response(key: ApiKey) -> ApiKeyResponse:
     )
 
 
+def _stage_key_audit(session: AsyncSession, *, key: ApiKey, client: OAuthClient,
+                     event_type: str, actor_id: str) -> None:
+    # This is the authoritative record: the key and event share one auth DB
+    # transaction. The dashboard's Core activity event is a separate projection.
+    session.add(KeyAuditEvent(
+        id=str(uuid.uuid4()), tenant_id=client.tenant_id, client_id=client.client_id,
+        key_id=key.id, event_type=event_type, actor_id=actor_id, prefix=key.prefix,
+        created_at=datetime.now(UTC),
+    ))
+
+
 @router.get("/clients/{client_id}/keys", dependencies=[Depends(require_admin_key)])
 async def list_api_keys(
     client_id: str,
@@ -363,7 +374,13 @@ async def create_api_key(
         expires_at=now + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
     )
     session.add(key)
-    await session.commit()
+    _stage_key_audit(session, key=key, client=client, event_type="identity.key_issued",
+                     actor_id=body.created_by)
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
     log.info("Issued API key %s for client %s", key.prefix, client.client_id)
     return ApiKeyCreatedResponse(**_key_to_response(key).model_dump(), api_key=plaintext)
 
@@ -386,7 +403,13 @@ async def revoke_api_key(
     if key.revoked_at is None:
         key.revoked_at = datetime.now(UTC)
         key.revoked_by = body.revoked_by
-        await session.commit()
+        _stage_key_audit(session, key=key, client=client, event_type="identity.key_revoked",
+                         actor_id=body.revoked_by)
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
         log.info("Revoked API key %s of client %s", key.prefix, client.client_id)
     return _key_to_response(key)
 
