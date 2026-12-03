@@ -100,6 +100,7 @@ test('the timeline plots visible memories by scope and preserves the browser sel
   // The points endpoint uses the table's Core filters, not paging or sorting.
   const timeline = mock.calls.find((c) => c.startsWith('GET /api/memories/timeline/points'))!;
   expect(timeline).toContain('scope=project');
+  expect(timeline).toContain('days=0');
   expect(timeline).toContain('field=created');
   expect(timeline).not.toMatch(/page=|per_page=|sort=/);
   // The table's tab and the filters carried over stay visible.
