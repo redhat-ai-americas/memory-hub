@@ -79,8 +79,8 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
   const agents = () => new Set(clients.filter((c) => c.owner === viewer).map((c) => c.client_id));
   const visible = (c: Client) => (role === 'user' ? agents().has(c.client_id) : c.identity_type === 'service');
   const status = (c: Client) => {
-    if (!c.active) return 'revoked';
     if (!visible(c)) return null;
+    if (!c.active) return 'revoked';
     if (!c.last_used_at) return now - Date.parse(c.created_at) < STALE_AFTER_DAYS * DAY ? 'new' : 'stale';
     return now - Date.parse(c.last_used_at) >= STALE_AFTER_DAYS * DAY ? 'stale' : 'active';
   };
@@ -89,7 +89,7 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
     name: c.client_name,
     identity_type: c.identity_type,
     scopes: c.default_scopes,
-    active: c.active,
+    active: visible(c) ? c.active : null,
     created_at: c.created_at,
     bound: c.owner !== null,
     owned: c.owner === viewer,
