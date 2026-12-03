@@ -92,7 +92,10 @@ async def record_event(
                 await own.execute(stmt)
                 await own.commit()
             return
-        await session.execute(stmt)
+        # A failed optional insert must not poison the caller's PostgreSQL
+        # transaction. The savepoint rolls back only this audit attempt.
+        async with session.begin_nested():
+            await session.execute(stmt)
         # NOTE: We do not commit here — the caller manages the transaction.
         # This ensures the audit event participates in the same transaction
         # as the operation being audited. If the operation rolls back, the
@@ -137,20 +140,21 @@ async def record_served(session: AsyncSession, *, actor_id: str, driver_id: str,
     if not served:
         return
     try:
-        ids = [uuid.UUID(str(memory_id)) for memory_id, _ in served]
-        owners = {row.id: row for row in (await session.execute(
-            select(MemoryNode.id, MemoryNode.scope, MemoryNode.owner_id)
-            .where(MemoryNode.id.in_(ids), MemoryNode.tenant_id == tenant_id)
-        )).all()}
-        rows = [
-            {"event_type": SERVED_EVENT, "actor_id": actor_id, "driver_id": driver_id,
-             "scope": owners[memory_id].scope, "owner_id": owners[memory_id].owner_id,
-             "memory_id": memory_id, "decision": "allowed", "tenant_id": tenant_id,
-             "event_metadata": {"delivery": delivery, "rank": rank, "query_id": query_id}}
-            for rank, (memory_id, (_, delivery)) in enumerate(zip(ids, served, strict=True), start=1)
-            if memory_id in owners
-        ]
-        if rows:
-            await session.execute(insert(AuditLog), rows)
+        async with session.begin_nested():
+            ids = [uuid.UUID(str(memory_id)) for memory_id, _ in served]
+            owners = {row.id: row for row in (await session.execute(
+                select(MemoryNode.id, MemoryNode.scope, MemoryNode.owner_id)
+                .where(MemoryNode.id.in_(ids), MemoryNode.tenant_id == tenant_id)
+            )).all()}
+            rows = [
+                {"event_type": SERVED_EVENT, "actor_id": actor_id, "driver_id": driver_id,
+                 "scope": owners[memory_id].scope, "owner_id": owners[memory_id].owner_id,
+                 "memory_id": memory_id, "decision": "allowed", "tenant_id": tenant_id,
+                 "event_metadata": {"delivery": delivery, "rank": rank, "query_id": query_id}}
+                for rank, (memory_id, (_, delivery)) in enumerate(zip(ids, served, strict=True), start=1)
+                if memory_id in owners
+            ]
+            if rows:
+                await session.execute(insert(AuditLog), rows)
     except Exception as exc:  # noqa: BLE001 - audit never blocks a search
         logger.error("memory.served audit failed for actor_id=%s: %s", actor_id, exc, exc_info=True)
