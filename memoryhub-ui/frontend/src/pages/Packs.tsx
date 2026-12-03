@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { knowledgeApi } from '@/api/knowledge';
-import { projectsApi } from '@/api/projects';
+import { api } from '@/api/client';
 import { PageHeader, useApp } from '@/components/Shell';
 import { copyText, Empty, ErrorState, Modal, ScopeLabel, SkLines, Switch, Tokens, TOKEN_ESTIMATE_NOTE, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -101,7 +101,7 @@ const PackPage: React.FC<{ id: string }> = ({ id }) => {
     if (data) setDraft(structuredClone(data));
   }, [data]);
   useEffect(() => {
-    projectsApi
+    api
       .projects(true)
       .then((r) => setProjects(r.items.map((p) => p.name)))
       .catch(() => undefined);

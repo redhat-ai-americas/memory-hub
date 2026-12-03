@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { knowledgeApi } from '@/api/knowledge';
-import { projectsApi } from '@/api/projects';
+import { api } from '@/api/client';
 import { PageHeader, useApp } from '@/components/Shell';
 import { Empty, ErrorState, Modal, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -35,7 +35,7 @@ export const UploadDocumentModal: React.FC<{ onClose: () => void; onDone?: (id: 
   const [projects, setProjects] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    projectsApi
+    api
       .projects(true)
       .then((r) => setProjects(r.items.map((p) => p.name)))
       .catch(() => undefined);
