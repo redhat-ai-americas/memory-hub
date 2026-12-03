@@ -6,7 +6,6 @@ import {
   Empty,
   ErrorState,
   Icon,
-  Seg,
   SkTable,
   useToast,
 } from "@/components/ui";
@@ -161,17 +160,7 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             <button type="button" className="btn bs" onClick={() => setSelectedInvitation(invitation)}>Propose to a project</button>
           </div>)}
         </section>}
-        <div className="filters">
-          <Seg<MyRequestKind | "">
-            label="Request type"
-            value={kind}
-            onChange={(v) => setParams({ kind: v || undefined })}
-            options={[
-              { value: "", label: "All types" },
-              ...KINDS.map((k) => ({ value: k, label: REQUEST_KIND[k] })),
-            ]}
-          />
-        </div>
+        {/* The design has no type filter; ?kind= from links still narrows the list. */}
 
         {error && !data ? (
           <div className="card">
@@ -239,27 +228,26 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
                 />
               )}
             </section>
-            {tab === "open" && <>
-              <section className="card" aria-label="Recently decided">
-                <div className="ch">
-                  <h2 data-h="3">Recently decided</h2>
-                  <a className="sm" href={buildHash('/review', { tab: 'decided' })}>View all</a>
-                </div>
-                {recent.error ? <ErrorState error={recent.error} onRetry={recent.reload} compact /> :
-                  recent.loading && !recent.data ? <SkTable rows={2} cols={3} /> :
-                    recent.data?.items.length ?
-                      <div className="dotlist">{[...recent.data.items]
-                        .sort((a, b) => (b.decided_at ?? '').localeCompare(a.decided_at ?? ''))
-                        .slice(0, 3).map((request) =>
-                          <div key={request.id}>
-                            <RequestStatus r={request} short />
-                            <a href={buildHash('/review', { tab: 'decided', id: request.id })}>{request.title}</a>
-                            <span className="sm muted">{request.decided_at ? fmtMonthDay(request.decided_at) : ''}</span>
-                          </div>)}</div> :
-                      <p className="sm muted">No decisions yet.</p>}
-              </section>
-              <HowRequestsMove />
-            </>}
+            {tab === "open" && (
+              <div className="row-wrap">
+                <section className="card" aria-label="Recently decided" style={{ flex: '999 1 560px', minWidth: 0 }}>
+                  <div className="ch">
+                    <h2 data-h="3">Recently decided</h2>
+                    <a className="sm" href={buildHash('/review', { tab: 'decided' })}>All decided</a>
+                  </div>
+                  {recent.error ? <ErrorState error={recent.error} onRetry={recent.reload} compact /> :
+                    recent.loading && !recent.data ? <SkTable rows={2} cols={4} /> :
+                      recent.data?.items.length ?
+                        <DecidedTable
+                          rows={[...recent.data.items].sort((a, b) => (b.decided_at ?? '').localeCompare(a.decided_at ?? '')).slice(0, 3)}
+                          onOpen={(id) => setParams({ tab: 'decided', id })}
+                          recent
+                        /> :
+                        <p className="sm muted">No decisions yet.</p>}
+                </section>
+                <HowRequestsMove />
+              </div>
+            )}
           </>
         )}
       </div>
@@ -331,7 +319,7 @@ const RequestTable: React.FC<{
         <tr>
           <th>Request</th>
           <th>Type</th>
-          <th>Scope</th>
+          <th>Target scope</th>
           <th>{withdrawn ? "Withdrawn" : "Submitted"}</th>
           <th>Status</th>
           {!withdrawn && (
@@ -403,7 +391,9 @@ const RequestTable: React.FC<{
 const DecidedTable: React.FC<{
   rows: MyRequest[];
   onOpen: (id: string) => void;
-}> = ({ rows, onOpen }) => (
+  /** The short list under Open: titles link to the decided request, rows are not list entries. */
+  recent?: boolean;
+}> = ({ rows, onOpen, recent }) => (
   <div className="scroll">
     <table className="tbl" style={{ minWidth: 620 }}>
       <thead>
@@ -416,9 +406,9 @@ const DecidedTable: React.FC<{
       </thead>
       <tbody>
         {rows.map((r) => (
-          <tr key={r.id} data-request={r.id}>
+          <tr key={r.id} data-request={recent ? undefined : r.id}>
             <td style={{ minWidth: 220, maxWidth: 320 }}>
-              <RequestTitle r={r} />
+              {recent ? <a href={buildHash('/review', { tab: 'decided', id: r.id })}>{r.title}</a> : <RequestTitle r={r} />}
               <div className="hint">
                 <button
                   type="button"
@@ -450,7 +440,7 @@ const DecidedTable: React.FC<{
 );
 
 const HowRequestsMove: React.FC = () => (
-  <aside className="card" style={{ maxWidth: 720 }}>
+  <aside className="card" style={{ flex: '1 1 300px' }}>
     <h2 data-h="3" style={{ marginBottom: 14 }}>
       How a request moves
     </h2>
@@ -459,19 +449,18 @@ const HowRequestsMove: React.FC = () => (
         <span className="n">1</span>You submit
       </li>
       <li className="now">
-        <span className="n">2</span>A Platform Admin reviews the request
+        <span className="n">2</span>A Platform Admin reviews this request
       </li>
       <li>
-        <span className="n">3</span>Decision and reason
+        <span className="n">3</span>Decision + reason
       </li>
       <li>
-        <span className="n">4</span>The change is applied, or nothing changes
+        <span className="n">4</span>Applied, or nothing changes
       </li>
     </ol>
     <p className="sm muted" style={{ margin: "14px 0 0" }}>
-      You can withdraw until a decision is made.{" "}
-      <a href={buildHash("/audit")}>My activity</a> shows who opened and decided
-      your requests.
+      For a personal memory the reviewer sees only the request metadata; its content stays private.{" "}
+      <a href={buildHash("/audit")}>My activity</a> shows who opened and decided your requests. You can withdraw until a decision is made.
     </p>
   </aside>
 );
