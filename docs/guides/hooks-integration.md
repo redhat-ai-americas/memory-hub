@@ -56,157 +56,60 @@ Run the interactive wizard from your project root:
 memoryhub config init
 ```
 
-This creates two files:
+With the default Claude Code format, the wizard writes or merges:
 
-- `.memoryhub.yaml` -- project-level configuration (loading pattern, campaigns, retrieval defaults)
-- `.claude/rules/memoryhub-loading.md` -- agent instructions telling the model how to use MemoryHub during the session
+- `.memoryhub.yaml` -- project-level configuration
+- `.claude/rules/memoryhub-loading.md` -- generated agent instructions
+- `.claude/hooks/load-memories.sh` -- startup memory loader
+- `.memoryhub/hooks/activity-hook.sh` -- shared activity recorder
+- `.claude/settings.json` and `.codex/hooks.json` -- host hook registrations
 
-Both files should be committed to your repository so that all collaborators get the same behavior.
+The activity hooks report successful saves, updates, and searches, and remind
+an agent after 10 user turns without a successful write or update. Counts and
+timestamps are stored locally in
+`~/.config/memoryhub/activity/activity.sqlite3`; prompts and memory contents
+are not stored. If you choose `--format agents-md`, the CLI prints the
+framework-neutral instructions for `AGENTS.md` and installs the Codex
+activity hooks. Add the printed instructions to your `AGENTS.md` yourself.
 
-The wizard asks about session shape (focused/broad/adaptive), loading pattern, and optional campaign enrollment. For most projects, the defaults (focused mode, lazy loading) work well.
+The CLI credentials used by the startup shell hook do not configure the
+MemoryHub MCP server in Claude Code or Codex. Connect the MCP server separately
+so the agent can use MemoryHub tools.
 
-### 3. Create the hook script
+Turn-time hooks provide the activity summary before the agent responds.
+`SessionEnd` cannot add context to a response that has already finished, so it
+stores a local session snapshot for the next session's startup hook. The
+last-write time is the latest successful save or update observed on this
+machine for this project; it may not include activity from another machine.
 
-Create `.claude/hooks/load-memories.sh` in your project:
+Commit the generated project configuration, instructions, scripts, and hook
+registrations so collaborators can use the same setup. Keep credentials and
+the local activity database out of the repository.
 
-```bash
-#!/bin/bash
-# Inject MemoryHub memories at Claude Code session start.
-# Stdout is added to the conversation context before the first prompt.
-# Emits an actionable warning on failure, exits 0, and lets the session
-# start normally. The MCP server remains available as a fallback.
+### 3. Review the host hook setup
 
-set -euo pipefail
+`config init` merges its hook entries with existing settings. Review
+`.claude/settings.json` and `.codex/hooks.json` to make sure your existing
+hooks remain present and the MemoryHub activity entries appear under
+`SessionStart`, `PostToolUse`, `UserPromptSubmit`, and `SessionEnd`.
 
-emit_unavailable_warning() {
-  local reason="$1"
-  local action="${2:-Run 'memoryhub doctor' to diagnose.}"
-  printf '<memoryhub-context>\n⚠️ MemoryHub unavailable: %s\n%s\n</memoryhub-context>\n' \
-    "$reason" "$action"
-  exit 0
-}
+Codex requires newly added project hooks to be reviewed and trusted before it
+runs them. Use `/hooks` in Codex to review the generated entries. The hook
+scripts are local commands, so install the MemoryHub CLI on each machine that
+will use them.
 
-API_KEY_FILE="$HOME/.config/memoryhub/api-key"
-[ -f "$API_KEY_FILE" ] || emit_unavailable_warning "No API key found."
+### 4. Verify activity reporting
 
-API_KEY=$(tr -d '\n' < "$API_KEY_FILE")
-[ -n "$API_KEY" ] || emit_unavailable_warning "No API key found."
-export MEMORYHUB_API_KEY="$API_KEY"
+Start a Claude Code or Codex session in the project with the MemoryHub MCP
+server connected. Successful MemoryHub calls should add a short activity
+summary to the agent's context. The summary reports counts for the current
+session and the most recent successful save or update observed locally. After
+10 user turns without a successful save or update, the hook adds a reminder.
 
-# Resolve server URL from env var or config file
-if [ -z "${MEMORYHUB_URL:-}" ]; then
-  CONFIG_FILE="$HOME/.config/memoryhub/config.json"
-  if [ -f "$CONFIG_FILE" ]; then
-    MEMORYHUB_URL=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('url',''))" "$CONFIG_FILE" 2>/dev/null) || true
-  fi
-fi
-[ -n "${MEMORYHUB_URL:-}" ] || emit_unavailable_warning "No MemoryHub URL found."
-export MEMORYHUB_URL
-
-# Find memoryhub CLI: project venv, then system PATH
-MEMORYHUB_BIN="${CLAUDE_PROJECT_DIR:-$PWD}/.venv/bin/memoryhub"
-if ! [ -x "$MEMORYHUB_BIN" ]; then
-  MEMORYHUB_BIN=$(command -v memoryhub 2>/dev/null) || \
-    emit_unavailable_warning "MemoryHub CLI not found." \
-      "Install memoryhub-cli, then run 'memoryhub doctor' to diagnose."
-fi
-
-PROJECT_ID=$(basename "${CLAUDE_PROJECT_DIR:-$PWD}")
-
-if MEMORY_OUTPUT=$("$MEMORYHUB_BIN" search \
-  "project context architecture preferences decisions workflow" \
-  --project-id "$PROJECT_ID" \
-  --output compact \
-  --max 20 2>/dev/null); then
-  if [ -n "$MEMORY_OUTPUT" ]; then
-    printf '%s\n' "$MEMORY_OUTPUT"
-  fi
-else
-  SEARCH_STATUS=$?
-  if [ "$SEARCH_STATUS" -eq 3 ]; then
-    emit_unavailable_warning "Authentication failed."
-  fi
-  emit_unavailable_warning "Could not connect to MemoryHub or load memories."
-fi
-```
-
-Make it executable:
-
-```bash
-chmod +x .claude/hooks/load-memories.sh
-```
-
-**Customizing the search query**: The hardcoded query `"project context architecture preferences decisions workflow"` is a broad sweep that works for most sessions. If your project has a narrow focus, you can replace it with more specific terms.
-
-**Customizing the CLI path**: The script looks for `memoryhub` in your project's `.venv/bin/` first, then falls back to the system PATH. Adjust the `MEMORYHUB_BIN` line if you install the CLI elsewhere.
-
-### 4. Configure the hook in Claude Code settings
-
-Add the hook to your project's `.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/load-memories.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-Key choices:
-
-- **`matcher: "startup"`**: Only runs on new sessions, not on resume or context compaction. This avoids re-injecting memories that are already in the transcript.
-- **`timeout: 5`**: Five seconds is generous. A typical search completes in under 2 seconds. If the server is unreachable, the hook injects a warning within the timeout.
-
-### 5. Update the generated rule file
-
-The rule file generated by `memoryhub config init` instructs the agent to call `register_session` and `search_memory` at session start. With the hook in place, this is redundant for startup -- the hook pre-loads memories. Update the "At session start" section in `.claude/rules/memoryhub-loading.md`:
-
-Replace the existing session-start block with:
-
-```markdown
-## At session start
-
-Check for a successful `<memoryhub-context>` block in your conversation
-context. If its first content line does not say
-`⚠️ MemoryHub unavailable:`, the SessionStart hook has pre-loaded project
-and user memories -- use them as your working set. Do NOT call
-`register_session` or `search_memory` yet.
-
-If no `<memoryhub-context>` block is present, or its first content line is
-`⚠️ MemoryHub unavailable:` (hook reported a failure), fall back to the
-manual flow when memory is needed: read your API key from
-`~/.config/memoryhub/credentials` (INI file, section matching
-`MEMORYHUB_CONTEXT` or `[default]`), call
-`register_session(api_key="<key>")`, then after the first user turn
-derive a 1-2 sentence summary and call `search_memory(query=<summary>)`.
-```
-
-This preserves the fallback path so sessions still work if the hook fails or the CLI isn't installed.
-
-### 6. Test it
-
-Start a new Claude Code session in your project directory. You should see the `<memoryhub-context>` block in the conversation context. You can verify by asking the agent: "What MemoryHub memories were loaded at startup?"
-
-If nothing appears, check:
-
-1. **Is the script executable?** `ls -la .claude/hooks/load-memories.sh`
-2. **Does the CLI work standalone?** Run the search command manually:
-   ```bash
-   memoryhub search "project context" --project-id my-project --output compact --max 5
-   ```
-3. **Is the hook configured?** Check `.claude/settings.json` has the `SessionStart` block.
-4. **Are there any memories?** If the project has no memories yet, a successful hook produces no output. A `<memoryhub-context>` block beginning with `⚠️ MemoryHub unavailable:` means the hook could not load memories; follow its suggested action.
+If activity is missing, check that the host hook configuration points to
+`.memoryhub/hooks/activity-hook.sh`, the MemoryHub CLI is available on `PATH`
+or in the documented project virtual environment, and (for Codex) the hooks
+have been trusted with `/hooks`.
 
 ## What to commit
 
@@ -215,7 +118,9 @@ Commit these files to your repository:
 - `.memoryhub.yaml` -- project configuration
 - `.claude/rules/memoryhub-loading.md` -- agent instructions
 - `.claude/hooks/load-memories.sh` -- hook script
+- `.memoryhub/hooks/activity-hook.sh` -- shared activity hook runner
 - `.claude/settings.json` -- hook configuration (merge with existing settings)
+- `.codex/hooks.json` -- Codex hook configuration (merge with existing hooks)
 
 Do NOT commit:
 
@@ -230,7 +135,7 @@ Do NOT commit:
 
 **Why graceful degradation?** The hook exits 0 on every failure path and injects a reason plus a `memoryhub doctor` suggestion. A missing CLI, unreachable server, or expired API key should never block a session from starting. The MCP server remains available as a fallback.
 
-**Why `startup` matcher only?** On `resume`, the previous memories are already in the transcript. Re-injecting would waste context. On `clear` or `compact`, the user is explicitly managing context and injecting memories would interfere.
+**Why `startup`, `compact`, and `clear` matchers?** The startup loader runs for a new session and after context changes caused by compaction or clearing. Resume does not reload memories because the prior conversation context is still present. Activity hooks use separate turn-time events to update the current counts and provide nudges.
 
 ## Relationship to MCP server
 
@@ -249,10 +154,10 @@ The agent should defer `register_session` until the first time it needs to searc
 
 ## Troubleshooting
 
-**Hook produces no output**: A successful search with no matching memories produces no output. If there is a `<memoryhub-context>` warning, follow its suggested action. Otherwise run the search command manually (see step 6) and check that the project has memories and the API key / server URL are correct.
+**Hook produces no output**: A successful search with no matching memories produces no output. If there is a `<memoryhub-context>` warning, follow its suggested action. Otherwise run the search command manually and check that the project has memories and the API key / server URL are correct.
 
 **Hook times out**: The default timeout is 5 seconds. If your server is slow, increase the timeout in `.claude/settings.json`. If Python startup is the bottleneck (~0.5s on cold start), ensure the CLI is installed in a venv local to the project rather than a global install.
 
 **Memories appear but agent ignores them**: Check that `.claude/rules/memoryhub-loading.md` has the hook-aware session-start block that references `<memoryhub-context>`. Without this instruction, the agent may not know to look for pre-loaded memories.
 
-**Duplicate memory loading**: If the agent calls `register_session` and `search_memory` at startup despite the hook succeeding, the rule file's session-start block likely still has the old instructions. Update it per step 5.
+**Duplicate memory loading**: If the agent searches again at startup despite the hook succeeding, check that the generated rule file has the hook-aware session-start instructions. After changing `.memoryhub.yaml`, run `memoryhub config regenerate` to refresh the rule file.

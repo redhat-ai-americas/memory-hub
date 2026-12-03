@@ -50,6 +50,23 @@ implicit context. Use it for narrow one-shot tooling sessions.
 - For interactive agent sessions, prefer the default (truncated) mode
   and hydrate individual memories only when needed.
 
+## Reporting MemoryHub activity
+
+- When you create memories successfully, briefly tell the user when it is
+  relevant, for example: "I saved 2 memories." Count only successful new
+  writes; a failed, rejected, duplicate, or gated write is not a save.
+- Describe successful edits as updates rather than new saves.
+- Use a host-provided activity summary when one is available. Without one,
+  report only successful MemoryHub calls you directly observed in this
+  conversation; do not infer earlier activity or a last-write timestamp.
+- A host-provided last-write timestamp is the latest successful save or update
+  observed locally for this project; it may not include activity from another
+  machine.
+- When the user asks how MemoryHub was used, summarize observed counts and
+  include a last-write timestamp only if one was supplied. Do not infer activity.
+- Do not create a memory just to satisfy an activity reminder. Store only
+  information that meets the memory hygiene guidance below.
+
 ## Memory hygiene
 
 - Keep memories concise and self-contained. Another agent should

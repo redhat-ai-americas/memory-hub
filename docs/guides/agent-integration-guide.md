@@ -59,7 +59,7 @@ The rule also tells the agent *when* to store memories. It doesn't say "store ev
 
 Rules tell the agent what to do, but the agent would still need to spend tool calls searching for relevant memories at the start of every session. The SessionStart hook eliminates that cost.
 
-Claude Code supports hooks in `.claude/settings.json` that run shell commands on session events. MemoryHub registers a hook for `startup`, `compact`, and `clear` events:
+Claude Code supports hooks in `.claude/settings.json` that run shell commands on session events. MemoryHub registers a hook for `startup`, `compact`, and `clear` events. The example below shows the `startup` entry; the generated settings file also includes the `compact` and `clear` entries.
 
 ```json
 {
@@ -78,7 +78,7 @@ Claude Code supports hooks in `.claude/settings.json` that run shell commands on
 }
 ```
 
-When a session starts, Claude Code runs `load-memories.sh`. The script reads the API key from `~/.config/memoryhub/api-key`, calls the CLI to search for relevant project memories, and prints the results to stdout. Claude Code captures that stdout and injects it into the conversation context before the agent sees the first user message.
+When a session starts, Claude Code runs `load-memories.sh`. The script resolves the API key and server URL from the configured environment or MemoryHub credentials files, calls the CLI to search for relevant project memories, and prints the results to stdout. Claude Code captures that stdout and injects the results into the conversation context before the agent sees the first user message. The CLI credentials configure this shell hook; the MemoryHub MCP server connection must be configured separately for tool calls.
 
 The output uses a tagged format that the rule file references:
 
@@ -156,9 +156,17 @@ memoryhub login
 memoryhub config init
 ```
 
-`memoryhub login` stores your API key and server URL in `~/.config/memoryhub/`. `memoryhub config init` runs an interactive wizard that asks about your project's session shape and generates three files: `.memoryhub.yaml`, `.claude/rules/memoryhub-loading.md`, and `.claude/hooks/load-memories.sh`. It also merges the hook configuration into `.claude/settings.json`.
+`memoryhub login` stores your API key and server URL in `~/.config/memoryhub/`. `memoryhub config init` runs an interactive wizard that asks about your project's session shape and generates `.memoryhub.yaml`, `.claude/rules/memoryhub-loading.md`, and the Claude Code startup hook. It also installs MemoryHub activity hooks in `.claude/settings.json` and `.codex/hooks.json`, using `.memoryhub/hooks/activity-hook.sh` as the shared runner.
 
-Commit `.memoryhub.yaml`, the rule file, and the hook script to your repository. Do not commit credentials -- those stay in `~/.config/memoryhub/`.
+The activity hooks give the agent a short summary of successful saves,
+updates, and searches before a response, and remind it after 10 user turns
+without a successful write. The summary uses local observations from the
+current machine; it does not read prompts or memory contents. `SessionEnd`
+records a local snapshot, which the next session's startup hook supplies to
+the agent. See the [Hooks Integration Guide](hooks-integration.md) for the
+host-specific setup and timestamp limits.
+
+Commit `.memoryhub.yaml`, generated instructions, `.memoryhub/hooks/activity-hook.sh`, and the host hook configuration to your repository. Do not commit credentials or the local activity database; those stay in `~/.config/memoryhub/`.
 
 After setup, the next Claude Code session in that project will automatically load relevant memories at startup and have the MCP tools available for mid-session operations.
 

@@ -4,6 +4,11 @@ All notable changes to the `memoryhub-cli` package.
 
 ## [Unreleased]
 
+- **Activity visibility**: Generated agent instructions ask agents to report
+  successful new memory saves when relevant and distinguish them from updates.
+  Claude Code and Codex hooks provide per-session save, update, and search
+  counts, a local last-write time, and a reminder after each 10 turns without
+  a successful save or update.
 - Generated SessionStart hooks report missing credentials, URL, CLI, or
   connection/search failures with a recovery action while keeping the session
   available.
