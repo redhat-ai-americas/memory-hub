@@ -192,6 +192,14 @@ async def test_timeline_points_share_browser_visibility_and_redaction(views):
     assert {item["id"] for item in user.json()["items"]} == {str(visible.id)}
     assert user.json()["total"] == 1
 
+    # URL query values are strings; all supported UI period choices must parse
+    # to integers before the shared Core timeline query validates them.
+    for days in (0, 7, 30, 90, 365):
+        response = await http.get("/api/memories/timeline/points", params={"days": days})
+        assert response.status_code == 200, response.text
+    invalid_period = await http.get("/api/memories/timeline/points", params={"days": 1})
+    assert invalid_period.status_code == 422
+
     act_as("admin", "admin")
     admin = await http.get("/api/memories/timeline/points", params={"tab": "all"})
     assert admin.status_code == 200, admin.text
