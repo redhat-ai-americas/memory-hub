@@ -10,6 +10,10 @@ export interface OverviewSnapshot {
   memories: { current: number; new_7d: number; previous_7d: number };
   scopes: { scope: string; count: number }[];
   categories: { name: string; memory_count: number }[];
+  /** Total distinct visible memory-to-domain assignments, including unlisted names. */
+  category_assignments_total: number;
+  /** Number of distinct visible domain names before the display limit. */
+  category_names_total: number;
   activity: { date: string; writes: number; searches: number }[];
   searches: { last_24h: number };
   agent_usage: null | { days: number; served: number; used: number; skipped: number; full: number; use_rate: number | null; memories_served: number };
@@ -67,6 +71,8 @@ export interface Overview {
   approvals: { enterprise_pending: number; pending_total: number };
   scopes: { scope: Scope; count: number; pending: number }[];
   categories: { name: string; memory_count: number }[];
+  category_assignments_total: number;
+  category_names_total: number;
   /** Bucket start (ISO, UTC) with counts for that bucket. */
   activity: { date: string; searches: number; writes: number }[];
   activity_range: OverviewRange;
