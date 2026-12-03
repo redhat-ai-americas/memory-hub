@@ -126,6 +126,19 @@ jobs:
         if: github.event_name != 'pull_request' || steps.auth-changes.outputs.auth == 'true'
         run: cd memoryhub-auth && pytest tests/ -v
 
+  openshift-build-tests:
+    name: OpenShift Build Script Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check build completion handling
+        run: bash scripts/tests/test-verified-openshift-build.sh
+      - name: Check deployment scripts
+        run: >
+          bash -n scripts/verified-openshift-build.sh
+          memoryhub-ui/deploy/build.sh memory-hub-mcp/deploy/build.sh
+          memoryhub-auth/build.sh
+
   cli-tests:
     name: CLI Tests
     runs-on: ubuntu-latest
