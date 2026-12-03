@@ -1,10 +1,11 @@
 """Request lifecycle: submit, withdraw, and the decided transition.
 
-One write path for requests, used by the dashboard today and by MCP and the
-review queue later. Each change is validated here (the transport only maps
-errors), takes the request row lock when it changes state, and stages its
-audit event in the caller's transaction: if the audit row cannot be written,
-the change rolls back with it. The caller commits.
+One write path for manual requests from the dashboard. Automated curation,
+Dreaming, and MCP promotion do not submit review requests. Each change is
+validated here (the transport only maps errors), takes the request row lock
+when it changes state, and stages its audit event in the caller's transaction:
+if the audit row cannot be written, the change rolls back with it. The caller
+commits.
 
 ``mark_decided`` only moves the request to its final state. The change the
 request asks for (promotion, membership, moderation, restore) is applied by
@@ -70,7 +71,9 @@ async def create_request(
     for admins (they own no memories and ask for nothing on a user's
     behalf), ``MemoryNotFoundError`` / ``ProjectNotFoundError`` for things
     the person may not see, ``RequestValidationError`` for an invalid ask and
-    ``DuplicateRequestError`` when the same ask is already open.
+    ``DuplicateRequestError`` when the same ask is already open. One person
+    may have only one open access request per project, regardless of the
+    requested role; they can withdraw it before asking for another role.
     """
     if access.principal.role != "user":
         raise RequestForbiddenError("Requests are submitted by users")
@@ -148,15 +151,17 @@ async def mark_decided(
     decided_by: str,
     outcome: str,
     reason: str | None = None,
-    authorize: Callable[[ReviewRequest], None] | None = None,
+    authorize: Callable[[ReviewRequest], None],
 ) -> ReviewRequest:
     """Move an open request to ``decided`` under its row lock.
 
-    ``authorize`` is the reviewer's permission check, run on the locked row
-    before any state check. Whoever calls this applies the requested change
-    in the same transaction and commits both together. Raises
+    ``authorize`` is the required reviewer's permission check, run on the
+    locked row before any state check. Whoever calls this applies the requested
+    change in the same transaction and commits both together. Raises
     ``RequestNotOpenError`` when the request was decided or withdrawn
-    meanwhile, and ``RequestSelfDecisionError`` for the requester.
+    meanwhile, and ``RequestSelfDecisionError`` for the requester. The
+    transition stores an optional reason; the review endpoint owns any
+    stricter input requirement.
     """
     if outcome not in REQUEST_OUTCOMES:
         raise RequestValidationError(f"Unknown outcome '{outcome}'")
@@ -165,8 +170,7 @@ async def mark_decided(
     request = await request_queries.request_row(session, request_id, tenant_id, lock=True)
     if request is None:
         raise RequestNotFoundError(request_id)
-    if authorize is not None:
-        authorize(request)
+    authorize(request)
     if request.state != "open":
         raise RequestNotOpenError(request_id, request.state)
     if request.requested_by == decided_by:
@@ -243,9 +247,9 @@ async def _restorable_memory(session, access: Access, memory_id) -> MemoryNode:
 def _audit(session, request: ReviewRequest, event_type: str, actor_id: str, **extra) -> None:
     """Stage the event in the change's transaction; owner_id is the requester.
 
-    The requester sees others' events on their own requests in their activity
-    (``queries.audit.OWNER_VISIBLE_EVENTS``). The scope is where the memory
-    lived, so an event about a personal memory stays out of admin views.
+    The requester sees others' events on their own requests through the audit
+    read model. The scope is where the memory lived, so an event about a
+    personal memory stays out of admin views.
     """
     scope = request.memory_scope or ("project" if request.kind == "project_access" else "request")
     metadata = {"request_id": str(request.id), "kind": request.kind, **extra}
