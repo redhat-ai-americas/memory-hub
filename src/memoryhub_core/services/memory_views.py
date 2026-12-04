@@ -28,6 +28,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
+from importlib import import_module
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -682,10 +683,15 @@ async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
             if branch["branch_type"] == "provenance" and not branch["redacted"]
         ],
     }
-    from memoryhub_core.services import knowledge_documents
-
     try:
-        document_source = await knowledge_documents.memory_source(db, access, memory_id)
-    except LookupError:
+        knowledge_documents = import_module("memoryhub_core.services.knowledge_documents")
+    except ModuleNotFoundError as exc:
+        if exc.name != "memoryhub_core.services.knowledge_documents":
+            raise
         document_source = {"linked": False}
+    else:
+        try:
+            document_source = await knowledge_documents.memory_source(db, access, memory_id)
+        except LookupError:
+            document_source = {"linked": False}
     return {**provenance, **document_source}
