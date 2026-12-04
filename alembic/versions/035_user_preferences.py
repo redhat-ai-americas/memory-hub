@@ -1,7 +1,7 @@
 """Per-person preferences and tenant defaults.
 
 Revision ID: 035_user_preferences
-Revises: 033_ui_agent_owners
+Revises: 034_requests
 
 Before this lands, ``down_revision`` is set to the single head of ``main``
 (``alembic heads`` must show one head).
@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "035_user_preferences"
-down_revision = "033_ui_agent_owners"
+down_revision = "034_requests"
 branch_labels = None
 depends_on = None
 
