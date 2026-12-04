@@ -41,6 +41,8 @@ async def assign_owner(
         raise IdentityConflictError("This identity is a person, not an agent")
     if owner is not None and owner == client_id:
         raise IdentityConflictError("An agent cannot be assigned to itself")
+    if owner is not None and owner not in people:
+        raise IdentityConflictError("The owner is not a verified person in this tenant")
     tenant = access.principal.tenant_id
     binding = await identity_queries.owner_binding(session, tenant, client_id, lock=True)
     previous = binding.owner if binding is not None else None
