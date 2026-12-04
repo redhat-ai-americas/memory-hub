@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Build the MemoryHub auth image without changing the Deployment.
+# Build the MemoryHub auth image and verify its final status.
 set -euo pipefail
 
 PROJECT="${1:-memoryhub-auth}"
 CONTEXT="${MEMORYHUB_CONTEXT:-mcp-rhoai}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../scripts/verified-openshift-build.sh"
 
 if ! oc whoami --context "$CONTEXT" &>/dev/null; then
     echo "Error: Not logged in to OpenShift."
@@ -32,6 +33,4 @@ if [ "$FIXED_COUNT" -gt 0 ]; then
 fi
 
 echo "Starting OpenShift auth build..."
-oc start-build --context "$CONTEXT" auth-server \
-    --from-dir="$BUILD_DIR" --follow -n "$PROJECT"
-echo "Auth image build complete; no deployment was changed."
+start_verified_build "$CONTEXT" "$PROJECT" auth-server "$BUILD_DIR"

@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.curation import CuratorRule
@@ -35,10 +36,11 @@ from memoryhub_core.models.project import Project, ProjectMembership
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate
 from memoryhub_core.queries.mutations import RelationshipBoundaryError
 from memoryhub_core.services.embeddings import MockEmbeddingService
-from memoryhub_core.services.entity import find_or_create_entity
+from memoryhub_core.services.entity import create_mentions_relationship, find_or_create_entity
 from memoryhub_core.services.exceptions import CurationBlockedError
 from memoryhub_core.services.memory import create_memory, delete_memory, update_memory
-from memoryhub_core.services.project import create_project, list_projects_for_tenant
+from memoryhub_core.services.project import list_projects_for_tenant
+from memoryhub_core.services.project_governance import create_project
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -46,7 +48,7 @@ from sqlalchemy.pool import NullPool
 from src.authorization import Access, Principal, get_access
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.human_adapters import get_embedding_service
+from src.human_adapters import get_browse_embedding, get_embedding_service
 from src.main import app
 
 TENANT = "tenant-privacy"
@@ -91,7 +93,10 @@ def database():
 async def env(database):
     """Project 'atlas': alice member, bob admin, carol member. alice owns agent alice-agent."""
     async with database.begin() as conn:
-        for table in ("audit_log", "contradiction_reports", "memory_relationships", "memory_nodes",
+        # The audit table has forced append-only RLS; DELETE silently keeps rows.
+        # This integration database is dedicated to tests, so reset it here.
+        await conn.execute(text("truncate audit_log"))
+        for table in ("contradiction_reports", "memory_relationships", "memory_nodes",
                       "curator_rules"):
             await conn.execute(text(f"delete from {table} where tenant_id = :t"), {"t": TENANT})
         await conn.execute(text("delete from project_memberships where project_id = 'atlas-p'"))
@@ -114,6 +119,7 @@ async def env(database):
     app.dependency_overrides[get_access] = lambda: who["access"]
     app.dependency_overrides[get_settings] = lambda: Settings(ui_tenant_id=TENANT, embedding_url="mock", mcp_server_url="http://127.0.0.1:9/")
     app.dependency_overrides[get_embedding_service] = lambda: embedding
+    app.dependency_overrides[get_browse_embedding] = lambda: embedding
 
     def act_as(name: str, role: str = "user") -> None:
         grants = {
@@ -179,6 +185,48 @@ async def test_writer_facet_and_filter_share_actual_author_with_legacy_fallback(
     if actor:
         by_owner = await http.get("/api/memories/browse", params={"actor": "alice"})
         assert by_owner.json()["total"] == 0
+
+
+async def test_entity_details_can_change_atomically_and_graph_uses_the_shared_filter(env):
+    note = await env["seed"]("Atlas note", scope="project")
+    other = await env["seed"]("Unrelated note", scope="project")
+    async with env["sessions"]() as db:
+        entity, _ = await find_or_create_entity(
+            "Atlas", "organization", db, MockEmbeddingService(), tenant_id=TENANT, owner_id="alice",
+        )
+        await create_mentions_relationship(note.id, entity.id, db, tenant_id=TENANT)
+
+    http = env["http"]
+    filtered = await http.get("/api/graph/all", params={"entity": str(entity.id)})
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    assert {row["id"] for row in filtered.json()["nodes"]} == {str(note.id)}
+    assert str(other.id) not in filtered.text
+
+    response = await http.patch(f"/api/entities/{entity.id}", json={
+        "entity_type": "object", "aliases": ["Atlas arm"],
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["entity_type"] == "object"
+    async with env["sessions"]() as db:
+        changed = await db.get(MemoryNode, entity.id)
+        events = (await db.execute(select(AuditLog).where(
+            AuditLog.memory_id == entity.id, AuditLog.event_type == "entity.updated",
+        ))).scalars().all()
+        assert changed.branch_type == "entity:object"
+        assert changed.metadata_["aliases"] == ["Atlas arm"]
+        assert len(events) == 1
+
+    def broken_audit(db, **kwargs):
+        db.add(AuditLog(event_type=None, actor_id="alice", driver_id="alice", scope="entity",
+                        owner_id="alice", memory_id=entity.id, decision="allowed", tenant_id=TENANT))
+
+    with patch("memoryhub_core.services.entity.stage_event", side_effect=broken_audit):
+        with pytest.raises(Exception, match="not-null|NotNullViolation|NOT NULL"):
+            await http.patch(f"/api/entities/{entity.id}", json={"aliases": ["Failed edit"]})
+    async with env["sessions"]() as db:
+        unchanged = await db.get(MemoryNode, entity.id)
+        assert unchanged.metadata_["aliases"] == ["Atlas arm"]
 
 
 async def test_graph_write_capabilities_match_node_policy_for_users_and_project_admins(env):
@@ -379,7 +427,7 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
         retired.deleted_at = datetime.now(UTC)
         # Even legacy rows retaining is_current must be excluded consistently.
         for name in names:
-            await create_project(db, name, TENANT, "alice")
+            await create_project(db, ActorContext("alice", TENANT, administers=True, via="dashboard"), name)
         await db.commit()
     statements = []
 
@@ -392,7 +440,8 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
     try:
         http = await env["http"].get("/api/projects")
         assert http.status_code == 200, http.text
-        assert len(statements) == 4
+        # Projects, members, memory counts, campaigns, owner roles, own stats, teams.
+        assert len(statements) == 7
         statements.clear()
         async with env["sessions"]() as db:
             core = await list_projects_for_tenant(db, TENANT, "alice", include_all_open=True)
