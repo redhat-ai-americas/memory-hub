@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # Explicit grant for human Admin writes outside a project-admin membership.
     # An Admin role alone is not a write capability.
     ui_admin_write_scopes: str = ""
+    # MemoryHub Labs: experimental screens (Knowledge, Dreaming, saved queries,
+    # retrieval checks). Off by default; each Labs route answers 404 while off.
+    ui_labs: bool = False
 
     def human_access(self) -> tuple[set[str], set[str]]:
         """(admins, users) from the deployment's bootstrap lists."""

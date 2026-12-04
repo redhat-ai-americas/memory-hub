@@ -201,6 +201,11 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 - Projects & teams BFF endpoints: project settings, member roles, archive,
   confirmed delete, join and leave, campaign enrollment, teams and per-project
   stats limited to the caller's own writes (#720, #728).
+- Dashboard screens register per role (`src/routes/<role>/`) and the menu
+  follows the redesign's layout, so pages can be added in parallel. API
+  clients and types are split by domain. `MEMORYHUB_UI_LABS` turns on Labs
+  screens (off by default). Page mocks live in `e2e/<page>.fixtures.ts` and
+  are loaded by `mockBff` on their own, with `reply(status, body)` for errors.
 
 
 - BFF walker, dashboard views, memory inspector.

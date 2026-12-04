@@ -198,6 +198,7 @@ async def get_me(access: AccessDep, settings: SettingsDep, response: Response):
         source="local" if settings.ui_auth_mode == "local" else "oauth-proxy",
         role=principal.role,
         tenant_id=principal.tenant_id,
+        labs=settings.ui_labs,
         capabilities={
             "individual_activity": access.sees_individual_activity,
             "clients": _client_capabilities(access),

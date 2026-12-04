@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { api, AUTHORIZATION_CHANGED_EVENT } from '@/api/client';
 import type { Me, Role } from '@/types';
 import { buildHash, navigate } from '@/hooks/useHashRoute';
+import type { MenuSection } from '@/nav';
 import { Dropdown, Icon } from './ui';
 
 /* ------------------------------------------------------------------ */
@@ -79,7 +80,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Remount every screen on an authorization change to discard cached content.
-  const authorizationKey = JSON.stringify([me?.tenant_id, me?.username, me?.role, me?.access, me?.write, me?.capabilities]);
+  const authorizationKey = JSON.stringify([me?.tenant_id, me?.username, me?.role, me?.access, me?.write, me?.capabilities, me?.labs]);
 
   useEffect(() => {
     if (!me) return;
@@ -126,85 +127,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 };
 
-/* ------------------------------------------------------------------ */
-/* Navigation                                                          */
-/* ------------------------------------------------------------------ */
-
-export interface NavItem {
-  path: string;
-  label: string;
-  badge?: 'review';
-}
-type NavSection = { group?: string; items: NavItem[] };
-
-/**
- * The user's menu: the memories they may read, their projects, their agents
- * and personal curation rules (backend-admin-user-roles: role "user").
- */
-export const USER_NAV: NavSection[] = [
-  { items: [{ path: '/overview', label: 'Overview' }] },
-  {
-    group: 'My memory',
-    items: [
-      { path: '/memories', label: 'Memory browser' },
-      { path: '/search', label: 'Search playground' },
-      { path: '/entities', label: 'Entities' },
-    ],
-  },
-  { group: 'Work', items: [{ path: '/projects', label: 'Projects' }] },
-  {
-    group: 'Agents',
-    items: [
-      { path: '/identities', label: 'My agents & API keys' },
-      { path: '/curation', label: 'My curation rules' },
-    ],
-  },
-];
-
-/** Old user screens and where they live now (the hub path and its view). */
-export const USER_MOVED: Record<string, { path: string; view: string }> = {
-  '/clients': { path: '/identities', view: 'keys' },
-};
-
-/** The platform admin's menu (role "admin"): personal memories are excluded. */
-export const ADMIN_NAV: NavSection[] = [
-  { items: [{ path: '/overview', label: 'Tenant overview' }] },
-  {
-    group: 'People & access',
-    items: [
-      { path: '/identities', label: 'Agents & identities' },
-      { path: '/clients', label: 'OAuth clients & keys' },
-    ],
-  },
-  { group: 'Work', items: [{ path: '/projects', label: 'Projects' }] },
-  {
-    group: 'Governance',
-    items: [
-      { path: '/memories', label: 'Content moderation' },
-      { path: '/review', label: 'Contradictions', badge: 'review' },
-      { path: '/curation', label: 'Curation rules' },
-    ],
-  },
-];
-
-/** Every screen, for routing before /api/me answers. */
-export const NAV: NavSection[] = [...USER_NAV, ...ADMIN_NAV];
-
-/** Admin screens reachable by link only. */
-const ADMIN_LINK_ONLY = ['/search'];
-
-/** Where a moved screen lives for this role, if it moved. */
-export const movedFor = (role: Role, path: string) => (role === 'user' ? USER_MOVED[path] : undefined);
-
-export const canSee = (path: string, role: Role) =>
-  role === 'admin'
-    ? ADMIN_NAV.some((s) => s.items.some((i) => i.path === path)) || ADMIN_LINK_ONLY.includes(path)
-    : role === 'user'
-      ? USER_NAV.some((s) => s.items.some((i) => i.path === path)) || path in USER_MOVED
-      : true;
-
-export const navFor = (role: Role): NavSection[] => (role === 'admin' ? ADMIN_NAV : USER_NAV);
-
 export const ROLE_LABEL: Record<Role, string> = { admin: 'Platform admin', user: 'User', operator: 'Signing in' };
 
 const NAV_PREF = 'memoryhub.navOpen';
@@ -216,7 +138,11 @@ const readNavPref = () => {
   }
 };
 
-export const Shell: React.FC<{ activePath: string; children: React.ReactNode }> = ({ activePath, children }) => {
+/**
+ * Page chrome: masthead, the role's menu and the content column. The menu comes
+ * from `nav.ts` (`menuFor`), built from the screens registered for the role.
+ */
+export const Shell: React.FC<{ activePath: string; menu: MenuSection[]; children: React.ReactNode }> = ({ activePath, menu, children }) => {
   const { me, role, tenant, reviewCount } = useApp();
   const narrow = () => window.innerWidth < 960;
   const [open, setOpen] = useState<boolean>(() => (narrow() ? false : readNavPref()));
@@ -318,7 +244,7 @@ export const Shell: React.FC<{ activePath: string; children: React.ReactNode }> 
       </header>
       <div className={`shell ${open ? 'nav-open' : 'nav-closed'}`}>
         <nav className="nav" aria-label="Primary">
-          {navFor(role).map((section, i) => (
+          {menu.map((section, i) => (
             <React.Fragment key={section.group ?? i}>
               {section.group && <div className="ng">{section.group}</div>}
               {section.items.map((item) => (
