@@ -31,8 +31,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from memoryhub_core.exceptions import IdentityConflictError, IdentityForbiddenError
 from memoryhub_core.queries import identities as identity_queries
-from memoryhub_core.queries.human_identity import active_usernames
 from memoryhub_core.queries import identity_roles as role_queries
+from memoryhub_core.queries.human_identity import active_usernames
 from memoryhub_core.services import identities as identity_service
 from memoryhub_core.services import identity_roles as role_service
 from pydantic import BaseModel, ConfigDict, Field
