@@ -1,7 +1,7 @@
 """Store single-use SSO dashboard invitations.
 
-Revision ID: 035_dashboard_invites
-Revises: 034_human_identities
+Revision ID: 039_dashboard_invites
+Revises: 038_human_identities
 """
 
 import sqlalchemy as sa
@@ -9,8 +9,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision = "035_dashboard_invites"
-down_revision = "034_human_identities"
+revision = "039_dashboard_invites"
+down_revision = "038_human_identities"
 branch_labels = None
 depends_on = None
 
