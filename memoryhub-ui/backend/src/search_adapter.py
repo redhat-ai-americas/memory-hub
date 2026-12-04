@@ -27,6 +27,7 @@ from memoryhub_core.exceptions import (
 )
 from memoryhub_core.models.schemas import MemoryNodeRead
 from memoryhub_core.queries import search as search_queries
+from memoryhub_core.services import user_prefs
 from memoryhub_core.services.rerank import HttpRerankerService
 from memoryhub_core.services.search import (
     MAX_RESULTS,
@@ -178,6 +179,15 @@ def _snippet_options(body: SearchBody, options: SearchOptions) -> dict[str, Any]
 async def human_search(body: SearchBody, db: DbDep, access: AccessDep, embedding: SearchEmbeddingDep,
                        reranker: SearchRerankerDep):
     """Run the agent search pipeline with the person's grants; recheck every returned row."""
+    retrieval = (await user_prefs.tenant_policy(db, access.principal.tenant_id))["retrieval"]
+    defaults = {
+        "max_results": retrieval["max_results"],
+        "session_focus_weight": retrieval["session_focus_weight"],
+        "weight_threshold": retrieval["full_content_threshold"],
+        "max_response_tokens": retrieval["max_response_tokens"],
+    }
+    body = body.model_copy(update={key: value for key, value in defaults.items()
+                                   if key not in body.model_fields_set})
     if body.offset + body.max_results > MAX_RESULTS:
         raise HTTPException(status_code=422, detail=f"offset + max_results must not exceed {MAX_RESULTS}")
     access.forbid_person_filter(body.identity)
