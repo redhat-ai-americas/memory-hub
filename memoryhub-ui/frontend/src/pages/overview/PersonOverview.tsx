@@ -23,7 +23,7 @@ const GettingStarted: React.FC<{ memories: number; searches: number; used: numbe
   const toast = useToast();
   const { data, error, reload, setData } = useApi(() => preferencesApi.myPrefs(), []);
   if (error) return <section className="card"><ErrorState error={error} onRetry={reload} /></section>;
-  if (!data || data.prefs.onboarding.dismissed) return null;
+  if (!data || data.prefs.onboarding?.dismissed) return null;
   const steps = [
     { label: 'Write a memory', done: memories > 0, href: buildHash('/memories') },
     { label: 'Run a search', done: searches > 0, href: buildHash('/search') },
