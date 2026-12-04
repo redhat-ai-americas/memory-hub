@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from memoryhub_policy import CLIENT_POLICY_DEFAULTS
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
@@ -99,8 +100,7 @@ BUILTIN_TENANT = {
     },
     "quotas": {
         "tenant_memory_quota": None, "default_project_quota": None,
-        "connection_methods": "oauth_keys", "key_lifetime_days": 90,
-        "key_lifetime_max_days": 365, "revoke_stale_days": 30,
+        **CLIENT_POLICY_DEFAULTS, "revoke_stale_days": 30,
     },
 }
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
