@@ -270,7 +270,7 @@ def test_every_call_uses_the_explicit_context(oc, tmp_path):
 def test_missing_context_fails_before_any_oc_call(tmp_path, monkeypatch):
     monkeypatch.delenv("MEMORYHUB_CONTEXT", raising=False)
     done = subprocess.run([BASH, str(SCRIPT), "list"], capture_output=True, text=True,
-                          env={**os.environ, "PATH": str(tmp_path)}, timeout=10)
+                          env={**os.environ, "PATH": f"{tmp_path}:/bin"}, timeout=10)
     assert done.returncode != 0
     assert "--context or MEMORYHUB_CONTEXT is required" in done.stderr
 
