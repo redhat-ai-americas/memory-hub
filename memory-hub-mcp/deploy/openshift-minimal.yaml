@@ -32,6 +32,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: memory-hub-mcp-minimal
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"memory-hub-mcp-minimal:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"mcp-server\")].image"}]'
   labels:
     app.kubernetes.io/name: memory-hub-mcp-minimal
     app.kubernetes.io/part-of: memory-hub-mcp
