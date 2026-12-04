@@ -119,6 +119,13 @@ OpenShift; not published as a package.
 - Contradiction resolution now stages its required audit event in the same
   transaction as the mutation, preserves soft-deleted-memory compatibility,
   and emits the compatibility log only after commit (#738).
+- Project writes are refused for archived projects and viewer memberships.
+  `manage_project` creates projects and adds and removes members through the
+  same Core project governance as the dashboard: it accepts the owner, admin,
+  member and viewer roles, keeps the last owner and manager, refuses archived
+  projects and audits every change with `via: "mcp"` (#720, #728).
+- `read_memory` with `include_versions` returns each version's `weight`,
+  `actor_id` and `driver_id`, as the dashboard's memory page does (#713).
 - **Project membership authorization (#514)**: `list_memory` and `search_memory` verify membership in the resolved tenant before serving an explicit `project_id`, regardless of the project-isolation setting. For requests without an explicit project, when isolation is enabled and membership claims are empty, both tools use tenant-scoped database memberships for retrieval and authorization filters.
 
 - **Procedural graph content type, Phase 1 (#552)**: `write`/`list`/`search` accept `content_type="procedural"`; `relate` accepts `precedes`/`requires`/`alternative_to` edge types (`mentions` remains system-managed). `reconstruct` is unchanged and still scoped to `behavioral` only — procedural graphs are not returned by it. Retrieval/traversal support is #553, not this change.
@@ -134,6 +141,44 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 
 ### [Unreleased]
 
+- Requests (`models/requests.py`, `queries/requests.py`, `services/requests.py`,
+  migration `034_requests`): submit, withdraw and the locked decided
+  transition for promotion, shared-knowledge, project-access and restore
+  requests. Decisions require a non-empty reason. Every change is audited
+  in its own transaction (#719, #730).
+- Review queue (`queries/review_queue.py`, `services/review_queue.py`, migration
+  `037_review_queue`): reviewers see only requests they may decide
+  (`Access.can_decide_request`), take or hand back a request, and decide it
+  in one transaction that applies the change through its owning service.
+  Admins never see requests about personal memories (#667). Promotion and
+  memory creation accept `commit=False`. Approving project access adds the
+  membership through project governance, which rechecks the reviewer's live
+  project role, refuses archived projects and audits `project.member_added`;
+  people may ask for the admin, member or viewer role, never owner (#730).
+- Memory lifecycle (`services/lifecycle.py`): `restore_deleted` undoes exactly
+  one soft delete and `hard_delete` removes a memory's whole version and
+  descendant closure, both in the caller's transaction with tenant and
+  moderation checks and their own audit event. Review decisions on restore
+  and hard-delete requests now apply them; personal memories are never
+  changed through review (#667). The operator hard delete
+  (`services.admin.hard_delete_memory`) uses the same removal, so newer
+  versions and deeper descendants are no longer left behind (#712, #729).
+- Memory views (`services/memory_views.py`): one browser page, timeline and
+  memory page for the dashboard, with row visibility applied in SQL before
+  paging, counting and grouping, the same redaction for every row, and one
+  `capabilities` set per memory (write, delete, quarantine, unquarantine,
+  contradiction report, restore and hard-delete requests, promotion targets).
+  Open lifecycle requests are shown without who raised them (#667). An Admin
+  can open quarantined and deleted memories in moderated categories; the
+  author of a removed memory outside personal scope can open it, without its
+  content, to ask for it back. The "contradicted" facet now counts exactly
+  what its filter returns (#712, #713).
+- Memory moderation (`services/memory_moderation.py`): quarantine, release and
+  contradiction reports authorize every memory under lock and stage their
+  audit rows in the same transaction (#712, #713).
+- Version history entries (`MemoryVersionInfo`, used by MCP `read_memory` with
+  `include_versions` and by the dashboard) include each version's `weight`,
+  `actor_id` and `driver_id` (#713).
 - Centralized human memory, graph, entity, rule and identity queries and policies
   in Core for dashboard adapters and shared services (#738). Read-only deletion
   capabilities and mutation preflight use the same recursive closure.
@@ -142,6 +187,11 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 - Revision curation, deletion preflight/staging and batched project queries
   are shared by HTTP and MCP. Deleted descendants retain their original
   timestamps and are excluded from deletion counts (#738).
+- Projects have owner, project manager, contributor and viewer roles, a
+  memory quota, a declared memory policy and archive state. Archived projects
+  and viewer memberships are read-only on human and agent write paths. Teams
+  and campaign enrollment are managed through shared Core services that stage
+  their audit event in the mutation's transaction (#720, #728).
 
 - **Fixed (#553)**: `find_related` wrote each neighbor's stub to the opposite end of the edge, so `RelationshipRead.source_stub` and `target_stub` were inverted in the returned paths. Pre-existing; only observable once #553 began returning these edges through the API.
 - **Procedural retrieval (#553)**: `find_related` requires `tenant_id` and applies it in SQL on the start node, every edge, and every neighbor. Each result hop carries direction and role. `resolve_procedure_entry` uses `metadata_.procedure.entry_step_id` when it names a live in-tenant step, and otherwise the single step with no incoming `precedes` edge.
@@ -169,6 +219,25 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 ### [Unreleased]
 
+- Bulk moderation now supports audited weight versioning and reports per-item
+  delete or weight failures. Redacted memory details omit the source field (#729).
+- The memory source endpoint returns recorded document, conversation and
+  provenance references through Core memory visibility rules; unavailable
+  references remain empty (#713).
+- My requests endpoints: `GET/POST /api/me/requests`, `GET /api/me/requests/{id}`
+  and `POST /api/me/requests/{id}/withdraw` (users only).
+- Review queue endpoints: `GET /api/review`, `GET /api/review/{id}`,
+  `POST /api/review/{id}/assign`, `POST /api/review/{id}/decision` and
+  `POST /api/memory/{id}/hard-delete-request`. Approval and rejection require
+  a non-empty decision reason.
+- Memory browser and memory page endpoints read through Core memory views:
+  `GET /api/memories/browse` rows carry `lifecycle`, `pending_requests` and
+  the full `capabilities` set; new `GET /api/memories/timeline` (day, week or
+  month buckets over the browser's filters) and `GET /api/memory/{id}/versions`
+  (paged, with weight and writer per version); `GET /api/memory/{id}/context`
+  adds `entities`, `total_versions` and lifecycle fields and opens quarantined
+  and deleted memories for moderators. Quarantine, release and contradiction
+  reports use Core memory moderation (#712, #713).
 - Connected the redesigned dashboard to verified User/Admin capabilities,
   preserving personal-data and individual-activity privacy (#710, #738).
 - Fixed stale entity merge previews, complete filter reset and whole-chain
@@ -181,6 +250,9 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
   current versions (#738).
 - Deployment helpers use an explicit OpenShift context (default `mcp-rhoai`)
   and verify Route TLS with the ingress CA or `MEMORYHUB_ROUTE_CA_FILE` (#738).
+- Projects & teams BFF endpoints: project settings, member roles, archive,
+  confirmed delete, join and leave, campaign enrollment, teams and per-project
+  stats limited to the caller's own writes (#720, #728).
 - Dashboard screens register per role (`src/routes/<role>/`) and the menu
   follows the redesign's layout, so pages can be added in parallel. API
   clients and types are split by domain. `MEMORYHUB_UI_LABS` turns on Labs
