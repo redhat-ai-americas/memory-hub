@@ -14,11 +14,10 @@ from contextlib import contextmanager
 
 import pytest
 from memoryhub_local.models.dialect import JsonEncodedList, JsonEncodedVector, PortableUUID
-from sqlalchemy import DefaultClause, Integer, JSON, Text, text
+from sqlalchemy import JSON, DefaultClause, Integer, Text, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from memoryhub_core.models.audit import AuditLog
-
 from memoryhub_core.models.base import Base
 from memoryhub_core.models.campaign import (  # noqa: F401
     Campaign,
