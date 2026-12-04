@@ -105,10 +105,8 @@ export function createPreferencesMock(role: Role, { saved = false, seenMinutesAg
   let isSaved = saved;
   const history: Record<string, unknown>[] = [];
   let seenAt: string | null = minutesAgo(seenMinutesAgo);
-  let sharingEnabled = false;
-  const invitations: { id: string; memory_id: string; memory_stub: string; recipient: string; created_at: string }[] = [];
   /** Every accepted PATCH body and every `until` sent to mark read, for specs to assert. */
-  const log: { patches: unknown[]; reads: (string | null)[]; invitations: string[] } = { patches: [], reads: [], invitations: [] };
+  const log: { patches: unknown[]; reads: (string | null)[] } = { patches: [], reads: [] };
 
   const view = () => ({ schema: SCHEMA, revision, updated_at: updatedAt, ...prefs.behavior });
   const body = () => ({
@@ -172,35 +170,10 @@ export function createPreferencesMock(role: Role, { saved = false, seenMinutesAg
       ['GET', /^\/api\/me\/export$/],
       ['GET', /^\/api\/notifications$/],
       ['POST', /^\/api\/notifications\/read$/],
-      ['GET', /^\/api\/me\/promotion-sharing$/],
-      ['PATCH', /^\/api\/me\/promotion-sharing$/],
-      ['POST', /^\/api\/me\/promotion-invitations$/],
-      ['DELETE', /^\/api\/me\/promotion-invitations\/[^/]+$/],
     ],
     respond: (r, method, path, _url, raw) => {
       if (path.startsWith('/api/me/') && r !== 'user') return reply(403, { detail: 'Preferences belong to people who use agents; platform admins have none' });
       if (path === '/api/me/prefs') return method === 'GET' ? body() : save((raw ?? {}) as Record<string, unknown>);
-      if (path === '/api/me/promotion-sharing') {
-        if (method === 'PATCH') sharingEnabled = Boolean((raw as { enabled?: boolean })?.enabled);
-        return method === 'GET' ? { enabled: sharingEnabled, invitations } : { enabled: sharingEnabled };
-      }
-      if (path === '/api/me/promotion-invitations' && method === 'POST') {
-        const input = raw as { memory_id: string; recipient: string };
-        if (!sharingEnabled) return reply(403, { detail: 'Enable personal promotion invitations first' });
-        const invitation = { id: `invite-${invitations.length + 1}`, memory_id: input.memory_id,
-          memory_stub: 'My personal memory', recipient: input.recipient, created_at: minutesAgo(0) };
-        invitations.push(invitation);
-        log.invitations.push(`invite ${input.memory_id} ${input.recipient}`);
-        return reply(201, invitation);
-      }
-      if (path.startsWith('/api/me/promotion-invitations/') && method === 'DELETE') {
-        const id = path.split('/').at(-1);
-        const index = invitations.findIndex(invitation => invitation.id === id);
-        if (index < 0) return reply(404, { detail: 'Invitation not found' });
-        invitations.splice(index, 1);
-        log.invitations.push(`revoke ${id}`);
-        return { revoked: true };
-      }
       if (path === '/api/me/export') return { note: 'JSONL in the real BFF' };
       if (path === '/api/notifications') return feed();
       const until = ((raw ?? {}) as { until?: string }).until ?? null;
