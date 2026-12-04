@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Build the MemoryHub auth image without changing the Deployment.
+# Build the MemoryHub auth image and verify its final status.
 set -euo pipefail
 
 PROJECT="${1:-memoryhub-auth}"
 CONTEXT="${MEMORYHUB_CONTEXT:-mcp-rhoai}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../scripts/verified-openshift-build.sh"
 
 if ! oc whoami --context "$CONTEXT" &>/dev/null; then
     echo "Error: Not logged in to OpenShift."
@@ -22,6 +23,8 @@ cp "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR/requirements.txt" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/conftest.py" "$BUILD_DIR/" 2>/dev/null || true
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' \
     --exclude='.mypy_cache' "$SCRIPT_DIR/src/" "$BUILD_DIR/src/"
+rsync -a --exclude='__pycache__' --exclude='*.pyc' \
+    "$SCRIPT_DIR/../src/memoryhub_policy/" "$BUILD_DIR/memoryhub_policy/"
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' \
     "$SCRIPT_DIR/alembic" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/alembic.ini" "$BUILD_DIR/"
@@ -32,6 +35,4 @@ if [ "$FIXED_COUNT" -gt 0 ]; then
 fi
 
 echo "Starting OpenShift auth build..."
-oc start-build --context "$CONTEXT" auth-server \
-    --from-dir="$BUILD_DIR" --follow -n "$PROJECT"
-echo "Auth image build complete; no deployment was changed."
+start_verified_build "$CONTEXT" "$PROJECT" auth-server "$BUILD_DIR"
