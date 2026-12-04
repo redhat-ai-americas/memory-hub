@@ -1,7 +1,7 @@
 """Knowledge documents, context packs and personal Dreaming runs.
 
-Revision ID: 036_knowledge_dreaming
-Revises: 035_user_preferences
+Revision ID: 041_knowledge_dreaming
+Revises: 040_user_preferences
 """
 
 import sqlalchemy as sa
@@ -9,8 +9,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision = "036_knowledge_dreaming"
-down_revision = "035_user_preferences"
+revision = "041_knowledge_dreaming"
+down_revision = "040_user_preferences"
 branch_labels = None
 depends_on = None
 
