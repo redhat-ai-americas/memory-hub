@@ -277,7 +277,10 @@ async def _retrieve(session, embedding_service, options, backend, common, outcom
                     query_embedding, session, owner_id=options.owner_id, tenant_id=grants.tenant_id,
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.exception(
+                    "Owner pattern detection failed for tenant %s and owner %s",
+                    grants.tenant_id, options.owner_id,
+                )
 
 
 async def human_search_grants(db: AsyncSession, access: Access, project: str | None = None) -> SearchGrants:
