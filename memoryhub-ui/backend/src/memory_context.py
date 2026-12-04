@@ -11,6 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.services import memory_views
+from memoryhub_core.services.audit import record_event
 from memoryhub_core.services.exceptions import MemoryNotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,9 +25,16 @@ DbDep = Annotated[AsyncSession, Depends(get_db)]
 @router.get("/api/memory/{memory_id}/context")
 async def memory_context(memory_id: uuid.UUID, db: DbDep, access: AccessDep):
     try:
-        return await memory_views.memory_detail(db, access, memory_id)
+        detail = await memory_views.memory_detail(db, access, memory_id)
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail="Memory not found") from None
+    memory = detail["memory"]
+    await record_event(db, event_type="memory.read", actor_id=access.principal.username,
+                       driver_id=access.principal.username, scope=memory["scope"],
+                       owner_id=memory["owner_id"], memory_id=memory_id, decision="allowed",
+                       tenant_id=access.principal.tenant_id, metadata={"origin": "dashboard"})
+    await db.commit()
+    return detail
 
 
 @router.get("/api/memory/{memory_id}/versions")
