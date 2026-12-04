@@ -139,6 +139,20 @@ async def _corpus(sp):
     }
 
 
+async def test_search_uses_tenant_defaults_unless_request_overrides_them(sp, monkeypatch):
+    await _corpus(sp)
+    original = search_adapter.user_prefs.tenant_policy
+
+    async def custom_policy(*args):
+        policy = await original(*args)
+        policy["retrieval"]["max_results"] = 1
+        return policy
+
+    monkeypatch.setattr(search_adapter.user_prefs, "tenant_policy", custom_policy)
+    assert len(ids(await sp["search"](query="lighthouse"))) == 1
+    assert len(ids(await sp["search"](query="lighthouse", max_results=10))) > 1
+
+
 async def test_results_and_counts_follow_human_visibility(sp):
     c = await _corpus(sp)
     payload = await sp["search"](query="lighthouse", max_results=50)

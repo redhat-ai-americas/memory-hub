@@ -67,7 +67,6 @@ from memoryhub_core.services.project import (
     get_projects_for_user_in_tenant,
 )
 from memoryhub_core.services.role import get_roles_for_user
-from memoryhub_core.services.user_prefs import BUILTIN_TENANT, tenant_policy, validate_tenant
 from memoryhub_core.services.search import (
     DOMAIN_BOOST_CAP,
     DOMAIN_BOOST_PER_MATCH,
@@ -80,6 +79,7 @@ from memoryhub_core.services.search import (
     split_branches,
     to_stub,
 )
+from memoryhub_core.services.user_prefs import BUILTIN_TENANT, tenant_policy, validate_tenant
 from memoryhub_core.services.valkey_client import (
     ValkeyUnavailableError,
     get_valkey_client,
