@@ -190,7 +190,6 @@ export interface MemorySource {
   linked: boolean;
   redacted?: boolean;
   document_deleted?: boolean;
-  document_id?: string | null;
   source: string;
   upstream_trust_level: string;
   actor_id: string | null;
