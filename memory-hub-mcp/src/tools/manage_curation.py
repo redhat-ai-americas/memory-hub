@@ -12,6 +12,7 @@ from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 from sqlalchemy import and_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.app import mcp
 from src.core.authz import (
     AuthenticationError,
@@ -55,6 +56,7 @@ from memoryhub_core.services.memory import (
 )
 from memoryhub_core.services.project import get_projects_for_user
 from memoryhub_core.services.role import get_roles_for_user
+from memoryhub_core.services.user_prefs import tenant_policy
 
 logger = logging.getLogger(__name__)
 
@@ -388,26 +390,30 @@ async def _handle_report_contradiction(
             session=session,
         )
 
-        revision_triggered = contradiction_count >= CONTRADICTION_THRESHOLD
+        if isinstance(session, AsyncSession):
+            threshold = (await tenant_policy(session, tenant))["governance"]["contradiction_threshold"]
+        else:
+            threshold = CONTRADICTION_THRESHOLD
+        revision_triggered = contradiction_count >= threshold
 
         if revision_triggered:
             message = (
                 f"Contradiction recorded ({contradiction_count} of "
-                f"{CONTRADICTION_THRESHOLD} threshold). A revision prompt "
+                f"{threshold} threshold). A revision prompt "
                 "will be triggered — the user will be asked to review this memory."
             )
         else:
             message = (
                 f"Contradiction recorded ({contradiction_count} of "
-                f"{CONTRADICTION_THRESHOLD} threshold). "
-                f"{CONTRADICTION_THRESHOLD - contradiction_count} more "
+                f"{threshold} threshold). "
+                f"{threshold - contradiction_count} more "
                 "before a revision prompt is triggered."
             )
 
         return {
             "memory_id": memory_id,
             "contradiction_count": contradiction_count,
-            "threshold": CONTRADICTION_THRESHOLD,
+            "threshold": threshold,
             "revision_triggered": revision_triggered,
             "message": message,
         }

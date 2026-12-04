@@ -1,5 +1,34 @@
 import type { Scope } from './session';
 
+/**
+ * Audit types shared by My activity (#718) and Audit & forensics (#732).
+ * The event catalogue is the one in memoryhub_core.models.audit_events (#758),
+ * served by `GET /api/audit/event-types`.
+ */
+export interface AuditEventType {
+  name: string;
+  domain: string;
+  domain_label: string;
+  label: string;
+  /** Whose activity the event is: the memory owner, the actor, the requester… */
+  owner: string;
+}
+
+export interface AuditCatalogue {
+  items: AuditEventType[];
+}
+
+export type AuditDecision = 'allowed' | 'denied';
+
+/** `GET /api/audit`: the viewer's own activity (users only). */
+export interface MyActivityParams {
+  days?: number;
+  event_type?: string[];
+  decision?: AuditDecision;
+  page?: number;
+  per_page?: number;
+}
+
 export interface AuditEvent {
   id: number | string;
   timestamp: string;
@@ -9,7 +38,8 @@ export interface AuditEvent {
   driver_id: string | null;
   actor_type: string | null;
   scope: string;
-  owner_id: string;
+  /** Null where the viewer may not learn who owns it (a person, for an Admin). */
+  owner_id: string | null;
   memory_id: string | null;
   memory_stub: string | null;
   memory_version: number | null;
@@ -66,6 +96,9 @@ export interface AuditResponse {
   event_types: string[];
   operations: Record<string, string>;
   denied_total: number;
+  /** Aggregated in Core over the entire filtered selection, before paging. */
+  by_actor?: { actor_id: string; count: number; last: string }[];
+  other_actor_events?: number;
   /** Denied tab only: user actions vs. permission checks the dashboard made while loading pages. */
   origin_counts?: { user_action: number; dashboard_check: number } | null;
   /** #667: operations on user memories an admin may not see (super-users see all). */
