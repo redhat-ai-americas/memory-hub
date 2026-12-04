@@ -202,7 +202,7 @@ async def unlink_team(name: str, team_id: uuid.UUID, db: DbDep, access: AccessDe
 
 
 @router.get("/api/project-roles")
-async def project_roles():
+async def project_roles(access: AccessDep):
     """Role names exactly as the backend stores and enforces them."""
     return {"items": [{"role": role, "label": PROJECT_ROLE_LABELS[role]} for role in PROJECT_ROLES]}
 
