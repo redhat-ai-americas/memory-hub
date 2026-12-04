@@ -8,8 +8,8 @@ account with the same username is detected at refresh. Existing tokens
 start their own family; existing person tokens have no uid and therefore
 end at their next refresh (one new sign-in).
 
-Revision ID: 005
-Revises: 004
+Revision ID: 006_refresh_token_families
+Revises: 005_add_refresh_token_origin
 Create Date: 2026-11-25
 """
 from collections.abc import Sequence
@@ -18,8 +18,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "005"
-down_revision: str | None = "004"
+revision: str = "006_refresh_token_families"
+down_revision: str | None = "005_add_refresh_token_origin"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
