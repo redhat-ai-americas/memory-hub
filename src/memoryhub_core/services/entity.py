@@ -19,6 +19,7 @@ from memoryhub_core.models.schemas import MemoryNodeRead, RelationshipCreate, Re
 from memoryhub_core.models.utils import generate_stub
 from memoryhub_core.queries.entities import mention_statement
 from memoryhub_core.services.embeddings import EmbeddingService
+from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import node_to_read
 
@@ -647,6 +648,18 @@ async def rename_entity(
         if embedding:
             node.embedding = embedding
 
+    changed_fields = [
+        field for field, changed in (
+            ("name", name_changed), ("entity_type", entity_type != old_type),
+            ("aliases", aliases_changed),
+        ) if changed
+    ]
+    stage_event(
+        session, actor_id=owner_id, tenant_id=tenant_id,
+        event_type="entity.renamed" if name_changed else "entity.updated",
+        scope="entity", owner_id=node.owner_id, memory_id=node.id,
+        metadata={"fields": changed_fields},
+    )
     await session.commit()
     await session.refresh(node)
 
