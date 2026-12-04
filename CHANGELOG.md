@@ -212,7 +212,7 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
   one definition of "used", usage summaries, a person's reads and activity.
   `Access.can_view_access_log` limits the log to authors and project admins.
 - Per-person preferences and tenant defaults (`models/user_prefs.py`,
-  `services/user_prefs.py`, migration `035_user_preferences`): write
+  `services/user_prefs.py`, migration `040_user_preferences`): write
   defaults, never-store choices, a versioned memory-behavior profile, the
   Dreaming opt-out and onboarding state, read by the dashboard, MCP and
   Dreaming through one function. Changes are audited
