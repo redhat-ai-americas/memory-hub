@@ -15,8 +15,7 @@ from memoryhub_core.queries import curation as rule_queries
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
-from memoryhub_core.services import memory_views
-from memoryhub_core.services import user_prefs
+from memoryhub_core.services import memory_views, user_prefs
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
