@@ -31,7 +31,7 @@ async def test_admin_sees_direct_grants_without_person_activity(monkeypatch):
     settings = Settings(ui_role_source="openshift-rbac", ui_rbac_namespace="ui")
     configure("admin", settings)
     monkeypatch.setattr(adapter, "tenant_profiles", AsyncMock(return_value=[
-        SimpleNamespace(id="id-1", username="alice", disabled_at=None),
+        SimpleNamespace(id="id-1", username="alice", display_name=None, disabled_at=None),
     ]))
     kube = AsyncMock()
     kube.role_bindings.return_value = [{
@@ -45,7 +45,7 @@ async def test_admin_sees_direct_grants_without_person_activity(monkeypatch):
     assert response.status_code == 200
     assert response.json()["items"] == [{
         "id": "id-1", "username": "alice", "role": "user", "status": "active",
-        "role_source": "direct", "last_sign_in": None,
+        "role_source": "direct", "display_name": None, "last_sign_in": None,
     }]
     kube.role_bindings.assert_awaited_once_with("ui")
 
