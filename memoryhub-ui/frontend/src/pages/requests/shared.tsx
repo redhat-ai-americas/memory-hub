@@ -169,14 +169,12 @@ export const NewRequestModal: React.FC<{
   onOpenExisting?: (id: string) => void;
   initialKind?: MyRequestKind;
   initialMemory?: PickedMemory | null;
-  invited?: boolean;
 }> = ({
   onClose,
   onCreated,
   onOpenExisting,
   initialKind = "promotion",
   initialMemory = null,
-  invited = false,
 }) => {
   const toast = useToast();
   const [kind, setKind] = useState<MyRequestKind>(initialKind);
@@ -185,7 +183,7 @@ export const NewRequestModal: React.FC<{
     initialKind === "restore" && initialMemory ? initialMemory.id : "",
   );
   const [target, setTarget] = useState<"organizational" | "project">(
-    invited ? "project" : "organizational",
+    "organizational",
   );
   const [targetProject, setTargetProject] = useState("");
   const [project, setProject] = useState("");
@@ -280,7 +278,6 @@ export const NewRequestModal: React.FC<{
             className="in"
             value={kind}
             onChange={(e) => setKind(e.target.value as MyRequestKind)}
-            disabled={invited}
           >
             <option value="promotion">Promote a memory to a wider scope</option>
             <option value="shared_knowledge">
@@ -301,13 +298,13 @@ export const NewRequestModal: React.FC<{
                 <span className="ellipsis" style={{ maxWidth: 320 }}>
                   {memory.stub}
                 </span>
-                {!invited && <button
+                <button
                   type="button"
                   aria-label="Choose another memory"
                   onClick={() => setMemory(null)}
                 >
                   ✕
-                </button>}
+                </button>
               </div>
             </div>
           ) : (
@@ -348,7 +345,6 @@ export const NewRequestModal: React.FC<{
               id="nr-target"
               className="in"
               value={target}
-              disabled={invited}
               onChange={(e) =>
                 setTarget(e.target.value as "organizational" | "project")
               }
@@ -436,8 +432,8 @@ export const NewRequestModal: React.FC<{
           />
         </div>
         <p className="hint" style={{ margin: 0 }}>
-          A Platform Admin decides. For invited personal memories, the reviewer
-          sees only a blinded request; the private source stays with its owner.
+          A Platform Admin decides. For a personal memory the reviewer sees
+          only the request details; its content stays private.
         </p>
         {duplicate && (
           <div className="alert" role="alert">

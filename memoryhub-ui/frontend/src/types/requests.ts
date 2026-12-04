@@ -123,13 +123,3 @@ export interface DuplicateRequestDetail {
   message: string;
   request_id: string | null;
 }
-
-/** A private source shared with this person for one project publication proposal. */
-export interface ReceivedPromotionInvitation {
-  id: string;
-  memory_id: string;
-  stub: string;
-  content: string;
-  owner: string;
-  created_at: string;
-}

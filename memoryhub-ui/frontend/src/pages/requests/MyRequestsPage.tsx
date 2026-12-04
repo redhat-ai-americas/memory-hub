@@ -15,7 +15,6 @@ import type {
   MyRequest,
   MyRequestKind,
   MyRequestsResponse,
-  ReceivedPromotionInvitation,
   RequestState,
 } from "@/types/requests";
 import { fmtMonthDay } from "@/utils/format";
@@ -64,10 +63,6 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
     () => (openId ? requestsApi.myRequest(openId) : Promise.resolve(null)),
     [openId],
   );
-  const invitations = useApi<{ items: ReceivedPromotionInvitation[] }>(
-    () => requestsApi.receivedPromotionInvitations(), [], 60000,
-  );
-  const [selectedInvitation, setSelectedInvitation] = useState<ReceivedPromotionInvitation | null>(null);
   const [creating, setCreating] = useState(route.params.get("new") === "1");
   const [withdrawing, setWithdrawing] = useState<MyRequest | null>(null);
 
@@ -152,14 +147,6 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             metadata for personal memories. Their content stays private.
           </div>
         </div>
-        {invitations.data && invitations.data.items.length > 0 && <section className="card" aria-label="Invitations to propose publication">
-          <div className="ch"><h2 data-h="3">Invitations to propose publication</h2></div>
-          <p className="sm muted">An owner invited you to propose publishing one personal memory to a project you belong to. A Platform Admin decides.</p>
-          {invitations.data.items.map(invitation => <div className="row" key={invitation.id}>
-            <span className="sm"><b>{invitation.stub}</b> · from {invitation.owner}</span>
-            <button type="button" className="btn bs" onClick={() => setSelectedInvitation(invitation)}>Propose to a project</button>
-          </div>)}
-        </section>}
         {/* The design has no type filter; ?kind= from links still narrows the list. */}
 
         {error && !data ? (
@@ -265,10 +252,6 @@ const MyRequestsPage: React.FC<{ route: HashRoute }> = ({ route }) => {
           }}
         />
       )}
-      {selectedInvitation && <NewRequestModal key={selectedInvitation.id} invited initialKind="promotion"
-        initialMemory={{ id: selectedInvitation.memory_id, stub: selectedInvitation.stub, scope: 'user' }}
-        onClose={() => setSelectedInvitation(null)} onCreated={changed}
-        onOpenExisting={id => { setSelectedInvitation(null); setParams({ id, tab: undefined }); }} />}
       {openId && detail.data && !withdrawing && (
         <RequestDetail
           r={detail.data}

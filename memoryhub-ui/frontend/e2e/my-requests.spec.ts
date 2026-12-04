@@ -23,26 +23,6 @@ const withJoinableProject = (key: string, payload: unknown) => {
   return { ...body, items: [...body.items, { ...body.items[0], name: 'nova-p', my_role: null, invite_only: false }] };
 };
 
-test('a named recipient proposes an invited personal memory to a project for Admin review', async ({ page }) => {
-  const requests = requestsFixture('user', true);
-  const bff = await mockBff(page, 'user', undefined, [requests]);
-  const errors = watch(page);
-  await page.goto('/#/review');
-  const invitation = page.getByRole('region', { name: 'Invitations to propose publication' });
-  await expect(invitation).toContainText('Path planner budget is 40 ms');
-  await invitation.getByRole('button', { name: 'Propose to a project' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('What do you need?')).toHaveValue('promotion');
-  await expect(dialog.getByLabel('What do you need?')).toBeDisabled();
-  await expect(dialog.getByLabel('Target scope')).toHaveValue('project');
-  await expect(dialog.getByLabel('Target scope')).toBeDisabled();
-  await dialog.getByLabel('Project', { exact: true }).selectOption('atlas-planner');
-  await dialog.getByRole('button', { name: 'Submit request' }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(requests.log).toContain('submit promotion project atlas-planner');
-  expectClean(bff, errors);
-});
-
 test('lists open, decided and withdrawn requests, filtered by state on the server and by type', async ({ page }) => {
   const bff = await mockBff(page, 'user');
   const errors = watch(page);
