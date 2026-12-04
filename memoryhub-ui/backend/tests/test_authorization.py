@@ -216,7 +216,7 @@ async def test_agent_only_project_grant_cannot_use_existing_human_memory_routes(
 async def test_grants_are_loaded_from_tenant_bound_owner_and_membership_rows():
     db = AsyncMock()
     db.execute = AsyncMock(side_effect=[
-        result(items=["agent-a"]), result(items=[("project-a", "admin", "alice")]),
+        result(items=["agent-a"]), result(items=[("project-a", "admin", "alice", None)]),
         result(items=[("reviewer", "alice")]),
         result(items=[(uuid.UUID(int=1), "project-a")]),
     ])

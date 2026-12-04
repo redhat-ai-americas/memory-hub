@@ -15,15 +15,13 @@ from memoryhub_core.queries import curation as rule_queries
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
+from memoryhub_core.services import memory_views
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
     ContradictionNotFoundError,
     ContradictionSelfReviewError,
     MemoryNotFoundError,
-)
-from memoryhub_core.services.memory import (
-    get_memory_history as get_memory_history_service,
 )
 from memoryhub_core.services.memory import (
     review_contradiction,
@@ -453,64 +451,28 @@ async def get_memory(memory_id: str, db: DbDep, settings: SettingsDep, access: A
 async def get_memory_history(memory_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     """Return the full version chain for a memory, newest first.
 
-    Delegates to ``memoryhub.services.memory.get_memory_history`` so the
-    walker is bidirectional and a middle-version ID still returns the
-    entire chain. Previously this endpoint hand-rolled a backward-only
-    walker that was a parallel copy of the bug fixed in #49 at the
-    service layer. See #63.
-
-    Phase 6 (#46): forwards ``settings.ui_tenant_id`` to the service so
-    cross-tenant history lookups raise ``MemoryNotFoundError`` (which the
-    BFF translates to a 404), matching the service-layer semantics and
-    avoiding existence leaks across tenants.
+    The chain comes from the same walker as MCP (``services.memory.get_memory_history``),
+    so any version ID returns the whole chain (#63). Core
+    ``services.memory_views.memory_versions`` applies the human policy to
+    every version; a memory outside the tenant or the policy is a 404.
     """
     try:
         parsed_id = uuid.UUID(memory_id)
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Invalid UUID: {memory_id!r}") from None
 
-    seed = await memory_queries.get_memory_row(
-        db, parsed_id, access.principal.tenant_id, live=True, access=access,
-    )
-    if seed is None:
-        raise HTTPException(status_code=404, detail=f"Memory {memory_id!r} not found")
-    access.require_read(seed)
-
     try:
-        # Large max_versions preserves the BFF's unpaginated contract.
-        # Version chains are realistically 10s of entries; pagination at
-        # the BFF layer is future work and not part of the #63 walker fix.
-        result = await get_memory_history_service(
-            memory_id=parsed_id,
-            session=db,
-            tenant_id=settings.ui_tenant_id,
-            max_versions=10_000,
-        )
+        # Core reauthorizes every version with the memory's own rule, so an
+        # ownership or scope change along the chain never exposes an older row.
+        result = await memory_views.memory_versions(db, access, parsed_id, limit=10_000)
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail=f"Memory {memory_id!r} not found") from None
-
-    # Core's public history entries intentionally omit owner/scope fields.
-    # Re-read the underlying rows with the human policy before returning any
-    # version content; checking only the seed would expose changed ownership.
-    versions = result["versions"]
-    visible_rows = {}
-    if versions:
-        version_rows = await memory_queries.memory_rows(
-            db, [version.id for version in versions], access.principal.tenant_id, access=access,
-        )
-        visible_rows = {row.id: row for row in version_rows
-                        if row.deleted_at is None and access.can_read(row)}
-
     return [
         VersionEntry(
-            id=str(v.id),
-            version=v.version,
-            is_current=v.is_current,
-            stub="Content hidden" if access.hides_content(visible_rows[v.id]) else v.stub,
-            content="" if access.hides_content(visible_rows[v.id]) else v.content,
-            created_at=v.created_at,
+            id=v["id"], version=v["version"], is_current=v["is_current"], stub=v["stub"],
+            content=v["content"], created_at=v["created_at"],
         )
-        for v in versions if v.id in visible_rows
+        for v in result["versions"]
     ]
 
 
