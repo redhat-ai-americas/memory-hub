@@ -668,7 +668,7 @@ async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
     def reference(value: object) -> str | None:
         return value if isinstance(value, str) and value else None
 
-    return {
+    provenance = {
         "source": memory["source"],
         "upstream_trust_level": memory["upstream_trust_level"],
         "actor_id": memory["actor_id"],
@@ -682,3 +682,10 @@ async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
             if branch["branch_type"] == "provenance" and not branch["redacted"]
         ],
     }
+    from memoryhub_core.services import knowledge_documents
+
+    try:
+        document_source = await knowledge_documents.memory_source(db, access, memory_id)
+    except LookupError:
+        document_source = {"linked": False}
+    return {**provenance, **document_source}
