@@ -28,8 +28,7 @@ from memoryhub_core.exceptions import (
 from memoryhub_core.models.schemas import MemoryNodeRead
 from memoryhub_core.queries import retrieval_ops as retrieval_queries
 from memoryhub_core.queries import search as search_queries
-from memoryhub_core.services import user_prefs
-from memoryhub_core.services import retrieval_ops
+from memoryhub_core.services import retrieval_ops, user_prefs
 from memoryhub_core.services.rerank import HttpRerankerService
 from memoryhub_core.services.search import (
     MAX_RESULTS,
