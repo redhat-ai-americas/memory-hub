@@ -5,8 +5,8 @@ still use MemoryHub (docs/auth/human-role-resolution.md). Existing rows are
 backfilled: client_credentials tokens always have subject == client_id, so
 any other subject is a person who signed in through the broker.
 
-Revision ID: 004
-Revises: 003
+Revision ID: 005_add_refresh_token_origin
+Revises: 004_key_audit_events
 Create Date: 2026-11-25
 """
 from collections.abc import Sequence
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "004"
-down_revision: str | None = "003"
+revision: str = "005_add_refresh_token_origin"
+down_revision: str | None = "004_key_audit_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

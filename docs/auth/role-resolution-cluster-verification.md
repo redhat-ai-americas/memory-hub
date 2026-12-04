@@ -92,7 +92,7 @@ WHERE c.identity_type <> 'service' AND c.active AND o.client_id IS NULL;
 | # | Step | Expected | Result |
 |---|---|---|---|
 | D1 | `MEMORYHUB_REQUIRE_PG=1` BFF suite against PostgreSQL with pgvector (privacy, ownership) | passes, nothing skipped | |
-| D2 | Core `alembic upgrade head` (`034_requests` → `034_human_identities`) and auth `alembic upgrade head` (003 → 004 → 005) on a copy of the production database | succeed; existing refresh tokens get a family; person tokens end at next refresh | |
+| D2 | Core `alembic upgrade head` (`034_requests` → `034_human_identities`) and auth `alembic upgrade head` (`003` → `004_key_audit_events` → `005_add_refresh_token_origin` → `006_refresh_token_families`) on a copy of the production database | succeed; existing refresh tokens get a family; person tokens end at next refresh | |
 | D3 | Golden tests (preserve-data and full fresh) | pass | |
 | D4 | Rollback: `export-lists`, then `MEMORYHUB_UI_ROLE_SOURCE=lists scripts/deploy-full.sh` | proxy without access check, BFF on lists, auth `AUTH_ENTITLEMENT_MODE=off`; Admins and Users from the snapshot can sign in | |
 | D5 | Forward again with `openshift-rbac` | bindings unchanged, no re-bootstrap | |
