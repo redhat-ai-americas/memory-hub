@@ -19,6 +19,12 @@ WRITERS = [REPO / "src" / "memoryhub_core", REPO / "memory-hub-mcp" / "src", REP
 EVENT_NAME = re.compile(rf"^({'|'.join(audit_events.DOMAIN_LABELS)})\.[a-z_]+$")
 # Built as f"admin.{action}" from the dashboard's bulk moderation actions.
 DYNAMIC = {"admin.quarantine", "admin.restore"}
+# Validation paths are settings fields, not audit event names.
+POLICY_FIELDS = {
+    "retrieval.max_results", "retrieval.max_response_tokens", "retrieval.session_focus_weight",
+    "retrieval.full_content_threshold", "retrieval.rerank",
+    "retrieval.cache_optimized_ordering", "retrieval.realtime_push",
+}
 
 
 def _written_names() -> dict[str, list[str]]:
@@ -34,7 +40,7 @@ def _written_names() -> dict[str, list[str]]:
 
 
 def test_every_written_event_type_is_in_the_catalogue():
-    unknown = {name: where for name, where in _written_names().items() if name not in EVENT_TYPES}
+    unknown = {name: where for name, where in _written_names().items() if name not in EVENT_TYPES and name not in POLICY_FIELDS}
     assert unknown == {}, f"Add these event types to memoryhub_core/models/audit_events.py: {unknown}"
 
 
