@@ -117,7 +117,7 @@ test('asks to join a project as a viewer and asks for a deleted memory back', as
   await page.getByRole('button', { name: 'New request' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('What do you need?').selectOption('project_access');
-  await expect(dialog.getByLabel('Project', { exact: true }).locator('option')).toHaveText(['Choose a project', 'nova-p']);
+  await expect(dialog.getByLabel('Project', { exact: true }).locator('option')).toHaveText(['Choose a project', 'lantern', 'nova-p']);
   await dialog.getByLabel('Project', { exact: true }).selectOption('nova-p');
   await dialog.getByLabel('Role you ask for').selectOption('viewer');
   const access = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/me/requests'));
@@ -149,7 +149,7 @@ test('a project access link opens the shared request form with its kind selected
   await page.goto('/#/review?kind=project_access&new=1');
   const dialog = page.getByRole('dialog', { name: 'New request' });
   await expect(dialog.getByLabel('What do you need?')).toHaveValue('project_access');
-  await expect(dialog.getByLabel('Project', { exact: true }).locator('option')).toHaveText(['Choose a project', 'nova-p']);
+  await expect(dialog.getByLabel('Project', { exact: true }).locator('option')).toHaveText(['Choose a project', 'lantern', 'nova-p']);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page).not.toHaveURL(/new=1/);
