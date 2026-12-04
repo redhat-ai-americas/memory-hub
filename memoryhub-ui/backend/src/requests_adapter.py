@@ -31,14 +31,7 @@ from memoryhub_core.exceptions import (
 )
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import ReviewRequest
-from memoryhub_core.queries import personal_sharing as sharing_queries
 from memoryhub_core.queries import requests as request_queries
-from memoryhub_core.services import personal_sharing
-from memoryhub_core.services.personal_sharing import (
-    SharingForbiddenError,
-    SharingNotFoundError,
-    SharingValidationError,
-)
 from memoryhub_core.services.requests import MAX_REASON, create_request, withdraw_request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,96 +59,9 @@ class NewRequestBody(BaseModel):
     reason: str | None = Field(default=None, max_length=MAX_REASON)
 
 
-class SharingBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool
-
-
-class InvitationBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    memory_id: uuid.UUID
-    recipient: str = Field(min_length=1, max_length=255)
-
-
 def _users_only(access: Access) -> None:
     if access.principal.role != "user":
         raise HTTPException(status_code=403, detail="Requests are submitted by users")
-
-
-def _sharing_error(exc: Exception) -> HTTPException:
-    if isinstance(exc, SharingNotFoundError):
-        return HTTPException(status_code=404, detail=str(exc))
-    if isinstance(exc, SharingForbiddenError):
-        return HTTPException(status_code=403, detail=str(exc))
-    return HTTPException(status_code=422, detail=str(exc))
-
-
-@router.get("/api/me/promotion-sharing")
-async def promotion_sharing(db: DbDep, access: AccessDep):
-    _users_only(access)
-    rows = await sharing_queries.owner_invitations(db, access)
-    return {
-        "enabled": await personal_sharing.sharing_enabled(db, access),
-        "invitations": [{
-            "id": str(invite.id), "memory_id": str(node.id), "memory_stub": node.stub,
-            "recipient": invite.recipient_id, "created_at": invite.created_at,
-        } for invite, node in rows],
-    }
-
-
-@router.patch("/api/me/promotion-sharing")
-async def update_promotion_sharing(body: SharingBody, db: DbDep, access: AccessDep):
-    _users_only(access)
-    try:
-        enabled = await personal_sharing.set_sharing_enabled(db, access, body.enabled)
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
-    return {"enabled": enabled}
-
-
-@router.get("/api/me/promotion-invitations/received")
-async def received_promotion_invitations(db: DbDep, access: AccessDep):
-    _users_only(access)
-    rows = await sharing_queries.received_invitations(db, access)
-    return {"items": [{
-        "id": str(invite.id), "memory_id": str(node.id), "stub": node.stub,
-        "content": node.content, "owner": invite.owner_id, "created_at": invite.created_at,
-    } for invite, node in rows]}
-
-
-@router.post("/api/me/promotion-invitations", status_code=201)
-async def create_promotion_invitation(body: InvitationBody, db: DbDep, access: AccessDep):
-    _users_only(access)
-    try:
-        invite = await personal_sharing.invite_to_propose(db, access, body.memory_id, body.recipient)
-        await db.commit()
-    except (SharingForbiddenError, SharingNotFoundError, SharingValidationError) as exc:
-        await db.rollback()
-        raise _sharing_error(exc) from None
-    except Exception:
-        await db.rollback()
-        raise
-    return {"id": str(invite.id), "memory_id": str(invite.memory_id), "recipient": invite.recipient_id,
-            "created_at": invite.created_at}
-
-
-@router.delete("/api/me/promotion-invitations/{invitation_id}")
-async def revoke_promotion_invitation(invitation_id: uuid.UUID, db: DbDep, access: AccessDep):
-    _users_only(access)
-    try:
-        await personal_sharing.revoke_invitation(db, access, invitation_id)
-        await db.commit()
-    except (SharingForbiddenError, SharingNotFoundError) as exc:
-        await db.rollback()
-        raise _sharing_error(exc) from None
-    except Exception:
-        await db.rollback()
-        raise
-    return {"revoked": True}
 
 
 def _label(scope: str | None, scope_id: str | None = None) -> str | None:

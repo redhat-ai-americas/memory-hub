@@ -123,6 +123,28 @@ async def test_invalid_promotions(req, who, body, status):
     assert await _rows(req, ReviewRequest, tenant_id=TENANT) == []
 
 
+async def test_only_the_current_active_version_can_be_promoted(req):
+    held = await req["seed"]("Held by policy", scope="user", owner="alice", actor="alice")
+    older = await req["seed"]("Old wording", scope="user", owner="alice", actor="alice")
+    async with req["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
+        await db.execute(update(MemoryNode).where(MemoryNode.id == older.id).values(is_current=False))
+        await db.commit()
+    for memory in (held, older):
+        response = await _submit(req["http"], kind="promotion", memory_id=str(memory.id),
+                                 target_scope="organizational")
+        assert response.status_code == 404, response.text
+    assert await _rows(req, ReviewRequest, tenant_id=TENANT) == []
+
+
+async def test_a_personal_memory_can_be_proposed_for_the_organization(req):
+    personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
+    made = await _submit(req["http"], kind="shared_knowledge", memory_id=str(personal.id),
+                         target_scope="organizational")
+    assert made.status_code == 201, made.text
+    assert (made.json()["from_scope"], made.json()["to_scope"]) == ("user", "organizational")
+
+
 async def test_project_access_requests(req):
     http, act_as = req["http"], req["act_as"]
     act_as("dana")

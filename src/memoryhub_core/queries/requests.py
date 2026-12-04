@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import REQUEST_STATES, ReviewRequest
-from memoryhub_core.queries import personal_sharing as sharing_queries
 
 
 def _mine(access: Access):
@@ -78,9 +77,7 @@ async def request_memories(db: AsyncSession, access: Access, requests: list[Revi
         select(MemoryNode).where(MemoryNode.id.in_(ids), MemoryNode.tenant_id == access.principal.tenant_id)
     )).scalars()
     identities = access.identities
-    invited = await sharing_queries.invited_memory_ids(db, access, ids)
     return {
         node.id: node for node in nodes
         if access.can_see_content(node) or node.owner_id in identities or node.actor_id in identities
-        or node.id in invited
     }
