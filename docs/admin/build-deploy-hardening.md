@@ -28,6 +28,12 @@ This doc establishes the project-wide pattern that all MemoryHub components (mcp
 
 **Fix proposed:** Add `ImageChange` trigger to Deployment, OR explicit `oc rollout restart` step in the deploy script.
 
+The UI, auth, primary MCP, and minimal MCP Deployment manifests now include
+`image.openshift.io/triggers` for their own ImageStreamTags. Apply the updated
+manifests to existing clusters before relying on automatic rollouts from a
+build-only command. The deploy scripts still perform their rollout and digest
+checks when an operator runs a full deployment.
+
 ### Manifestation 3 -- Image-resolution race (Retro #14, wave1-4-mcp-fixes)
 
 **Symptom:** Build pushes new image. Deploy script immediately runs `oc rollout restart`. New pod comes up on the *previous* digest because the `:latest` imagestream tag hasn't propagated yet.
