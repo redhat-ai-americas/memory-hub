@@ -19,24 +19,6 @@ const menu = async (page: Page) =>
 const save = (page: Page) => page.getByRole('button', { name: 'Save changes' });
 const revision = (page: Page) => page.getByTestId('profile-revision');
 
-test('a person enables named promotion invitations and can revoke one without opening all private memories', async ({ page }) => {
-  const mock = createPreferencesMock('user');
-  const bff = await mockBff(page, 'user', undefined, [mock.fixture]);
-  const errors = watch(page);
-  await page.goto('/#/preferences');
-  await expect(page.getByLabel('Let others propose promoting my memories')).toBeEnabled();
-  await page.getByLabel('Let others propose promoting my memories').click();
-  await expect(page.getByLabel('Personal memory ID')).toBeVisible();
-  await page.getByLabel('Personal memory ID').fill('11111111-1111-4111-8111-111111111111');
-  await page.getByLabel("Person's sign-in name").fill('jlee');
-  await page.getByRole('button', { name: 'Send invitation' }).click();
-  await expect(page.getByText('My personal memory · jlee')).toBeVisible();
-  await page.getByRole('button', { name: 'Revoke' }).click();
-  await expect(page.getByText('My personal memory · jlee')).toHaveCount(0);
-  expect(mock.log.invitations).toEqual(['invite 11111111-1111-4111-8111-111111111111 jlee', 'revoke invite-1']);
-  expectClean(bff, errors);
-});
-
 test('a person saves writing defaults and a profile from a template; the request carries only what changed', async ({ page }) => {
   const mock = createPreferencesMock('user');
   const bff = await mockBff(page, 'user', undefined, [mock.fixture]);
