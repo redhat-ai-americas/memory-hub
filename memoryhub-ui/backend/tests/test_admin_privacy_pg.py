@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.curation import CuratorRule
@@ -38,7 +39,8 @@ from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.entity import find_or_create_entity
 from memoryhub_core.services.exceptions import CurationBlockedError
 from memoryhub_core.services.memory import create_memory, delete_memory, update_memory
-from memoryhub_core.services.project import create_project, list_projects_for_tenant
+from memoryhub_core.services.project import list_projects_for_tenant
+from memoryhub_core.services.project_governance import create_project
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -91,7 +93,10 @@ def database():
 async def env(database):
     """Project 'atlas': alice member, bob admin, carol member. alice owns agent alice-agent."""
     async with database.begin() as conn:
-        for table in ("audit_log", "contradiction_reports", "memory_relationships", "memory_nodes",
+        # The audit table has forced append-only RLS; DELETE silently keeps rows.
+        # This integration database is dedicated to tests, so reset it here.
+        await conn.execute(text("truncate audit_log"))
+        for table in ("contradiction_reports", "memory_relationships", "memory_nodes",
                       "curator_rules"):
             await conn.execute(text(f"delete from {table} where tenant_id = :t"), {"t": TENANT})
         await conn.execute(text("delete from project_memberships where project_id = 'atlas-p'"))
@@ -379,7 +384,7 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
         retired.deleted_at = datetime.now(UTC)
         # Even legacy rows retaining is_current must be excluded consistently.
         for name in names:
-            await create_project(db, name, TENANT, "alice")
+            await create_project(db, ActorContext("alice", TENANT, administers=True, via="dashboard"), name)
         await db.commit()
     statements = []
 
@@ -392,7 +397,8 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
     try:
         http = await env["http"].get("/api/projects")
         assert http.status_code == 200, http.text
-        assert len(statements) == 4
+        # Projects, members, memory counts, campaigns, owner roles, own stats, teams.
+        assert len(statements) == 7
         statements.clear()
         async with env["sessions"]() as db:
             core = await list_projects_for_tenant(db, TENANT, "alice", include_all_open=True)
