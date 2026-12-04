@@ -227,3 +227,20 @@ async def test_due_schedule_respects_personal_opt_out(dreams_env):
         row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
                                                            DreamSchedule.user_id == "alice"))).scalar_one()
         assert row.next_due_at > at
+
+
+async def test_due_schedule_keeps_due_time_when_user_is_not_in_bootstrap_lists(dreams_env):
+    http = dreams_env["http"]
+    assert (await http.put("/api/dreams/settings", json={"schedule": "nightly"})).status_code == 200
+    async with dreams_env["sessions"]() as db:
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        due = row.next_due_at
+        assert due is not None
+    async with dreams_env["sessions"]() as db:
+        assert await run_due(db, allowed_users=set(), embedding=MockEmbeddingService(),
+                             now=due + timedelta(seconds=1)) == []
+    async with dreams_env["sessions"]() as db:
+        row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
+                                                           DreamSchedule.user_id == "alice"))).scalar_one()
+        assert row.next_due_at == due

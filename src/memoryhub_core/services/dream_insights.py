@@ -291,8 +291,10 @@ async def run_due(db: AsyncSession, *, allowed_users: set[str], embedding: Embed
         access = Access(Principal(username=schedule.user_id, role="user", tenant_id=schedule.tenant_id))
         try:
             if schedule.user_id not in allowed_users:
-                schedule.next_due_at = None
-                await db.commit()
+                # Access lists are not the source of truth when dashboard roles
+                # come from OpenShift RBAC. Preserve the due time so a temporary
+                # denial (or an unavailable role source) cannot erase a person's
+                # saved schedule.
                 continue
             await load_human_grants(db, access)
             current = await settings(db, access)
