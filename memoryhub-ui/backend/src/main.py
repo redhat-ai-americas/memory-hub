@@ -15,9 +15,9 @@ from src.access_admin import router as access_admin_router
 from src.accounts_adapter import router as accounts_router
 from src.admin_audit_adapter import router as admin_audit_router
 from src.audit_adapter import router as audit_router
+from src.component_health import router as component_health_router
 from src.config import get_settings
 from src.connection_adapter import router as connection_router
-from src.component_health import router as component_health_router
 from src.csrf import CrossSiteRequestGuard
 from src.dream_adapter import router as dream_router
 from src.dream_worker import dream_scheduler
