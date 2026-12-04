@@ -11,6 +11,7 @@ NAMESPACE="memory-hub-mcp"
 DEPLOYMENT="memory-hub-mcp-minimal"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$PROJECT_ROOT/../scripts/verified-openshift-build.sh"
 
 echo "=== MemoryHub MCP Server (minimal profile) ==="
 echo "Namespace:  $NAMESPACE"
@@ -37,7 +38,7 @@ oc apply -f "$SCRIPT_DIR/openshift-minimal.yaml" -n "$NAMESPACE" $CTX
 # Build
 echo ""
 echo "Starting build..."
-oc start-build "$DEPLOYMENT" --from-dir="$BUILD_DIR" -n "$NAMESPACE" $CTX --follow
+start_verified_build mcp-rhoai "$NAMESPACE" "$DEPLOYMENT" "$BUILD_DIR"
 
 # Re-apply to re-resolve image digest
 echo ""
