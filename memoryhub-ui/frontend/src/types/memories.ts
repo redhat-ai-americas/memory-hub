@@ -187,6 +187,10 @@ export interface MemoryAccessLog {
 }
 
 export interface MemorySource {
+  linked: boolean;
+  redacted?: boolean;
+  document_deleted?: boolean;
+  document_id?: string | null;
   source: string;
   upstream_trust_level: string;
   actor_id: string | null;
@@ -195,6 +199,14 @@ export interface MemorySource {
   conversation_id: string | null;
   extraction_run_id: string | null;
   provenance?: { id: string; content: string; created_at: string }[] | null;
+  title?: string | null;
+  status?: 'ok' | 'moved' | 'changed';
+  version?: number;
+  linked_version?: number;
+  before?: string;
+  passage?: string;
+  snippet?: string;
+  after?: string;
 }
 
 export interface MemoryContext {
@@ -332,17 +344,3 @@ export type TimelinePointsParams = Omit<BrowseParams, 'sort' | 'order' | 'page' 
   max_items?: number;
 };
 
-export interface MemorySource {
-  linked: boolean;
-  redacted?: boolean;
-  document_deleted?: boolean;
-  document_id?: string | null;
-  title?: string | null;
-  status?: 'ok' | 'moved' | 'changed';
-  version?: number;
-  linked_version?: number;
-  before?: string;
-  passage?: string;
-  snippet?: string;
-  after?: string;
-}
