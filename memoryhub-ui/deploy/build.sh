@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the MemoryHub UI image without changing the Deployment.
+# Build the MemoryHub UI image and verify its final status.
 set -euo pipefail
 
 NAMESPACE="${MEMORYHUB_UI_NAMESPACE:-memoryhub-ui}"
@@ -7,6 +7,7 @@ IMAGESTREAM="memoryhub-ui"
 CONTEXT="${MEMORYHUB_CONTEXT:-mcp-rhoai}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$PROJECT_ROOT/../scripts/verified-openshift-build.sh"
 
 if ! oc whoami --context "$CONTEXT" &>/dev/null; then
     echo "Error: Not logged in to OpenShift."
@@ -22,6 +23,4 @@ BUILD_DIR="$PROJECT_ROOT/.build-context"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
 echo "Starting OpenShift UI build..."
-oc start-build --context "$CONTEXT" "$IMAGESTREAM" \
-    --from-dir="$BUILD_DIR" -n "$NAMESPACE" --follow
-echo "UI image build complete; no deployment was changed."
+start_verified_build "$CONTEXT" "$NAMESPACE" "$IMAGESTREAM" "$BUILD_DIR"
