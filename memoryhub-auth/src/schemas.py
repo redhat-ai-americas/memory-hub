@@ -1,9 +1,18 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class CreateClientRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def default_scopes_for_identity(cls, value):
+        if isinstance(value, dict) and "default_scopes" not in value:
+            return {**value, "default_scopes": [
+                "memory:read:project" if value.get("identity_type") == "service" else "memory:read"
+            ]}
+        return value
+
     client_id: str = Field(min_length=1, max_length=255)
     client_name: str = Field(min_length=1, max_length=255)
     identity_type: str = Field(default="user", pattern="^(user|service)$")
