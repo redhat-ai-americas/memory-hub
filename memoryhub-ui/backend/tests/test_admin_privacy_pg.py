@@ -227,7 +227,7 @@ async def test_entity_details_can_change_atomically_and_graph_uses_the_shared_fi
         db.add(AuditLog(event_type=None, actor_id="alice", driver_id="alice", scope="entity",
                         owner_id="alice", memory_id=entity.id, decision="allowed", tenant_id=TENANT))
 
-    with patch("src.human_adapters.stage_event", side_effect=broken_audit):
+    with patch("memoryhub_core.services.entity.stage_event", side_effect=broken_audit):
         with pytest.raises(Exception, match="not-null|NotNullViolation|NOT NULL"):
             await http.patch(f"/api/entities/{entity.id}", json={"aliases": ["Failed edit"]})
     async with env["sessions"]() as db:
