@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import pytest
 from memoryhub_local.models.dialect import JsonEncodedList, JsonEncodedVector, PortableUUID
-from sqlalchemy import JSON, Text, text
+from sqlalchemy import DefaultClause, JSON, Text, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from memoryhub_core.models.audit import AuditLog
@@ -68,6 +68,10 @@ def _sqlite_schema_patches():
     # AuditLog uses PostgreSQL JSONB and UUID columns.
     _swap_type(AuditLog.__table__.c["metadata"], JsonEncodedList())
     _swap_type(AuditLog.__table__.c.memory_id, PortableUUID())
+    # PostgreSQL uses now(); SQLite needs its built-in timestamp expression.
+    timestamp = AuditLog.__table__.c.timestamp
+    patches.append(("default", timestamp, timestamp.server_default))
+    timestamp.server_default = DefaultClause(text("CURRENT_TIMESTAMP"))
 
     # JSONB server_defaults ('{}'::jsonb casts)
     _swap_default(MemoryRelationship.__table__.c.metadata_)
