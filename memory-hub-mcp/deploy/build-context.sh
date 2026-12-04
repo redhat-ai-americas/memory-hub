@@ -33,12 +33,11 @@ if [ -d "$REPO_ROOT/prompts" ]; then
     cp -r "$REPO_ROOT/prompts" "$BUILD_DIR/memoryhub_core/prompts"
 fi
 
-# Fix permissions — Claude Code Write tool creates 600; OpenShift needs 644+
-# Also fix directory permissions so pip can create .egg-info during build
-FIXED_FILE_COUNT=$(find "$BUILD_DIR" -name "*.py" -perm 600 2>/dev/null | wc -l | tr -d ' ')
-find "$BUILD_DIR" -name "*.py" -exec chmod 644 {} \;
-# Fix directories: ensure they're writable by the build process
-find "$BUILD_DIR" -type d -exec chmod 755 {} \;
+# Only staged files that need wider permissions are changed. This avoids
+# chmod calls on already readable files that may have restricted metadata.
+FIXED_FILE_COUNT=$(find "$BUILD_DIR" -type f -name "*.py" -perm 600 | wc -l | tr -d ' ')
+find "$BUILD_DIR" -type f -name "*.py" -perm 600 -exec chmod 644 {} +
+find "$BUILD_DIR" -type d -perm 700 -exec chmod 755 {} +
 if [ "$FIXED_FILE_COUNT" -gt "0" ]; then
     echo "  Fixed $FIXED_FILE_COUNT file(s) with 600 permissions"
 fi

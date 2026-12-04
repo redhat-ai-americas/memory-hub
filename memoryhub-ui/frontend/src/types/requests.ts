@@ -58,45 +58,68 @@ export interface ReviewItem {
   can_decide: boolean;
 }
 
-export type MyRequestKind = 'promotion' | 'shared_knowledge' | 'project_access' | 'restore' | 'contradiction';
+/** Kinds a person submits (memoryhub_core.services.requests.USER_KINDS, #748). */
+export type MyRequestKind = 'promotion' | 'shared_knowledge' | 'project_access' | 'restore';
+export type RequestState = 'open' | 'decided' | 'withdrawn';
+export type RequestOutcome = 'approved' | 'rejected';
 
+/**
+ * One of the viewer's requests, as GET /api/me/requests answers it
+ * (memoryhub-ui/backend/src/requests_adapter.py `_view`). Every key is
+ * present; a value the server does not know yet is null.
+ */
 export interface MyRequest {
   id: string;
   kind: MyRequestKind;
+  /** The memory's stub, "Join project <name>", or "Memory not available" when it can no longer be read. */
   title: string;
   memory_id: string | null;
-  /** Scope chain shown as from → to. */
-  from_scope?: string | null;
-  from_label?: string | null;
-  to_scope?: string | null;
-  to_label?: string | null;
-  project?: string | null;
-  project_role?: string | null;
+  /** Scope chain shown as from → to (for a restore: where it is now → where it returns). */
+  from_scope: string | null;
+  from_label: string | null;
+  to_scope: string | null;
+  to_label: string | null;
+  project: string | null;
+  project_role: string | null;
   submitted_at: string;
-  submitted_via?: string | null;
-  state: 'open' | 'decided' | 'withdrawn';
-  waiting_for?: 'review' | 'project_owner' | null;
-  queue_position?: number | null;
-  sla?: string | null;
-  note?: string | null;
-  outcome?: 'approved' | 'rejected' | null;
-  decided_by?: string | null;
-  decided_by_role?: string | null;
-  decided_at?: string | null;
-  reason?: string | null;
-  withdrawn_at?: string | null;
+  submitted_via: string | null;
+  state: RequestState;
+  /** Set while open: who decides. */
+  waiting_for: 'review' | 'project_owner' | null;
+  /** Not reported by the server yet (always null). */
+  queue_position: number | null;
+  sla: string | null;
+  /** The requester's own note (the reason given when submitting). */
+  note: string | null;
+  outcome: RequestOutcome | null;
+  decided_by: string | null;
+  /** Not reported by the server yet (always null). */
+  decided_by_role: string | null;
+  decided_at: string | null;
+  /** The reviewer's reason. */
+  reason: string | null;
+  withdrawn_at: string | null;
 }
 
 export interface MyRequestsResponse {
   items: MyRequest[];
-  counts: { open: number; decided: number; withdrawn: number };
+  /** Counts by state, independent of the `state` filter. */
+  counts: Record<RequestState, number>;
 }
 
+/** POST /api/me/requests. Promotion targets: project (with `project`) or organizational. */
 export interface NewRequestPayload {
   kind: MyRequestKind;
   memory_id?: string;
-  target_scope?: string;
+  target_scope?: 'project' | 'organizational';
   project?: string;
+  /** Project access: member (contributor), viewer or admin (project manager). */
   project_role?: string;
   reason?: string;
+}
+
+/** 409 detail when the same ask is already open. */
+export interface DuplicateRequestDetail {
+  message: string;
+  request_id: string | null;
 }
