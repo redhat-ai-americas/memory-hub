@@ -244,3 +244,13 @@ async def test_due_schedule_keeps_due_time_when_user_is_not_in_bootstrap_lists(d
         row = (await db.execute(select(DreamSchedule).where(DreamSchedule.tenant_id == TENANT,
                                                            DreamSchedule.user_id == "alice"))).scalar_one()
         assert row.next_due_at == due
+
+    async def allow_current_user(tenant_id: str, username: str) -> bool:
+        return tenant_id == TENANT and username == "alice"
+
+    async with dreams_env["sessions"]() as db:
+        completed = await run_due(
+            db, allowed_users=set(), eligible=allow_current_user,
+            embedding=MockEmbeddingService(), now=due + timedelta(seconds=1),
+        )
+        assert len(completed) == 1

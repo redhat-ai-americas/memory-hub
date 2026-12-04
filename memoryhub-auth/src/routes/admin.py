@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import stage_issuer_event
 from src.config import settings
 from src.database import get_session
-from src.entitlements import EntitlementUnavailableError
+from src.entitlements import EntitlementUnavailableError, subject_may_use
 from src.errors import OAuthError
 from src.models import AgentOwnerBinding, ApiKey, HumanIdentity, KeyAuditEvent, OAuthClient, RefreshToken, TrustedIssuer
-from src.people import IdentityChanged, current_uid
+from src.people import IdentityChanged, current_uid, verify_person
 from src.queries import active_client_for_key, service_keys_page
 from src.routes.token import revoke_person_sessions, revoke_tokens
 from src.schemas import (
@@ -135,6 +135,22 @@ async def disable_issuer(issuer_id: str, body: DisableTrustedIssuerRequest,
                        event_type="auth.issuer_disabled", issuer=row.issuer)
     await session.commit()
     return _issuer_view(row)
+@router.get("/people/{username}/entitlement", dependencies=[Depends(require_admin_key)])
+async def person_entitlement(
+    username: str, tenant_id: str = Query(min_length=1),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, bool]:
+    """Check a scheduled job's owner against current identity and RBAC grants."""
+    if settings.entitlement_mode != "openshift-rbac":
+        raise HTTPException(status_code=503, detail="RBAC entitlement checks are not enabled")
+    try:
+        await verify_person(session, tenant_id, username, expected_uid=None,
+                            require_profile=True, create_profile=False)
+        return {"allowed": await subject_may_use(username)}
+    except IdentityChanged:
+        return {"allowed": False}
+    except EntitlementUnavailableError:
+        raise HTTPException(status_code=503, detail="Entitlement cannot be checked right now") from None
 
 
 def _client_to_response(client: OAuthClient, owner: str | None = None) -> ClientResponse:
