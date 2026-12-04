@@ -20,7 +20,8 @@ test('admin client table hides a personal agent’s last use and owner name', as
 });
 
 test('admin inspects named keys without seeing a personal agent’s activity', async ({ page }) => {
-  const bff = await mockBff(page, 'admin');
+  const mock = createOauthPolicyMock('admin');
+  const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);
   await page.goto('/#/clients');
   await page.getByRole('tab', { name: 'API keys' }).click();
   const directory = page.getByRole('region', { name: 'Tenant service API keys' });
