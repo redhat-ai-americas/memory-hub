@@ -254,3 +254,44 @@ class ThreadAccessDeniedError(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(f"Thread access denied: {reason}")
+
+
+class RequestNotFoundError(Exception):
+    """The request does not exist, is in another tenant, or is not the caller's to see."""
+
+    def __init__(self, request_id: uuid.UUID) -> None:
+        self.request_id = request_id
+        super().__init__(f"Request {request_id} not found")
+
+
+class RequestNotOpenError(ValueError):
+    """The request was already decided or withdrawn; both states are final."""
+
+    def __init__(self, request_id: uuid.UUID, state: str) -> None:
+        self.request_id = request_id
+        self.state = state
+        super().__init__(f"Request {request_id} is already {state}")
+
+
+class RequestSelfDecisionError(ValueError):
+    """A person may not decide their own request."""
+
+    def __init__(self, request_id: uuid.UUID) -> None:
+        self.request_id = request_id
+        super().__init__(f"Request {request_id} cannot be decided by its requester")
+
+
+class DuplicateRequestError(ValueError):
+    """The same ask is already open; withdraw it or wait for its decision."""
+
+    def __init__(self, existing_id: uuid.UUID | None) -> None:
+        self.existing_id = existing_id
+        super().__init__("An identical request is already open" + (f": {existing_id}" if existing_id else ""))
+
+
+class RequestValidationError(ValueError):
+    """The request is not a valid ask (wrong kind, target, role or memory state)."""
+
+
+class RequestForbiddenError(PermissionError):
+    """The caller may not submit this request (for example, an admin asking on a user's behalf)."""
