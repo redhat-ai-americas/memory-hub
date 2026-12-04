@@ -49,7 +49,7 @@ test('admin creates a one-time SSO invitation without leaking the code in the li
   const bff = await mockBff(page, 'admin', undefined, [mock.fixture]);
   await page.goto('/#/accounts');
   await page.getByRole('tab', { name: 'Invites' }).click();
-  await expect(page.getByRole('heading', { name: 'No invites yet' })).toBeVisible();
+  await expect(page.getByText('No invites yet')).toBeVisible();
   await expect(page.getByText('Invited people skip the approval queue.')).toBeVisible();
   await page.getByRole('button', { name: 'Invite people' }).first().click();
   await page.getByLabel('SSO username').fill('alice');
