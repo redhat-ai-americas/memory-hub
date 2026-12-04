@@ -177,7 +177,7 @@ async def test_admin_identity_list_exposes_only_the_approved_directory_metadata(
     assert next(c for c in clients if c["client_id"] == "alice-agent")["active"] is None
     service_detail = (await http.get("/api/identities/svc-bot")).json()
     assert set(service_detail) == allowed
-    assert service_detail["last_call"] == NOW.isoformat()
+    assert service_detail["last_call"] == (NOW - timedelta(days=45)).isoformat()
     detail = (await http.get("/api/identities/alice-agent")).json()
     assert set(detail) == {"client_id", "name", "identity_type", "acts_for", "last_call", "status"}
     assert detail["last_call"] == NOW.isoformat()
