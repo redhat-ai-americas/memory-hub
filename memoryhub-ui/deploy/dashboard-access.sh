@@ -47,23 +47,22 @@ ADMIN_ROLE="memoryhub-dashboard-admin"
 LEGACY_SECRET="memoryhub-ui-human-access"
 NAME_RE='^[A-Za-z0-9._@:+-]{1,255}$'
 GROUP_RE='^[A-Za-z0-9._@:+= -]{1,255}$'
+die() { echo "ERROR: $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --context) CONTEXT="$2"; shift 2 ;;
-        --namespace) NAMESPACE="$2"; shift 2 ;;
+        --context) [ $# -ge 2 ] || die "--context needs a value"; CONTEXT="$2"; shift 2 ;;
+        --namespace) [ $# -ge 2 ] || die "--namespace needs a value"; NAMESPACE="$2"; shift 2 ;;
         *) break ;;
     esac
 done
-[ -n "$CONTEXT" ] || CONTEXT="$(oc config current-context 2>/dev/null || echo "")"
+[ -n "$CONTEXT" ] || die "--context or MEMORYHUB_CONTEXT is required"
 COMMAND="${1:-}"
 [ $# -gt 0 ] && shift
 
 oc_() {
-    if [ -n "$CONTEXT" ]; then oc --context "$CONTEXT" "$@"; else oc "$@"; fi
+    oc --context "$CONTEXT" "$@"
 }
-
-die() { echo "ERROR: $*" >&2; exit 1; }
 
 ACTOR="$(oc_ whoami 2>/dev/null || echo "unknown")"
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

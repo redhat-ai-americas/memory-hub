@@ -54,27 +54,42 @@ API="$(oc_ whoami --show-server)"
 ADMIN_TOKEN="$(oc_ whoami -t)"
 TOKEN_NAME=""
 RESULTS=""
+CA_FILE=""
+CURL_CA=""
+CA_DATA="$(oc_ config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"
+if [ -n "$CA_DATA" ]; then
+    CA_FILE="$(mktemp "${TMPDIR:-/tmp}/mh-verify-ca.XXXXXX")"
+    printf '%s' "$CA_DATA" | base64 --decode > "$CA_FILE"
+    CURL_CA="$CA_FILE"
+else
+    CURL_CA="$(oc_ config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority}')"
+fi
 
 record() { RESULTS="${RESULTS}| $1 | $2 | $3 |
 "; printf '  %-58s %s\n' "$1" "$2"; }
 
 cleanup() {
     set +e
+    [ -z "$CA_FILE" ] || rm -f "$CA_FILE"
     [ -n "$TOKEN_NAME" ] && oc_ delete oauthaccesstoken "$TOKEN_NAME" --ignore-not-found >/dev/null 2>&1
     oc_ delete group "$GROUP" --ignore-not-found >/dev/null 2>&1
     oc_ delete namespace "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
 }
 trap cleanup EXIT
 
+curl_verified() {
+    if [ -n "$CURL_CA" ]; then curl --cacert "$CURL_CA" "$@"; else curl "$@"; fi
+}
+
 api() {
     # api METHOD PATH TOKEN [JSON]: prints "<status> <body>"
     local method="$1" path="$2" token="$3" body="${4:-}"
     if [ -n "$body" ]; then
-        curl -sk -o /tmp/mh-verify.$$ -w '%{http_code}' -X "$method" \
+        curl_verified -sS -o /tmp/mh-verify.$$ -w '%{http_code}' -X "$method" \
             -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
             --data "$body" "$API$path"
     else
-        curl -sk -o /tmp/mh-verify.$$ -w '%{http_code}' -X "$method" \
+        curl_verified -sS -o /tmp/mh-verify.$$ -w '%{http_code}' -X "$method" \
             -H "Authorization: Bearer $token" "$API$path"
     fi
     printf ' '
