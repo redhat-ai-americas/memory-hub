@@ -1,17 +1,11 @@
 import type { BffFixture, Role } from './fixtures';
 
 export default function curationFixture(role: Role): BffFixture {
-  let policy = {
-    dreaming_schedule: 'Daily 06:00', age_trigger_days: 90, size_trigger_records: 5000,
-    auto_quarantine_score: 0.9, compaction: 'suggest', compaction_preview: true,
-    keep_provenance: 'always', org_compaction_approval: true,
-  };
   let scan = false;
   return {
     routes: [
       ['GET', /^\/api\/rules\/matches$/], ['POST', /^\/api\/rules\/test$/],
       ['POST', /^\/api\/rules\/scan$/], ['GET', /^\/api\/rules\/scan\/[^/]+$/],
-      ['GET', /^\/api\/admin\/settings$/], ['PATCH', /^\/api\/admin\/settings$/],
     ],
     respond: (_role, method, path, _url, body) => {
       if (path === '/api/rules/matches') return role === 'user'
@@ -35,10 +29,6 @@ export default function curationFixture(role: Role): BffFixture {
       }
       if (path.startsWith('/api/rules/scan/')) {
         return { job_id: 'scan-1', status: 'completed', scanned: 12, rules: 2, counts: { pii_scan: 4 } };
-      }
-      if (path === '/api/admin/settings') {
-        if (method === 'PATCH') policy = { ...policy, ...((body as { curation: typeof policy }).curation) };
-        return { values: { curation: policy }, meta: { persisted: method === 'PATCH', updated_at: null, updated_by: null } };
       }
       return {};
     },
