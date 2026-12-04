@@ -8,7 +8,7 @@ write a second policy record. The dashboard exposes the effective policy at
 `connection_methods` controls token grants and API-key validation. New API
 keys expire after `key_lifetime_days`, unless another permitted lifetime is
 requested. `key_lifetime_max_days` is enforced by auth. Existing keys without
-an expiry receive a 90-day transition period in auth migration 004. Changing
+an expiry receive a 90-day transition period in auth migration 008. Changing
 the tenant setting applies to future issuance and validation; it does not
 extend keys already issued. Clients are restricted to the assignable scopes
 for their identity type, and service clients cannot acquire personal or
@@ -22,6 +22,6 @@ Token exchange accepts a verified issuer's JWT only for a client in that
 tenant. Kubernetes TokenReview remains the fallback for cluster tokens.
 Issuer changes and their audit events commit in the same auth transaction.
 
-The auth migration follows its own revision chain (`003` → `004`); the tenant
+The auth migration follows its own revision chain (`007_api_key_expiry` → `008_trusted_issuers`); the tenant
 settings table and audit log come from the Core migrations. Deploy Core
 tenant settings before enabling auth policy enforcement.

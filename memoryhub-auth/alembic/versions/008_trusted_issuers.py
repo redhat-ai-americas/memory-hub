@@ -1,7 +1,7 @@
-"""Expire built-in client API keys under the tenant policy.
+"""Add trusted issuers and transition existing API keys to tenant policy.
 
-Revision ID: 004
-Revises: 003
+Revision ID: 008_trusted_issuers
+Revises: 007_api_key_expiry
 """
 
 from collections.abc import Sequence
@@ -11,14 +11,13 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
-revision: str = "004"
-down_revision: str | None = "003"
+revision: str = "008_trusted_issuers"
+down_revision: str | None = "007_api_key_expiry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("oauth_clients", sa.Column("api_key_expires_at", sa.DateTime(timezone=True), nullable=True))
     op.execute("UPDATE oauth_clients SET api_key_expires_at = now() + interval '90 days' "
                "WHERE api_key_hash IS NOT NULL AND api_key_expires_at IS NULL")
     op.execute("UPDATE api_keys SET expires_at = now() + interval '90 days' WHERE expires_at IS NULL")
@@ -41,4 +40,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_trusted_issuers_tenant_id", table_name="trusted_issuers")
     op.drop_table("trusted_issuers")
-    op.drop_column("oauth_clients", "api_key_expires_at")
