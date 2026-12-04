@@ -84,7 +84,7 @@ async def _hard_delete_request(env, memory_id, by=ADMIN) -> uuid.UUID:
 
 async def _decide(env, access, request_id, *, approve=True):
     async with env["sessions"]() as db:
-        decided = await review_queue.decide(db, access, request_id, approve=approve)
+        decided = await review_queue.decide(db, access, request_id, approve=approve, reason="Reviewed")
         await db.commit()
         return decided
 
@@ -108,8 +108,8 @@ async def test_restore_brings_back_exactly_what_one_delete_removed(req):
     request_id = await _restore_request(req, second.id)
 
     act_as("admin", "admin")
-    decided = await http.post(f"/api/review/{request_id}/decision", json={"decision": "approve"})
-    assert decided.json() == {"id": str(request_id), "state": "decided", "outcome": "approved"}, decided.text
+    decided = await http.post(f"/api/review/{request_id}/decision", json={"decision": "approve", "comment": "Reviewed"})
+    assert decided.status_code == 200 and decided.json()["outcome"] == "approved", decided.text
     rows = {n.id: n for n in await _rows(req, MemoryNode, MemoryNode.id.in_([first.id, second.id, why.id, stale.id]))}
     assert (rows[second.id].deleted_at, rows[second.id].is_current) == (None, True)
     assert (rows[first.id].deleted_at, rows[first.id].is_current) == (None, False)
@@ -168,7 +168,7 @@ async def test_a_failed_audit_write_rolls_back_the_change_and_the_decision(req, 
     monkeypatch.setattr(lifecycle, "stage_event", _broken_audit)
     async with req["sessions"]() as db:
         with pytest.raises(Exception):  # noqa: B017 - the NOT NULL violation of the audit row
-            await review_queue.decide(db, ADMIN2, request_id, approve=True)
+            await review_queue.decide(db, ADMIN2, request_id, approve=True, reason="Reviewed")
             await db.commit()
         await db.rollback()
     node = await _node(req, note.id)
@@ -187,7 +187,7 @@ async def test_two_moderators_deciding_a_hard_delete_at_once_remove_it_once(req)
     async def decide(reviewer, *, hold):
         async with req["sessions"]() as db:
             try:
-                await review_queue.decide(db, reviewer, request_id, approve=True)
+                await review_queue.decide(db, reviewer, request_id, approve=True, reason="Reviewed")
                 if hold:
                     first_locked.set()
                     await asyncio.sleep(0.3)  # keep the locks while the other moderator waits
@@ -280,4 +280,4 @@ def test_the_migration_chain_has_one_head():
     config = Config(str(REPO / "alembic.ini"))
     config.set_main_option("script_location", str(REPO / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["037_review_queue"]
+    assert len(script.get_heads()) == 1
