@@ -19,6 +19,7 @@ from memoryhub_core.models.schemas import MemoryNodeRead, RelationshipCreate, Re
 from memoryhub_core.models.utils import generate_stub
 from memoryhub_core.queries.entities import mention_statement
 from memoryhub_core.services.embeddings import EmbeddingService
+from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import node_to_read
 
@@ -555,16 +556,20 @@ async def rename_entity(
     *,
     tenant_id: str,
     owner_id: str,
+    new_entity_type: str | None = None,
+    new_aliases: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Rename an entity's canonical name.
+    """Change an entity's name, type or aliases through one mutation path.
 
-    The old name is preserved as an alias. Content hash and embedding are
-    recalculated for the new name. Raises ValueError if the new name
-    collides with an existing entity of the same type/owner/tenant.
+    The old name is preserved as an alias. A changed name is re-embedded;
+    the content hash reflects the canonical name and type. Raises ValueError
+    if those values collide with another entity of the same owner and tenant.
     """
     new_name = new_name.strip()
     if not new_name:
         raise ValueError("New entity name cannot be empty")
+    if len(new_name) > 255:
+        raise ValueError("Entity name must be at most 255 characters")
 
     node = await session.get(MemoryNode, entity_id)
     if node is None:
@@ -579,15 +584,31 @@ async def rename_entity(
         raise ValueError("Entity belongs to a different owner")
 
     old_name = node.content
-    if new_name.lower() == old_name.lower():
-        raise ValueError("New name is the same as the current name")
-
     # Extract entity type from branch_type
-    entity_type = (
+    old_type = (
         node.branch_type.removeprefix("entity:")
         if node.branch_type and node.branch_type.startswith("entity:")
         else node.branch_type
     )
+    entity_type = new_entity_type if new_entity_type is not None else old_type
+    if entity_type not in VALID_ENTITY_TYPES:
+        raise ValueError(f"Invalid entity type: {entity_type}")
+    if new_aliases is not None:
+        if len(new_aliases) > 50 or any(
+            not isinstance(alias, str) or not alias.strip() or len(alias.strip()) > 255
+            for alias in new_aliases
+        ):
+            raise ValueError("Aliases must be non-empty names of at most 255 characters")
+        aliases = {alias.strip() for alias in new_aliases}
+    else:
+        aliases = set((node.metadata_ or {}).get("aliases", []))
+    name_changed = new_name.lower() != old_name.lower()
+    if name_changed:
+        aliases.add(old_name)
+    aliases.discard(new_name)
+    aliases_changed = sorted(aliases) != sorted((node.metadata_ or {}).get("aliases", []))
+    if not name_changed and entity_type == old_type and not aliases_changed:
+        raise ValueError("New name is the same as the current name")
 
     # Check for hash collision with the new name
     new_hash = compute_entity_hash(tenant_id, owner_id, new_name, entity_type)
@@ -595,6 +616,7 @@ async def rename_entity(
         MemoryNode.content_hash == new_hash,
         MemoryNode.scope == "entity",
         MemoryNode.deleted_at.is_(None),
+        MemoryNode.id != entity_id,
     ).limit(1)
     collision = (await session.execute(collision_stmt)).scalar_one_or_none()
     if collision is not None:
@@ -603,16 +625,14 @@ async def rename_entity(
             f"Use merge_entities to combine them."
         )
 
-    # Add old name to aliases
     meta = dict(node.metadata_ or {})
-    aliases = set(meta.get("aliases", []))
-    aliases.add(old_name)
     meta["aliases"] = sorted(aliases)
     node.metadata_ = meta
 
-    # Update content, hash, stub
+    # Keep the canonical name, hash and type together.
     node.content = new_name
     node.content_hash = new_hash
+    node.branch_type = f"entity:{entity_type}"
     node.stub = generate_stub(
         content=new_name,
         scope="entity",
@@ -623,10 +643,23 @@ async def rename_entity(
     node.updated_at = datetime.now(UTC)
 
     # Re-embed
-    embedding = await embedding_service.embed(new_name)
-    if embedding:
-        node.embedding = embedding
+    if name_changed:
+        embedding = await embedding_service.embed(new_name)
+        if embedding:
+            node.embedding = embedding
 
+    changed_fields = [
+        field for field, changed in (
+            ("name", name_changed), ("entity_type", entity_type != old_type),
+            ("aliases", aliases_changed),
+        ) if changed
+    ]
+    stage_event(
+        session, actor_id=owner_id, tenant_id=tenant_id,
+        event_type="entity.renamed" if name_changed else "entity.updated",
+        scope="entity", owner_id=node.owner_id, memory_id=node.id,
+        metadata={"fields": changed_fields},
+    )
     await session.commit()
     await session.refresh(node)
 
@@ -639,5 +672,6 @@ async def rename_entity(
             "content_hash": node.content_hash,
         },
         "old_name": old_name,
-        "message": f"Renamed entity from '{old_name}' to '{new_name}'",
+        "message": (f"Renamed entity from '{old_name}' to '{new_name}'"
+                    if name_changed else "Updated entity details"),
     }
