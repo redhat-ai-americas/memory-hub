@@ -125,6 +125,10 @@ _EVENTS = (
     EventType("identity.key_revoked", AGENT_PERSON, "API key revoked"),
     EventType("identity.role_assigned", AGENT_PERSON, "Agent role assigned"),
     EventType("identity.role_revoked", AGENT_PERSON, "Agent role revoked"),
+    # Direct dashboard role changes belong to the affected person.
+    EventType("access.role_requested", REQUESTER, "Dashboard role change requested"),
+    EventType("access.role_applied", REQUESTER, "Dashboard role change applied"),
+    EventType("access.role_failed", REQUESTER, "Dashboard role change failed"),
     # Dashboard invitations are addressed to one verified SSO username.
     EventType("access.invitation_created", REQUESTER, "Dashboard invitation created"),
     EventType("access.invitation_revoked", REQUESTER, "Dashboard invitation revoked"),
