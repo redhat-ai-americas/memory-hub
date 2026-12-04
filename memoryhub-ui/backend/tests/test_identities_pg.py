@@ -135,6 +135,7 @@ def _json(payload):
 @pytest.fixture
 async def auth(env):
     async with env["sessions"]() as db:
+        await db.execute(delete(RoleAssignment).where(RoleAssignment.tenant_id == TENANT))
         await db.execute(delete(AgentOwner).where(AgentOwner.tenant_id == TENANT))
         db.add(AgentOwner(tenant_id=TENANT, client_id="alice-agent", owner="alice"))
         db.add(AgentOwner(tenant_id=TENANT, client_id="svc-bot", owner="admin"))
