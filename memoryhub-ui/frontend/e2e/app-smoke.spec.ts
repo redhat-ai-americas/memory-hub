@@ -90,7 +90,7 @@ for (const role of ['user', 'admin'] as const) {
       // The search mock answers one page of max_results (10) memories.
       await expect(page.locator('.res')).toHaveCount(10);
       expect(bff.calls).toContain('POST /api/search');
-      await expect(page.getByText('Saved queries')).toHaveCount(0);
+      await expect(page.getByText('Saved queries')).toBeVisible();
       expectClean(bff, errors);
     });
 
@@ -150,7 +150,7 @@ test('admin: client creation follows the server capability', async ({ page }) =>
   await page.goto('/#/clients');
   await expect(page.getByRole('button', { name: 'New service client' })).toBeDisabled();
   await page.goto('/#/identities');
-  await expect(page.getByRole('button', { name: 'New service client' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'New service identity' })).toBeDisabled();
 });
 
 test('admin: individual activity controls stay hidden', async ({ page }) => {
