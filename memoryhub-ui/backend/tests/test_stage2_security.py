@@ -144,7 +144,7 @@ async def test_bootstrap_endpoints_use_existing_oauth_proxy_contract_and_real_co
     assert counts.json() == {"memories": 4, "review_queue": 2}
     assert features.json() == {}
     assert logout.json() == {"ok": True, "redirect": "/oauth/sign_out", "method": "GET"}
-    assert unsupported_login.status_code == 405
+    assert unsupported_login.status_code == 404
     review_sql = str(db.execute.await_args_list[1].args[0].compile(compile_kwargs={"literal_binds": True}))
     assert "tenant-a" in review_sql and "p1" in review_sql
     assert "review_requests.state = 'open'" in review_sql
