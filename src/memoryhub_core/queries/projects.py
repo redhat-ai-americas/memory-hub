@@ -41,9 +41,9 @@ async def human_membership(db: AsyncSession, access: Access, name: str, *, admin
         stmt = stmt.where(Project.archived_at.is_(None))
     rows = (await db.execute(stmt)).scalars().all()
     if admin:
-        return any(row.role in PROJECT_MANAGER_ROLES for row in rows)
+        return any(role in PROJECT_MANAGER_ROLES for role in rows)
     if writer:
-        return any(row.role in PROJECT_WRITER_ROLES for row in rows)
+        return any(role in PROJECT_WRITER_ROLES for role in rows)
     return bool(rows)
 
 
