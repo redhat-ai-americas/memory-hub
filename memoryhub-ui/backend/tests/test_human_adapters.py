@@ -171,7 +171,7 @@ def test_project_detail_requires_membership_for_invite_only(client):
     project = SimpleNamespace(name="p", tenant_id="tenant-a", invite_only=True)
     db.execute.side_effect = [result(project), result(items=[])]
     assert http.get("/api/projects/p").status_code == 404
-    db.execute.side_effect = [result(project), result(items=[SimpleNamespace(role="member")])]
+    db.execute.side_effect = [result(project), result(items=["member"])]
     with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
                return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock,
@@ -205,7 +205,7 @@ def test_project_focus_history_uses_project_content_grants(client, role, member,
     )
     project = SimpleNamespace(name="p", tenant_id="tenant-a", invite_only=invite_only)
     db.execute.side_effect = [
-        result(project), result(items=[SimpleNamespace(role="member")] if member else []),
+        result(project), result(items=["member"] if member else []),
         result(items=[]),
     ]
     focus = MagicMock()
@@ -316,7 +316,7 @@ def test_memory_project_create_requires_live_membership(client):
     http, db, set_access = client
     project = SimpleNamespace(name="p", tenant_id="tenant-a")
     db.execute.side_effect = [
-        result(project), result(items=[]), result(project), result(items=[SimpleNamespace(role="admin")]),
+        result(project), result(items=[]), result(project), result(items=["admin"]),
     ]
     with patch("src.human_adapters.core_create_memory", new_callable=AsyncMock,
                return_value=(SimpleNamespace(id=uuid.uuid4()), {})) as write:
@@ -394,7 +394,7 @@ def test_version_allows_clean_content_without_a_duplicate_gate(client):
 def test_branch_inherits_parent_boundary(client):
     http, db, _ = client
     own = node(scope="project", scope_id="p")
-    db.execute.side_effect = [result(own), result(items=[SimpleNamespace(role="member")])]
+    db.execute.side_effect = [result(own), result(items=["member"])]
     with patch("src.human_adapters.core_create_memory", new_callable=AsyncMock,
                return_value=(SimpleNamespace(id=uuid.uuid4()), {})) as write:
         response = http.post(f"/api/memory/{own.id}/branches", json={"branch_type": "rationale", "content": "why"})
