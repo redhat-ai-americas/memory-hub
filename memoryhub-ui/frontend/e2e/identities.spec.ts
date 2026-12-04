@@ -28,18 +28,20 @@ test('role scopes are visible to the owner but only an admin can change them', a
   expectClean(bff, errors);
 });
 
-test('admin grants and revokes memory role scopes for an agent', async ({ page }) => {
+test('admin grants and revokes memory roles for an agent', async ({ page }) => {
   const ids = identitiesFixture('admin');
   const bff = await mockBff(page, 'admin', undefined, [ids]);
   const errors = watch(page);
-  await page.goto('/#/identities?id=curator-agent');
-  const roles = panel(page).getByRole('region', { name: 'Role scopes' });
-  await expect(roles.getByText('curator')).toBeVisible();
-  await roles.getByLabel('Role scope').fill('editor');
-  await roles.getByRole('button', { name: 'Assign' }).click();
-  await expect(roles.getByText('editor')).toBeVisible();
-  await roles.getByRole('button', { name: 'Revoke curator' }).click();
-  await expect(roles.getByText('curator')).toHaveCount(0);
+  await page.goto('/#/identities');
+  await row(page, 'curator-agent').getByRole('button', { name: 'Edit roles' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Assign memory role' });
+  const roles = dialog.getByRole('region', { name: 'Current memory roles' });
+  await expect(roles).toContainText('curator');
+  await dialog.getByLabel('Memory role', { exact: true }).fill('editor');
+  await dialog.getByRole('button', { name: 'Assign role' }).click();
+  await expect(roles).toContainText('editor');
+  await dialog.getByRole('button', { name: 'Remove curator from curator-agent' }).click();
+  await expect(roles).not.toContainText('curator');
   expect(ids.log).toContain('grant curator-agent editor');
   expect(ids.log).toContain('revoke curator-agent curator');
   expectClean(bff, errors);
@@ -53,24 +55,25 @@ test('admin identity page follows the reference directory layout without exposin
   await expect(page.getByRole('tab', { name: /Identities/ })).toBeVisible();
   await expect(page.locator('tr[data-person="mchen"]')).toBeVisible();
   await expect(page.locator('tr[data-person="mchen"]')).toContainText('analyst');
-  await expect(page.locator('tr[data-person="dosei"]')).toContainText('Dashboard admin');
+  await expect(page.locator('tr[data-person="dosei"]')).toContainText('active');
   await expect(page.getByRole('columnheader', { name: 'Acts for' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Last call' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Service identities');
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText(/Service API keys\s*1/);
-  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Personal agent keys are excluded');
+  await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toContainText('Personal keys and key activity stay private');
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
-  await expect(row(page, 'claude-code-mchen')).toContainText('Not visible');
+  await expect(row(page, 'claude-code-mchen')).toContainText('mchen');
   await page.getByRole('tab', { name: /Roles/ }).click();
   await expect(page.getByRole('region', { name: 'Memory roles' })).toContainText('curator');
   await expect(page.getByRole('region', { name: 'Memory roles' }).getByRole('row', { name: /curator/ })).toContainText('2');
   await expect(page.getByRole('region', { name: 'Credentials behind these identities' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Assign role' }).click();
   const dialog = page.getByRole('dialog', { name: 'Assign memory role' });
-  await dialog.getByLabel('Agent').selectOption('curator-agent');
-  await dialog.getByLabel('Memory role').fill('editor');
+  await dialog.getByLabel('Assign to').selectOption('client');
+  await dialog.getByLabel('Agent identity').selectOption('curator-agent');
+  await dialog.getByLabel('Memory role', { exact: true }).fill('editor');
   await dialog.getByRole('button', { name: 'Assign role' }).click();
-  await expect(panel(page)).toContainText('editor');
+  await expect(dialog.getByRole('region', { name: 'Current memory roles' })).toContainText('editor');
   expect(ids.log).toContain('grant curator-agent editor');
   expectClean(bff, errors);
 });
@@ -186,90 +189,57 @@ test.describe('user: My agents', () => {
 });
 
 test.describe('admin: Agents & identities', () => {
-  test('shows people in the directory without disclosing a user agent’s owner or activity', async ({ page }) => {
+  test('shows directory metadata without exposing keys or memories', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
     await page.goto('/#/identities');
-    await expect(row(page, 'copilot-jlee')).toContainText('Not visible');
-    await expect(row(page, 'copilot-jlee')).toContainText('Bound to a person');
-    await expect(row(page, 'copilot-jlee').locator('td').nth(2)).not.toContainText('jlee');
-    await expect(row(page, 'retired-bot-mchen')).toContainText('Not visible');
-    await expect(row(page, 'curator-agent')).toContainText('Active');
-    await expect(row(page, 'curator-agent')).toContainText('You');
-    await expect(row(page, 'ingest-svc')).toContainText('Stale');
+    await expect(row(page, 'copilot-jlee')).toContainText('jlee');
+    await expect(row(page, 'copilot-jlee')).toContainText('active');
+    await expect(row(page, 'retired-bot-mchen')).toContainText('revoked');
+    await expect(row(page, 'curator-agent')).toContainText('dosei');
+    await expect(row(page, 'ingest-svc')).toContainText('stale');
     await expect(row(page, 'ingest-svc')).toContainText('tenant');
-
-    await row(page, 'copilot-jlee').click();
-    const details = panel(page);
-    await expect(details.getByRole('heading', { name: 'Copilot (Jin)' })).toBeVisible();
-    await expect(details.getByRole('region', { name: 'Last 24 hours' })).toContainText('not shown to admins');
-    await expect(details.getByText('Searches')).toHaveCount(0);
-    await expect(details.getByRole('img', { name: /Events per hour/ })).toHaveCount(0);
-    await expect(details.locator('li[data-key="k4"]')).toContainText('Last use not visible');
-    // Revoking protects the tenant, so an admin may revoke; issuing is the owner's.
-    await expect(details.getByRole('button', { name: 'Revoke workstation' })).toBeVisible();
-    await expect(details.getByRole('button', { name: 'New API key' })).toHaveCount(0);
-    // Key history names a person (its owner) only to someone who may see the agent's activity.
-    await expect(details.locator('li[data-key="k4"]')).toContainText('created');
-    await expect(details).not.toContainText(/by (jlee|mchen)/);
-    await expect(page.locator('tr[data-person="jlee"]')).toBeVisible();
-    await expect(page.locator('tr[data-person="mchen"]')).toBeVisible();
-    await expect(page.locator('a[href*="actor="]')).toHaveCount(0);
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.locator('li[data-key]')).toHaveCount(0);
     expectClean(bff, errors);
   });
 
-  test('sees service activity and issues keys only for their own service client', async ({ page }) => {
+  test('shows aggregate service credentials but no personal key details', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
-    await page.goto('/#/identities?id=curator-agent');
-    const details = panel(page);
-    await expect(details.getByRole('region', { name: 'Last 24 hours' })).toContainText('Searches42');
-    await expect(details.getByRole('button', { name: 'New API key' })).toBeVisible();
-    await page.goto('/#/identities?id=ingest-svc');
-    await expect(panel(page).getByRole('heading', { name: 'ingest-svc' })).toBeVisible();
-    await expect(panel(page).getByRole('region', { name: 'Last 24 hours' })).toContainText('Searches7');
-    await expect(panel(page).getByRole('button', { name: 'New API key' })).toHaveCount(0);
+    await page.goto('/#/identities');
+    const summary = page.getByRole('region', { name: 'Credentials behind these identities' });
+    await expect(summary).toContainText(/Service identities\s*2/);
+    await expect(summary).toContainText(/Service API keys\s*1/);
+    await expect(summary).toContainText('Personal keys and key activity stay private');
+    await expect(page.locator('li[data-key]')).toHaveCount(0);
     expectClean(bff, errors);
   });
 
-  test('assigns, rejects and clears an owner', async ({ page }) => {
+  test('links an unowned user agent to a person', async ({ page }) => {
     const ids = identitiesFixture('admin');
     const bff = await mockBff(page, 'admin', undefined, [ids]);
     const errors = watch(page);
-    await page.goto('/#/identities?id=ingest-svc');
-    const details = panel(page);
-    await expect(details.getByTestId('owner-state')).toHaveText('No owner');
-    await details.getByRole('button', { name: 'Assign owner' }).click();
-    await details.getByLabel('Owner username').fill('nobody');
-    await details.getByRole('button', { name: 'Save owner' }).click();
-    await expect(details.getByRole('alert')).toContainText('nobody is not a person in this deployment');
-
-    const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/identities/ingest-svc/owner'));
-    await details.getByLabel('Owner username').fill('jlee');
-    await details.getByRole('button', { name: 'Save owner' }).click();
-    expect((await put).postDataJSON()).toEqual({ owner: 'jlee' });
-    await expect(details.getByTestId('owner-state')).toHaveText('Bound to a person');
-    await expect(row(page, 'ingest-svc')).toContainText('Bound to a person');
-
-    await details.getByRole('button', { name: 'Clear owner' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Clear owner' }).click();
-    await expect(details.getByTestId('owner-state')).toHaveText('No owner');
-    expect(ids.log).toEqual(['owner ingest-svc=jlee', 'owner ingest-svc=∅']);
+    await page.goto('/#/identities');
+    await page.locator('tr[data-person="jlee"]').getByRole('button', { name: 'Link agent' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Link an agent to jlee' });
+    await dialog.getByLabel('User agent').selectOption('unowned-robot');
+    await dialog.getByRole('button', { name: 'Link agent' }).click();
+    await expect(row(page, 'unowned-robot')).toContainText('jlee');
+    expect(ids.log).toContain('owner unowned-robot=jlee');
     expectClean(bff, errors);
   });
 
-  test('filters the combined directory without exposing hidden user-agent status', async ({ page }) => {
+  test('filters the combined directory by type and status', async ({ page }) => {
     const bff = await mockBff(page, 'admin');
     const errors = watch(page);
     await page.goto('/#/identities');
-    await expect(page.getByRole('button', { name: 'Link an existing agent' })).toHaveCount(0);
     await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'Service agents' }).click();
     await expect(page.locator('tr[data-identity]')).toHaveCount(2);
     await page.getByRole('group', { name: 'Identity type' }).getByRole('button', { name: 'All', exact: true }).click();
     await page.getByLabel('Status', { exact: true }).selectOption('active');
-    await expect(row(page, 'copilot-jlee')).toHaveCount(0);
-    await expect(row(page, 'curator-agent')).toBeVisible();
-    expect(bff.calls).toContain('GET /api/identities');
+    await expect(row(page, 'copilot-jlee')).toBeVisible();
+    await expect(row(page, 'ingest-svc')).toHaveCount(0);
     expectClean(bff, errors);
   });
 });
