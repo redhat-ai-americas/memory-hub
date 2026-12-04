@@ -840,11 +840,6 @@ async def update_entity(entity_id: uuid.UUID, body: EntityUpdateBody, db: DbDep,
             and (body.entity_type is None or body.entity_type == _entity_type(entity))
             and (body.aliases is None or sorted(set(body.aliases)) == sorted(_aliases(entity)))):
         raise HTTPException(status_code=422, detail="Entity details are unchanged")
-    changed_fields = [field for field in ("name", "entity_type", "aliases")
-                      if getattr(body, field) is not None]
-    event_type = "entity.renamed" if new_name.strip().lower() != entity.content.lower() else "entity.updated"
-    _record_human_audit(db, access, event_type, "entity", entity.owner_id, entity.id,
-                        {"fields": changed_fields})
     try:
         changed = await rename_entity(
             entity_id, new_name, db, embedding,
