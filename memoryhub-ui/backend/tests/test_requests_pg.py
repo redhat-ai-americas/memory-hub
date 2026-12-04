@@ -139,12 +139,11 @@ async def test_only_the_current_active_version_can_be_promoted(req):
     assert await _rows(req, ReviewRequest, tenant_id=TENANT) == []
 
 
-async def test_a_personal_memory_can_be_proposed_for_the_organization(req):
+async def test_a_personal_memory_must_first_be_shared_with_a_project(req):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
     made = await _submit(req["http"], kind="shared_knowledge", memory_id=str(personal.id),
                          target_scope="organizational")
-    assert made.status_code == 201, made.text
-    assert (made.json()["from_scope"], made.json()["to_scope"]) == ("user", "organizational")
+    assert made.status_code == 422, made.text
 
 
 async def test_project_access_requests(req):
