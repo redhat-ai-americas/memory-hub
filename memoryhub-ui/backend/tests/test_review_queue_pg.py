@@ -33,8 +33,8 @@ from memoryhub_core.models.project import ProjectMembership
 from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.queries import review_queue as queue_queries
 from memoryhub_core.queries import summaries as summary_queries
-from memoryhub_core.services import personal_sharing, review_queue
 from memoryhub_core.services import requests as request_service
+from memoryhub_core.services import review_queue
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.memory import delete_memory
 from sqlalchemy import delete, select, text, update
@@ -153,34 +153,6 @@ async def test_admin_decides_owner_requested_promotion_without_reading_personal_
     # The requester sees the reviewer's read and decision in their activity (C1 reads owner_id).
     assert {(e.actor_id, e.owner_id) for e in await _rows(
         req, AuditLog, AuditLog.event_type.in_(["request.read", "request.decided"]))} == {("admin", "alice")}
-
-
-async def test_invited_proposal_keeps_source_owner_and_revocation_blocks_approval(req):
-    first = await req["seed"]("Owner's shared procedure", scope="user", owner="alice", actor="alice")
-    second = await req["seed"]("Owner's second procedure", scope="user", owner="alice", actor="alice")
-    async with req["sessions"]() as db:
-        await personal_sharing.set_sharing_enabled(db, ALICE, True)
-        first_invite = await personal_sharing.invite_to_propose(db, ALICE, first.id, "carol")
-        second_invite = await personal_sharing.invite_to_propose(db, ALICE, second.id, "carol")
-        await db.commit()
-
-    approved_id = await _submit(req, CAROL, kind="promotion", memory_id=first.id,
-                                target_scope="project", project="atlas-p")
-    rejected_id = await _submit(req, CAROL, kind="promotion", memory_id=second.id,
-                                target_scope="project", project="atlas-p")
-    await _decide(req, ADMIN, approved_id)
-    published = (await _rows(req, AuditLog, AuditLog.event_type == "request.decided"))[0].event_metadata
-    copy = (await _rows(req, MemoryNode, MemoryNode.id == uuid.UUID(published["published_memory_id"])))[0]
-    assert (copy.owner_id, copy.scope, copy.scope_id) == ("alice", "project", "atlas-p")
-    assert copy.metadata_["promoted_from"]["promoted_by"] == "carol"
-
-    async with req["sessions"]() as db:
-        await personal_sharing.revoke_invitation(db, ALICE, second_invite.id)
-        await db.commit()
-    with pytest.raises(RequestValidationError, match="no longer permits"):
-        await _decide(req, ADMIN, rejected_id)
-    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == rejected_id)] == ["open"]
-    assert first_invite.id != second_invite.id
 
 
 async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see_the_memory(req):

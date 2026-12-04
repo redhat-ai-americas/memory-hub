@@ -52,8 +52,8 @@ from memoryhub_core.exceptions import (
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.queries import memories as memory_queries
-from memoryhub_core.queries import personal_sharing as sharing_queries
 from memoryhub_core.queries import projects as project_queries
+from memoryhub_core.queries import promotion_ownership
 from memoryhub_core.queries import requests as request_queries
 from memoryhub_core.queries import review_queue as queue_queries
 from memoryhub_core.services import admin as moderation
@@ -175,9 +175,9 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
             raise RequestValidationError("The memory changed since the request was made; reject it and ask again")
         owner = None
         if node.scope == "user":
-            owner = await sharing_queries.consenting_owner(session, node, request.requested_by, lock=True)
-            if owner is None:
-                raise RequestValidationError("The owner no longer permits this promotion")
+            if not await promotion_ownership.requester_owns(session, node, request.requested_by):
+                raise RequestValidationError("The requester no longer owns this personal memory")
+            owner = request.requested_by
         if request.target_scope == "project" and request.target_scope_id not in await get_projects_for_user(
                 session, request.requested_by):
             raise RequestValidationError("The requester is no longer a member of the target project")
