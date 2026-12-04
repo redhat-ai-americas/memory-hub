@@ -267,6 +267,14 @@ def test_every_call_uses_the_explicit_context(oc, tmp_path):
     assert calls and all(call[:2] == ["--context", "ctx"] for call in calls)
 
 
+def test_missing_context_fails_before_any_oc_call(tmp_path, monkeypatch):
+    monkeypatch.delenv("MEMORYHUB_CONTEXT", raising=False)
+    done = subprocess.run([BASH, str(SCRIPT), "list"], capture_output=True, text=True,
+                          env={**os.environ, "PATH": str(tmp_path)}, timeout=10)
+    assert done.returncode != 0
+    assert "--context or MEMORYHUB_CONTEXT is required" in done.stderr
+
+
 
 def test_export_lists_snapshots_bindings_for_a_rollback(oc):
     oc("grant", "--admin", "--person", "alice")
