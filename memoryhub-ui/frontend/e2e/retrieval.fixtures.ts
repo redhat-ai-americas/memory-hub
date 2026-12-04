@@ -1,4 +1,5 @@
 import type { BffFixture, Role } from './fixtures';
+import { searchHealth } from './search.fixtures';
 
 const now = new Date().toISOString();
 const memory = '11111111-1111-4111-8111-111111111111';
@@ -49,7 +50,7 @@ export function createRetrievalMock(_role: Role): BffFixture & { state: { checks
       }
       if (path.startsWith('/api/checks/runs/')) return state.runs.find((run) => run.id === path.split('/').at(-1));
       if (path === '/api/search/health') {
-        if (!url.searchParams.has('days')) return { embedding: 'available', reranker: 'available' };
+        if (!url.searchParams.has('days')) return searchHealth();
         return { days: Number(url.searchParams.get('days')), scope: role === 'admin' ? 'service_and_own' : 'own', runs: role === 'admin' ? 2 : 3, latency: { p50: 35, p95: 80 }, avg: { matched: 10, returned: 5, tokens: 200 }, empty_share: 0.1, vector_share: 0.8, stages: [{ name: 'retrieval', p50: 25 }, { name: 'recheck', p50: 4 }], stages_p95: [], cut: { filters: 0.2, limit: 0.1 }, sources: { playground: 2, check: 1 }, rerank: { on: 2, off: 1 }, by_day: [{ date: now.slice(0, 10), runs: 3 }] };
       }
       if (path === '/api/operations') {
