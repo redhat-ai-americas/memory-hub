@@ -137,7 +137,7 @@ class AuthSession(Base):
 
 
 class HumanIdentity(Base):
-    """Verified people (table owned by the core migration 034_human_identities).
+    """Verified people (table owned by the core migration 038_human_identities).
 
     Shared with the dashboard BFF: one row per person per tenant, keyed by
     the identity source ``(issuer, subject)``; ``id`` is the durable user id.
