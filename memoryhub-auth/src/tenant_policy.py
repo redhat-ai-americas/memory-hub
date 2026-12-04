@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from memoryhub_policy import CLIENT_POLICY_DEFAULTS, client_policy_values
 from src.models import TenantSettingsDocument
 
 READ_SCOPES = {"memory:read", "memory:read:user", "memory:read:project",
@@ -27,9 +28,9 @@ def validate_client_scopes(scopes: list[str], identity_type: str) -> None:
 
 @dataclass(frozen=True)
 class ClientPolicy:
-    connection_methods: str = "oauth_keys"
-    key_lifetime_days: int = 90
-    key_lifetime_max_days: int = 365
+    connection_methods: str = CLIENT_POLICY_DEFAULTS["connection_methods"]
+    key_lifetime_days: int = CLIENT_POLICY_DEFAULTS["key_lifetime_days"]
+    key_lifetime_max_days: int = CLIENT_POLICY_DEFAULTS["key_lifetime_max_days"]
 
     def allows_keys(self) -> bool:
         return self.connection_methods != "oauth"
@@ -48,9 +49,4 @@ async def client_policy(session: AsyncSession, tenant_id: str) -> ClientPolicy:
     row = (await session.execute(select(TenantSettingsDocument.values).where(
         TenantSettingsDocument.tenant_id == tenant_id,
     ))).scalar_one_or_none()
-    quotas = (row or {}).get("quotas") or {}
-    return ClientPolicy(
-        connection_methods=quotas.get("connection_methods", "oauth_keys"),
-        key_lifetime_days=quotas.get("key_lifetime_days", 90),
-        key_lifetime_max_days=quotas.get("key_lifetime_max_days", 365),
-    )
+    return ClientPolicy(**client_policy_values(row))
