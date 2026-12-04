@@ -20,7 +20,6 @@ export default function knowledgeFixture(_role: Role): BffFixture {
       ['GET', /^\/api\/context-packs$/], ['POST', /^\/api\/context-packs$/],
       ['GET', /^\/api\/context-packs\/[^/]+$/], ['PATCH', /^\/api\/context-packs\/[^/]+$/],
       ['DELETE', /^\/api\/context-packs\/[^/]+$/], ['GET', /^\/api\/context-packs\/[^/]+\/markdown$/],
-      ['GET', /^\/api\/me\/prefs$/],
     ],
     respond: (_viewer, method, path, _url, body) => {
       if (path === '/api/knowledge') return { items: [
@@ -46,7 +45,6 @@ export default function knowledgeFixture(_role: Role): BffFixture {
         id: memoryId, memory_id: memoryId, title: 'Atlas torque setting', scope: 'project',
         scope_id: 'atlas-planner', source: 'agent', version: 1, audience: 'Atlas members', updated_at: now,
       }] };
-      if (path === '/api/me/prefs') return { prefs: { write: { default_scope: 'user', default_weight: 0.7 } } };
       if (path === '/api/documents' && method === 'GET') return { items: document ? [document] : [] };
       if (path === '/api/documents' && method === 'POST') {
         const fields = body as { title: string; body: string; mime: string; project: string | null };
