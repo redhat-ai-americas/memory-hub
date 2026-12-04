@@ -29,7 +29,6 @@ export const BFF_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/graph\/all$/],
   ['GET', /^\/api\/graph\/neighbourhood$/],
   ['GET', /^\/api\/graph\/search$/],
-  ['POST', /^\/api\/search$/],
   ['GET', /^\/api\/memories\/export$/],
   ['GET', /^\/api\/memory\/[^/]+\/context$/],
   ['GET', /^\/api\/me$/],
@@ -282,27 +281,6 @@ const graphAll = {
   metadata_only: false,
 };
 
-const searchResponse = (role: Role) => ({
-  run_as: me(role).username,
-  retrieval: 'vector',
-  rerank: 'not_configured',
-  stages: [{ name: 'Core search', ms: 12.5, detail: 'Human scope applied before retrieval and verified per result' }],
-  total_ms: 12.5,
-  candidates: 2,
-  omitted_count: 0,
-  weight_filtered: 0,
-  returned: 2,
-  full_count: 1,
-  stub_count: 1,
-  tokens: 40,
-  results: [
-    { rank: 1, id: memoryId, scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', stub: 'Gripper torque limit is 11.5 N·m', content: 'Gripper torque limit is 11.5 N·m. Full text.', delivery: 'full', weight: 0.9, version: 2, relevant_until: null, temporal_status: 'current', historical: false, scores: { vector: null, text: null, focus: null, rrf: 0.82, rerank: null, weight: 0.9 }, tokens: 30 },
-    { rank: 2, id: otherMemoryId, scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', stub: 'Path planner budget is 40 ms', content: null, delivery: 'stub', weight: 0.6, version: 1, relevant_until: null, temporal_status: 'current', historical: false, scores: { vector: null, text: null, focus: null, rrf: 0.61, rerank: null, weight: 0.6 }, tokens: 10 },
-  ],
-  assembled_context: 'Gripper torque limit is 11.5 N·m. Full text.\n\nPath planner budget is 40 ms',
-  explain: [],
-});
-
 function respond(role: Role, method: string, path: string, url: URL, body: unknown): unknown {
   const user = role === 'user';
   if (/\/api\/memory\/[^/]+\/context$/.test(path)) return context(role);
@@ -395,7 +373,6 @@ function respond(role: Role, method: string, path: string, url: URL, body: unkno
       provenance: [],
       conflicts: [],
     };
-  if (path === '/api/search') return searchResponse(role);
   if (path === '/api/memories/export') return 'export';
   if (path === '/api/graph/search') return [{ id: memoryId, score: 0.82 }, { id: otherMemoryId, score: 0.61 }];
   if (path === '/api/entities')
