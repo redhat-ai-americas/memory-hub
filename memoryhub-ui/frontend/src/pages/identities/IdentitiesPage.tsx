@@ -4,7 +4,7 @@ import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { Empty, ErrorState, Icon, Seg, SkLines, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { AdminIdentityDirectoryRow, IdentityStatus, IdentityView } from '@/types/identities';
+import type { AdminIdentityDirectoryRow, IdentitiesResponse, IdentityStatus, IdentityView } from '@/types/identities';
 import { avatarColor, initials } from '@/utils/format';
 import { CreateClientModal } from '../Clients';
 import { AdminDirectory } from './AdminDirectory';
@@ -33,7 +33,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
   const [q, setQ] = useState('');
   const [modal, setModal] = useState<null | 'create' | 'link'>(null);
   const [roleDialog, setRoleDialog] = useState<'new' | { kind: 'person' | 'client'; id: string } | null>(null);
-  const { data, error, loading, reload } = useApi(
+  const { data, error, loading, reload } = useApi<IdentitiesResponse<IdentityView | AdminIdentityDirectoryRow>>(
     () => isUser
       ? identitiesApi.identities<IdentityView>({ status: status || undefined })
       : identitiesApi.identities<AdminIdentityDirectoryRow>({}),

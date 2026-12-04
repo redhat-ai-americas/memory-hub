@@ -8,6 +8,7 @@ import { reply, type BffFixture, type Role } from './fixtures';
 
 const IDENTITY_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/accounts$/],
+  ['GET', /^\/api\/accounts\/identity-directory$/],
   ['GET', /^\/api\/identities$/],
   ['POST', /^\/api\/identities\/link$/],
   ['GET', /^\/api\/identities\/[^/]+$/],
@@ -94,6 +95,11 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
     if (!c.last_used_at) return now - Date.parse(c.created_at) < STALE_AFTER_DAYS * DAY ? 'new' : 'stale';
     return now - Date.parse(c.last_used_at) >= STALE_AFTER_DAYS * DAY ? 'stale' : 'active';
   };
+  const directoryStatus = (c: Client) => {
+    if (!c.active) return 'revoked';
+    if (!c.last_used_at) return now - Date.parse(c.created_at) < STALE_AFTER_DAYS * DAY ? 'new' : 'stale';
+    return now - Date.parse(c.last_used_at) >= STALE_AFTER_DAYS * DAY ? 'stale' : 'active';
+  };
   const view = (c: Client) => ({
     client_id: c.client_id,
     name: c.client_name,
@@ -106,6 +112,15 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
     last_used_at: visible(c) ? c.last_used_at : null,
     status: status(c),
     ...(role === 'admin' ? { roles: [...(roles.get(c.client_id) ?? [])].sort() } : {}),
+  });
+  const directoryView = (c: Client) => ({
+    client_id: c.client_id,
+    name: c.client_name,
+    identity_type: c.identity_type,
+    acts_for: c.owner ?? (c.identity_type === 'service' ? 'tenant' : null),
+    last_call: c.last_used_at,
+    status: directoryStatus(c),
+    roles: [...(roles.get(c.client_id) ?? [])].sort(),
   });
   const keyView = (c: Client, k: Key) => ({ ...k, last_used_at: visible(c) ? k.last_used_at : null });
   const reachable = () => (role === 'user' ? clients.filter((c) => c.owner === viewer) : clients);
@@ -132,6 +147,14 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
   return {
     log,
     handle(method, path, body, url) {
+      if (method === 'GET' && path === '/api/accounts/identity-directory') {
+        if (role !== 'admin') return fail(403, 'Admin role required');
+        return ok({ items: [
+          { username: 'dosei', display_name: null, status: 'active', last_call: ago(0.05) },
+          { username: 'mchen', display_name: null, status: 'active', last_call: ago(0.1) },
+          { username: 'jlee', display_name: null, status: 'not_signed_in', last_call: null },
+        ] });
+      }
       if (method === 'GET' && path === '/api/accounts') {
         if (role !== 'admin') return fail(403, 'Admin role required');
         return ok({ items: [
@@ -151,7 +174,7 @@ export function createIdentitiesMock(role: Role, now = Date.now()): IdentitiesMo
         subject_roles: Object.fromEntries(subjects.map((subject) => [subject, [...(roles.get(subject) ?? [])]])) });
       }
       if (method === 'GET' && path === '/api/identities') {
-        let items = reachable().map(view);
+        let items = role === 'admin' ? reachable().map(directoryView) : reachable().map(view);
         const s = url.searchParams.get('status');
         const t = url.searchParams.get('type');
         if (s) items = items.filter((i) => i.status === s);
