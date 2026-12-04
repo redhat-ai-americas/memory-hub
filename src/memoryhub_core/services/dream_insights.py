@@ -10,6 +10,7 @@ import re
 import time
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -277,6 +278,7 @@ async def run_now(db: AsyncSession, access: Access, *, trigger: str = "manual",
 
 
 async def run_due(db: AsyncSession, *, allowed_users: set[str], embedding: EmbeddingService,
+                  eligible: Callable[[str, str], Awaitable[bool]] | None = None,
                   limit: int = 20, now: datetime | None = None) -> list[dict]:
     """Run due schedules under row locks so multiple BFF replicas cannot run one twice."""
     now = now or datetime.now(UTC)
@@ -290,11 +292,14 @@ async def run_due(db: AsyncSession, *, allowed_users: set[str], embedding: Embed
         attempted.add(key)
         access = Access(Principal(username=schedule.user_id, role="user", tenant_id=schedule.tenant_id))
         try:
-            if schedule.user_id not in allowed_users:
+            allowed = (await eligible(schedule.tenant_id, schedule.user_id)
+                       if eligible is not None else schedule.user_id in allowed_users)
+            if not allowed:
                 # Access lists are not the source of truth when dashboard roles
                 # come from OpenShift RBAC. Preserve the due time so a temporary
                 # denial (or an unavailable role source) cannot erase a person's
                 # saved schedule.
+                await db.rollback()
                 continue
             await load_human_grants(db, access)
             current = await settings(db, access)

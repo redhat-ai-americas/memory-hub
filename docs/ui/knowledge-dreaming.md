@@ -30,7 +30,10 @@ cannot read a person's Labs data.
 - Manual and scheduled runs use the same Core service. The BFF polls for due
   schedules; Core locks each schedule row with `SKIP LOCKED` so replicas cannot
   run it twice. The personal opt-out and current tenant policy are checked at
-  execution time. Schedule times are UTC.
+  execution time. When dashboard access comes from OpenShift RBAC, the BFF asks
+  Auth to recheck the scheduled person's current identity and group grants
+  before each run. A denied or unavailable check leaves the due time intact
+  for a later poll. Schedule times are UTC.
 - Dismissal writes only the decision. Acceptance rechecks current visibility
   and write permission; links, versions and consolidated memories use the
   existing Core mutation services. The decision and audit event share the

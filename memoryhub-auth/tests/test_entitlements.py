@@ -147,6 +147,22 @@ async def test_subject_check_uses_current_groups_not_remembered_ones(openshift):
 
 
 @pytest.mark.asyncio
+async def test_scheduled_owner_entitlement_checks_current_identity_and_groups(
+    openshift, client, db,
+):
+    await add_profile(db, "alice", "uid-alice")
+    path = "/admin/people/alice/entitlement?tenant_id=test-tenant"
+    assert (await client.get(path, headers=ADMIN)).json() == {"allowed": True}
+    openshift.revoke_all()
+    assert (await client.get(path, headers=ADMIN)).json() == {"allowed": False}
+    openshift.grant("alice")
+    openshift.users["alice"] = "recreated-uid"
+    assert (await client.get(path, headers=ADMIN)).json() == {"allowed": False}
+    openshift.down = True
+    assert (await client.get(path, headers=ADMIN)).status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_b64_group_members_are_decoded(openshift):
     openshift.groups = {"admins": ["b64:a3ViZTphZG1pbg=="]}
     assert await entitlements.groups_of("kube:admin") == ["admins"]
