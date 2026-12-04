@@ -150,6 +150,22 @@ class ProjectAlreadyExistsError(Exception):
         super().__init__(f"Project '{project_id}' already exists")
 
 
+class CampaignNotFoundError(Exception):
+    """The campaign is absent from the actor's tenant."""
+
+
+class CampaignAlreadyExistsError(Exception):
+    """The actor's tenant already has a campaign with this name."""
+
+
+class IdentityForbiddenError(PermissionError):
+    """The caller may not change this identity (for example, a User reassigning an agent's owner)."""
+
+
+class IdentityConflictError(ValueError):
+    """The identity cannot take this owner (already bound, or the name belongs to a person)."""
+
+
 class MembershipNotFoundError(Exception):
     """Raised when a project membership does not exist."""
 
@@ -165,6 +181,56 @@ class LastAdminError(Exception):
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
         super().__init__(f"Cannot remove the last admin from project '{project_id}'")
+
+
+class ProjectReadOnlyError(Exception):
+    """Raised when writing to an archived project or with a viewer membership."""
+
+    def __init__(self, project_id: str, reason: str) -> None:
+        self.project_id = project_id
+        self.reason = reason
+        detail = "is archived and read-only" if reason == "archived" else "grants you read-only (viewer) access"
+        super().__init__(f"Project '{project_id}' {detail}")
+
+
+class ProjectAccessDeniedError(Exception):
+    """Raised when the caller's live project role does not allow a step."""
+
+
+class ProjectNotEmptyError(Exception):
+    """Raised when deleting a project that still holds memories."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"Project '{project_id}' still holds memories")
+
+
+class ProjectStateError(Exception):
+    """Raised when a project lifecycle step does not match its current state."""
+
+
+class ProjectRoleError(Exception):
+    """Raised for an unknown role or a role change the caller may not make."""
+
+
+class LastOwnerError(Exception):
+    """Raised when a change would leave a project that has owners without one."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        super().__init__(f"Cannot remove the last owner from project '{project_id}'")
+
+
+class TeamNotFoundError(Exception):
+    """Raised when a team does not exist in the caller's tenant."""
+
+
+class TeamAlreadyExistsError(Exception):
+    """Raised when a team name is already used in the tenant."""
+
+
+class TeamMembershipError(Exception):
+    """Raised for a team join, leave or role change that is not allowed."""
 
 
 class EmbeddingServiceError(Exception):
@@ -254,3 +320,52 @@ class ThreadAccessDeniedError(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(f"Thread access denied: {reason}")
+
+
+class RequestNotFoundError(Exception):
+    """The request does not exist, is in another tenant, or is not the caller's to see."""
+
+    def __init__(self, request_id: uuid.UUID) -> None:
+        self.request_id = request_id
+        super().__init__(f"Request {request_id} not found")
+
+
+class RequestNotOpenError(ValueError):
+    """The request was already decided or withdrawn; both states are final."""
+
+    def __init__(self, request_id: uuid.UUID, state: str) -> None:
+        self.request_id = request_id
+        self.state = state
+        super().__init__(f"Request {request_id} is already {state}")
+
+
+class RequestSelfDecisionError(ValueError):
+    """A person may not decide their own request."""
+
+    def __init__(self, request_id: uuid.UUID) -> None:
+        self.request_id = request_id
+        super().__init__(f"Request {request_id} cannot be decided by its requester")
+
+
+class DuplicateRequestError(ValueError):
+    """The same ask is already open; withdraw it or wait for its decision."""
+
+    def __init__(self, existing_id: uuid.UUID | None) -> None:
+        self.existing_id = existing_id
+        super().__init__("An identical request is already open" + (f": {existing_id}" if existing_id else ""))
+
+
+class RequestValidationError(ValueError):
+    """The request is not a valid ask (wrong kind, target, role or memory state)."""
+
+
+class RequestForbiddenError(PermissionError):
+    """The caller may not submit this request (for example, an admin asking on a user's behalf)."""
+
+
+class DecisionUnavailableError(RuntimeError):
+    """The change a request asks for has no service in this deployment yet (for example, lifecycle before C7)."""
+
+
+class LifecycleConflictError(ValueError):
+    """The memory is not in a state this lifecycle change can apply to (for example, not deleted)."""
