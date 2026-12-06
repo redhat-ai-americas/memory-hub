@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from memoryhub_policy import CLIENT_POLICY_DEFAULTS, client_policy_values
+from memoryhub_core.policy import CLIENT_POLICY_DEFAULTS, client_policy_values
 from src.models import TenantSettingsDocument
 
 READ_SCOPES = {"memory:read", "memory:read:user", "memory:read:project",

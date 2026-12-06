@@ -31,10 +31,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from memoryhub_policy import CLIENT_POLICY_DEFAULTS
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
+from memoryhub_core.policy import CLIENT_POLICY_DEFAULTS
 from memoryhub_core.queries import quotas
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.curation.scanner import scan_content
