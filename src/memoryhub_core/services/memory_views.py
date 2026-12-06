@@ -43,6 +43,7 @@ from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries.audit import read_count
 from memoryhub_core.queries.deletion import delete_capabilities
 from memoryhub_core.queries.filters import MemoryFilters, QueryValidationError, browse_conditions
+from memoryhub_core.services import knowledge_documents
 from memoryhub_core.services.curation.similarity import get_similar_memories
 from memoryhub_core.services.exceptions import MemoryNotFoundError
 from memoryhub_core.services.memory import get_memory_history
@@ -668,7 +669,7 @@ async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
     def reference(value: object) -> str | None:
         return value if isinstance(value, str) and value else None
 
-    return {
+    provenance = {
         "source": memory["source"],
         "upstream_trust_level": memory["upstream_trust_level"],
         "actor_id": memory["actor_id"],
@@ -682,3 +683,8 @@ async def memory_source(db: AsyncSession, access: Access, memory_id: uuid.UUID) 
             if branch["branch_type"] == "provenance" and not branch["redacted"]
         ],
     }
+    try:
+        document_source = await knowledge_documents.memory_source(db, access, memory_id)
+    except LookupError:
+        document_source = {"linked": False}
+    return {**provenance, **document_source}
