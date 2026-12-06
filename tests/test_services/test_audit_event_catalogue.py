@@ -42,6 +42,12 @@ def test_dynamic_moderation_events_are_catalogued():
     assert EVENT_TYPES.keys() >= DYNAMIC
 
 
+def test_removed_personal_promotion_invitations_are_not_catalogued():
+    removed_events = {"sharing.preference_changed", "sharing.invited", "sharing.revoked"}
+    assert "sharing" not in audit_events.DOMAIN_LABELS
+    assert not EVENT_TYPES.keys() & removed_events
+
+
 def test_reading_sets_use_catalogued_names():
     for name in (*USE_EVENTS, *OWNER_VISIBLE_EVENTS, audit_events.SERVED_EVENT, audit_events.READ_EVENT):
         assert name in EVENT_TYPES, name

@@ -49,7 +49,6 @@ DOMAIN_LABELS = {
     "project": "Projects",
     "team": "Teams",
     "request": "Requests",
-    "sharing": "Personal sharing",
     "identity": "Agents & keys",
     "entity": "Entities",
     "retrieval": "Retrieval checks",
@@ -112,10 +111,6 @@ _EVENTS = (
     EventType("request.unassigned", REQUESTER, "Request handed back"),
     EventType("request.read", REQUESTER, "Request opened by a reviewer"),
     EventType("request.decided", REQUESTER, "Request decided"),
-    # Owner-controlled invitations to propose publishing personal memories.
-    EventType("sharing.preference_changed", ACTOR, "Promotion invitations changed"),
-    EventType("sharing.invited", ACTOR, "Promotion invitation sent"),
-    EventType("sharing.revoked", ACTOR, "Promotion invitation revoked"),
     # Agents, identities and API keys
     EventType("identity.linked", AGENT_PERSON, "Agent linked to its person"),
     EventType("identity.owner_changed", AGENT_PERSON, "Agent owner changed"),
