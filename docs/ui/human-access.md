@@ -175,9 +175,9 @@ identity-table metadata required by #726: identity status, a single last-call
 timestamp, and who an agent acts for. It returns no event details, activity
 counts, personal keys or memory data; its detail endpoint uses the same narrow
 projection. The People roster itself still has no last-active field. An Admin
-may assign a user agent to an exact SSO username before that person signs in;
-the owner binding gives access only to that username after authentication, and
-the UI offers people from the tenant account directory.
+can assign a user agent only to a person present in the tenant's known-people
+set; an unknown SSO username cannot be preassigned. The owner binding takes
+effect for that person on their next request.
 `tests/test_admin_privacy_pg.py`
 checks all of this end to end on Postgres. CI runs it with
 `MEMORYHUB_REQUIRE_PG=1`, so a missing database fails the job instead of
