@@ -166,6 +166,16 @@ async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see
                              MemoryNode.content == "Atlas deploys on Fridays"))
     assert len(published) == 1 and published[0].owner_id == "alice"
 
+    personal = await req["seed"]("Personal organizational proposal", scope="user", owner="alice", actor="alice")
+    personal_request = await _submit(req, ALICE, kind="promotion", memory_id=personal.id,
+                                     target_scope="organizational")
+    await _decide(req, PUBLISHER, personal_request)
+    published_personal = await _rows(
+        req, MemoryNode, MemoryNode.scope == "organizational", MemoryNode.tenant_id == TENANT,
+        MemoryNode.content == "Personal organizational proposal",
+    )
+    assert len(published_personal) == 1 and published_personal[0].owner_id == "alice"
+
 
 async def test_project_access_approval_adds_the_membership_and_rejection_does_not(req):
     first = await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
@@ -342,6 +352,7 @@ async def test_a_lifecycle_change_that_fails_leaves_the_request_open(req):
 
 async def test_the_queue_filter_and_the_reviewer_rule_agree(req):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
+    direct_personal = await req["seed"]("Direct organizational proposal", scope="user", owner="alice", actor="alice")
     note = await req["seed"]("Atlas deploys on Fridays")
     held = await req["seed"]("Held by policy")
     org = await req["seed"]("Org glossary", scope="organizational", owner="admin", actor="admin")
@@ -349,6 +360,7 @@ async def test_the_queue_filter_and_the_reviewer_rule_agree(req):
         await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
         await db.commit()
     await _submit(req, ALICE, kind="promotion", memory_id=personal.id, target_scope="project", project="atlas-p")
+    await _submit(req, ALICE, kind="promotion", memory_id=direct_personal.id, target_scope="organizational")
     await _submit(req, ALICE, kind="shared_knowledge", memory_id=note.id, target_scope="organizational")
     await _submit(req, DANA, kind="project_access", project="atlas-p", project_role="member")
     await _submit(req, DANA, kind="project_access", project="borealis-p", project_role="member")
@@ -358,7 +370,7 @@ async def test_the_queue_filter_and_the_reviewer_rule_agree(req):
             await request_service.create_hard_delete_request(db, ADMIN, memory.id, reason="Test")
             await db.commit()
     everything = await _rows(req, ReviewRequest, ReviewRequest.tenant_id == TENANT)
-    assert len(everything) == 7
+    assert len(everything) == 8
     for access in (ALICE, BOB, CAROL, DANA, ADMIN, ADMIN2, PUBLISHER):
         async with req["sessions"]() as db:
             _, listed = await queue_queries.queue(db, access, state="all")
@@ -366,6 +378,10 @@ async def test_the_queue_filter_and_the_reviewer_rule_agree(req):
         assert {r.id for r in listed} == expected, access.principal.username
         if access.principal.role != "admin":
             assert not listed
+    async with req["sessions"]() as db:
+        publisher_queue = (await queue_queries.queue(db, PUBLISHER, state="all"))[1]
+    assert any(r.memory_id == direct_personal.id and r.target_scope == "organizational"
+               for r in publisher_queue)
     async with req["sessions"]() as db:
         # admin2 moderates atlas-p (restore, the project hard delete) and administers it (joining).
         # The organizational hard delete needs the memory's owner as moderator, as can_moderate does.
