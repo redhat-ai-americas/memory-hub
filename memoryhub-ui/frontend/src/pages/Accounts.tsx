@@ -73,7 +73,7 @@ const Accounts: React.FC = () => {
 
   return <>
     <PageHeader title="Users & access" crumbs={[{ label: 'Users & access' }]}
-      description={`People in ${me?.tenant_id ?? 'this tenant'}, invitations, who can create an account, and what each role sees.`}
+      description={`People in ${me?.tenant_id ?? 'this tenant'}, OpenShift role assignments, invitations, and what each role can do.`}
       actions={<button type="button" className="btn bp" onClick={() => { setTab('invites'); setInviteOpen(true); }}><Icon.Plus /> Invite people</button>}
       tabs={<Tabs label="Users & access" value={tab} onChange={(value) => setTab(value as Tab)} tabs={[
         { value: 'people', label: 'People', count: data?.items.length ?? null },
@@ -98,14 +98,17 @@ const Accounts: React.FC = () => {
           </select>
         </div>
         <section className="card" aria-label="People">
-          {!rows.length ? <Empty title="No people match">OpenShift grants and signed-in profiles appear here.</Empty> : <div className="scroll"><table className="tbl mid"><thead><tr>
+          {!rows.length ? <Empty title="No people match">OpenShift grants and signed-in profiles appear here.</Empty> : <div className="scroll"><table className="tbl mid accounts-people-table"><colgroup>
+            <col className="account-person-col" /><col className="account-role-col" /><col className="account-source-col" /><col className="account-status-col" /><col className="account-actions-col" />
+          </colgroup><thead><tr>
             <th>Person</th><th>Tenant role</th><th>Grant source</th><th>Status</th><th>Actions</th>
           </tr></thead><tbody>{rows.map((row) => <tr key={row.username}>
             <td><b>{row.username}</b>{row.username === me?.username && <span className="sm muted"> (you)</span>}</td>
             <td>{row.role === 'admin' ? <span className="lbl role-pa">Platform admin</span> : row.role === 'user' ? <span className="lbl blue">User</span> : <span className="muted">No direct role</span>}</td>
             <td>{row.role_source === 'external' ? 'External binding' : row.role_source === 'direct' ? 'Dashboard binding' : row.role_source === 'lists' ? 'Deployment list' : 'Profile only'}</td>
             <td>{row.status === 'not_signed_in' ? 'Not signed in' : row.status === 'disabled' ? 'Suspended' : 'Active'}</td>
-            <td className="row-links">
+            <td className="account-actions">
+              <span className="row-links">
               {policy.data?.signup_mode === 'rbac' && row.role_source !== 'external' && row.username !== me?.username && <>
                 {row.role !== 'user' && <button className="link-btn" disabled={busy === row.username} onClick={() => setRole(row, 'user')}>Grant user</button>}
                 {row.role !== 'admin' && <button className="link-btn" disabled={busy === row.username} onClick={() => setRole(row, 'admin')}>Grant admin</button>}
@@ -113,6 +116,7 @@ const Accounts: React.FC = () => {
               </>}
               {row.id && row.username !== me?.username && <button className="link-btn" disabled={busy === row.username} onClick={() => setStatus(row)}>{row.status === 'disabled' ? 'Restore profile' : 'Suspend profile'}</button>}
               {row.username === me?.username && <span className="muted">Your account</span>}
+              </span>
             </td>
           </tr>)}</tbody></table></div>}
         </section>
@@ -134,11 +138,33 @@ const Accounts: React.FC = () => {
         {data?.group_grants.length ? <ul>{data.group_grants.map((grant) => <li key={`${grant.group}:${grant.role}`}>{grant.group} · {grant.role === 'admin' ? 'Platform admin' : 'User'}</li>)}</ul> : <Empty title="No teams">Direct dashboard grants may still provide access.</Empty>}
       </section> : <section className="card" aria-label="Sign-up and privacy policy">
         <h2 data-h="3">Sign-up & privacy policy</h2>
-        {policy.error ? <ErrorState error={policy.error} onRetry={policy.reload} /> : policy.data ? <dl className="detail-kv">
-          <div><dt>Dashboard access</dt><dd>{policy.data.signup_mode === 'rbac' ? 'OpenShift role assignments' : 'Deployment-managed user lists'}</dd></div>
-          <div><dt>Invitations</dt><dd>Single-use links for a specific SSO username, valid for seven days. Access is granted after the invited person signs in and accepts.</dd></div>
-          <div><dt>Personal memory</dt><dd>Platform administrators cannot read a person’s private memory or individual activity.</dd></div>
-        </dl> : <SkTable rows={3} cols={2} />}
+        {policy.error ? <ErrorState error={policy.error} onRetry={policy.reload} /> : policy.data ? <div className="account-policy-grid">
+          <section className="account-policy-block" aria-labelledby="account-creation-title">
+            <h3 id="account-creation-title">Who can create an account</h3>
+            {policy.data.signup_mode === 'rbac' ? <>
+              <p>Only a platform admin can invite someone to MemoryHub. Enter the person’s OpenShift SSO username.</p>
+              <p>After the person signs in through OpenShift and accepts the invitation, MemoryHub creates their dashboard role binding in OpenShift RBAC.</p>
+              <p className="sm muted">The cluster’s identity provider manages the OpenShift login account and credentials.</p>
+              <button type="button" className="btn bs" onClick={() => { setTab('invites'); setInviteOpen(true); }}>
+                <Icon.Plus /> Invite an OpenShift user
+              </button>
+            </> : <>
+              <p>Dashboard access follows deployment-managed user lists. An OpenShift administrator must add each username to the configured list.</p>
+              <p className="sm muted">This deployment is not using OpenShift role assignments for direct account access.</p>
+            </>}
+          </section>
+          <section className="account-policy-block" aria-labelledby="account-roles-title">
+            <h3 id="account-roles-title">What each role can do</h3>
+            <div className="account-role-summary">
+              <span className="lbl blue">User</span>
+              <p>Manage personal memories and owned agents. Read shared project, role, campaign, organizational, and enterprise memories where membership and policy allow.</p>
+            </div>
+            <div className="account-role-summary">
+              <span className="lbl role-pa">Platform admin</span>
+              <p>Manage dashboard access and tenant identities, and moderate shared scopes granted by OpenShift and tenant policy. Personal memories and individual activity stay private to their owners.</p>
+            </div>
+          </section>
+        </div> : <SkTable rows={3} cols={2} />}
       </section>}
     </div>
     {inviteOpen && <Modal title="Invite people" onClose={() => setInviteOpen(false)} actions={<>
