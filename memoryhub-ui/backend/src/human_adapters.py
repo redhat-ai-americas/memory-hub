@@ -505,13 +505,15 @@ async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: Acce
 
 
 @router.post("/api/memories/bulk")
-async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep, embedding: EmbeddingDep):
+async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep, embedding: OptionalEmbeddingDep):
     """Apply existing Core transitions only after full-set preflight."""
     if len(set(body.ids)) != len(body.ids):
         raise HTTPException(status_code=422, detail="Duplicate memory IDs")
     if body.action == "weight":
         if body.weight is None or body.target_id or body.relationship_type:
             raise HTTPException(status_code=422, detail="Weight is required without relationship options")
+        if embedding is None:
+            raise HTTPException(status_code=503, detail="Embedding service is not configured")
         try:
             result = await memory_moderation.bulk_set_weight(db, access, body.ids, body.weight, embedding)
             await db.commit()
@@ -559,12 +561,14 @@ async def _bulk_delete(ids: list[uuid.UUID], db: AsyncSession, access: AccessDep
             await db.rollback()
             raise HTTPException(status_code={"not_found": 404, "forbidden": 403, "conflict": 409}[code],
                                 detail="Memory cannot be deleted")
+        s3_refs_to_delete = result.pop("s3_refs_to_delete", [])
         await db.commit()
     except HTTPException:
         raise
     except Exception:
         await db.rollback()
         raise
+    await delete_s3_contents(s3_refs_to_delete)
     return result
 
 
