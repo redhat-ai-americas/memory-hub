@@ -45,10 +45,10 @@ from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src import human_adapters
 from src.authorization import Access, Principal, get_access
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.human_adapters import get_embedding_service, get_optional_embedding
 from src.main import app
 
 TENANT = "tenant-privacy"
@@ -118,8 +118,14 @@ async def env(database):
     app.dependency_overrides[get_db] = db_dep
     app.dependency_overrides[get_access] = lambda: who["access"]
     app.dependency_overrides[get_settings] = lambda: Settings(ui_tenant_id=TENANT, embedding_url="mock", mcp_server_url="http://127.0.0.1:9/")
-    app.dependency_overrides[get_embedding_service] = lambda: embedding
-    app.dependency_overrides[get_optional_embedding] = lambda: embedding
+    app.dependency_overrides[human_adapters.get_embedding_service] = lambda: embedding
+    # The optional dependency was named get_optional_embedding before #772 and
+    # get_browse_embedding after that PR. Override the actual function referenced
+    # by OptionalEmbeddingDep so tests work at every point in the stacked PRs.
+    optional_embedding_dependency = getattr(human_adapters, "get_browse_embedding", None)
+    if optional_embedding_dependency is None:
+        optional_embedding_dependency = human_adapters.get_optional_embedding
+    app.dependency_overrides[optional_embedding_dependency] = lambda: embedding
 
     def act_as(name: str, role: str = "user") -> None:
         grants = {
