@@ -111,8 +111,6 @@ async def test_promotion_request_is_the_requesters_own(req):
     ("dana", {"kind": "promotion", "target_scope": "organizational"}, 404),
     # A reader who may not change the memory cannot promote it.
     ("alice", {"kind": "promotion", "target_scope": "organizational", "memory": "org"}, 403),
-    # A personal memory goes to a project first: Admins review organizational publishing (#667).
-    ("alice", {"kind": "promotion", "target_scope": "organizational", "memory": "personal"}, 422),
 ])
 async def test_invalid_promotions(req, who, body, status):
     project_note = await req["seed"]("Atlas deploys on Fridays")
@@ -139,11 +137,16 @@ async def test_only_the_current_active_version_can_be_promoted(req):
     assert await _rows(req, ReviewRequest, tenant_id=TENANT) == []
 
 
-async def test_a_personal_memory_must_first_be_shared_with_a_project(req):
+@pytest.mark.parametrize("kind", ["promotion", "shared_knowledge"])
+async def test_a_personal_memory_can_be_published_directly_to_organizational_scope(req, kind):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
-    made = await _submit(req["http"], kind="shared_knowledge", memory_id=str(personal.id),
-                         target_scope="organizational")
-    assert made.status_code == 422, made.text
+    made = await _submit(req["http"], kind=kind, memory_id=str(personal.id),
+                         target_scope="organizational", reason="Publish for the organization")
+    assert made.status_code == 201, made.text
+    assert (made.json()["from_scope"], made.json()["to_scope"], made.json()["state"]) == (
+        "user", "organizational", "open",
+    )
+    assert made.json()["project"] is None
 
 
 async def test_project_access_requests(req):

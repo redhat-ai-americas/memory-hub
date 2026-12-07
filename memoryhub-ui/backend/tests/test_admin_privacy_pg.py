@@ -48,7 +48,7 @@ from sqlalchemy.pool import NullPool
 from src.authorization import Access, Principal, get_access
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.human_adapters import get_embedding_service
+from src.human_adapters import get_embedding_service, get_optional_embedding
 from src.main import app
 
 TENANT = "tenant-privacy"
@@ -119,6 +119,7 @@ async def env(database):
     app.dependency_overrides[get_access] = lambda: who["access"]
     app.dependency_overrides[get_settings] = lambda: Settings(ui_tenant_id=TENANT, embedding_url="mock", mcp_server_url="http://127.0.0.1:9/")
     app.dependency_overrides[get_embedding_service] = lambda: embedding
+    app.dependency_overrides[get_optional_embedding] = lambda: embedding
 
     def act_as(name: str, role: str = "user") -> None:
         grants = {
