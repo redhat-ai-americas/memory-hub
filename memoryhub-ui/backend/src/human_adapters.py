@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from memoryhub_core.authorization.actor import ActorContext
-from memoryhub_core.config import ValkeySettings
+from memoryhub_core.config import MinIOSettings, ValkeySettings
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_ROLE_LABELS, Project
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate, RelationshipCreate, RelationshipType
@@ -51,6 +51,7 @@ from memoryhub_core.services.memory import (
 )
 from memoryhub_core.services.project import get_project_members
 from memoryhub_core.services.valkey_client import ValkeyClient, ValkeyUnavailableError
+from memoryhub_core.storage.s3 import S3StorageAdapter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -141,6 +142,17 @@ def _cached_embedding_service(url: str) -> HttpEmbeddingService:
 @lru_cache(maxsize=4)
 def _cached_valkey_client(url: str) -> ValkeyClient:
     return ValkeyClient(ValkeySettings(url=url))
+
+
+@lru_cache(maxsize=1)
+def _cached_s3_adapter() -> S3StorageAdapter:
+    return S3StorageAdapter(MinIOSettings())
+
+
+async def delete_s3_contents(content_refs: list[str]) -> None:
+    """Remove external memory content after the database transaction commits."""
+    if content_refs:
+        await _cached_s3_adapter().delete_contents(content_refs)
 
 
 def get_embedding_service(settings: SettingsDep) -> HttpEmbeddingService:

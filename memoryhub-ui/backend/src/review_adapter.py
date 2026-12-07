@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import Access, AccessDep
 from src.database import get_db
-from src.human_adapters import OptionalEmbeddingDep
+from src.human_adapters import OptionalEmbeddingDep, delete_s3_contents
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
@@ -194,9 +194,11 @@ async def review_assign(request_id: uuid.UUID, body: AssignBody, db: DbDep, acce
 @router.post("/api/review/{request_id}/decision")
 async def review_decision(request_id: uuid.UUID, body: DecisionBody, db: DbDep, access: AccessDep,
                           embedding: OptionalEmbeddingDep):
+    s3_refs_to_delete: list[str] = []
     try:
         request = await review_queue.decide(db, access, request_id, approve=body.decision == "approve",
-                                            reason=body.comment, embedding_service=embedding)
+                                            reason=body.comment, embedding_service=embedding,
+                                            s3_refs_to_delete=s3_refs_to_delete)
         await db.commit()
     except RequestNotFoundError:
         await db.rollback()
@@ -210,6 +212,7 @@ async def review_decision(request_id: uuid.UUID, body: DecisionBody, db: DbDep, 
     except Exception:
         await db.rollback()
         raise
+    await delete_s3_contents(s3_refs_to_delete)
     await db.refresh(request)
     return {"id": str(request.id), "state": request.state, "outcome": request.outcome}
 

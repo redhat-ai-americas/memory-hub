@@ -150,6 +150,7 @@ async def decide(
     reason: str,
     embedding_service: EmbeddingService | None = None,
     lifecycle: LifecycleService | None = None,
+    s3_refs_to_delete: list[str] | None = None,
 ) -> ReviewRequest:
     """Decide an open request in the caller's transaction (see the module docstring).
 
@@ -165,6 +166,8 @@ async def decide(
     if approve:
         details = await _apply(session, access, request, embedding_service=embedding_service,
                                lifecycle=lifecycle if lifecycle is not None else default_lifecycle())
+        if s3_refs_to_delete is not None:
+            s3_refs_to_delete.extend(details.pop("s3_refs_to_delete", []))
     return await mark_decided(
         session, request.id, tenant_id=request.tenant_id, decided_by=access.principal.username,
         outcome="approved" if approve else "rejected", reason=reason, details=details,
@@ -229,7 +232,11 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
             removed = await _lifecycle(lifecycle).hard_delete(
                 session, memory_id=node.id, tenant_id=tenant, actor_id=reviewer, reason=request.reason or "",
                 access=access)
-        return {"hard_deleted": True, "removed": (removed or {}).get("removed")}
+        return {
+            "hard_deleted": True,
+            "removed": (removed or {}).get("removed"),
+            "s3_refs_to_delete": (removed or {}).get("s3_refs", []),
+        }
     raise RequestValidationError(f"Requests of kind '{request.kind}' cannot be decided here")
 
 
