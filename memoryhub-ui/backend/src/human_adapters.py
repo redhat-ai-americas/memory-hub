@@ -152,6 +152,14 @@ def get_embedding_service(settings: SettingsDep) -> HttpEmbeddingService:
 EmbeddingDep = Annotated[HttpEmbeddingService, Depends(get_embedding_service)]
 
 
+def get_optional_embedding(settings: SettingsDep) -> HttpEmbeddingService | None:
+    """Allow non-publishing review decisions without an embedding service."""
+    return _cached_embedding_service(settings.embedding_url) if settings.embedding_url else None
+
+
+OptionalEmbeddingDep = Annotated[HttpEmbeddingService | None, Depends(get_optional_embedding)]
+
+
 def _record_human_audit(
     db: AsyncSession, access: AccessDep, event_type: str, scope: str,
     owner_id: str, memory_id: uuid.UUID | None = None, metadata: dict | None = None,

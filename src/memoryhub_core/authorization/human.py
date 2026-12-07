@@ -213,7 +213,7 @@ class Access:
         - Joining a project, or publishing a memory into a project: a
           platform Admin who also manages that project.
         - Publishing to organizational scope: an Admin with an organizational
-          write grant who may also see the memory's content.
+          write grant. Personal memories remain redacted in the review queue.
         - Restoring or hard-deleting a memory: a moderator of its scope.
 
         Nobody decides their own request. An Admin can decide an owner's
@@ -231,12 +231,16 @@ class Access:
             if request.target_scope == "project":
                 return request.target_scope_id in self.human_project_admins
             return (
-                self.principal.role == "admin"
-                and request.target_scope == "organizational"
+                request.target_scope == "organizational"
                 and "organizational" in self.admin_write_scopes
-                and request.memory_scope == "project"
-                and "project" in self.moderation_scopes
-                and request.memory_scope_id in self.human_projects
+                and (
+                    request.memory_scope == "user"
+                    or (
+                        request.memory_scope == "project"
+                        and "project" in self.moderation_scopes
+                        and request.memory_scope_id in self.human_projects
+                    )
+                )
             )
         if request.kind in MODERATION_REQUESTS:
             return self.moderates_scope(request.memory_scope, request.memory_scope_id, request.memory_owner_id)
@@ -251,10 +255,14 @@ class Access:
             and_(request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "project",
                  request.target_scope_id.in_(self.human_project_admins)),
         ]
-        if "organizational" in self.admin_write_scopes and "project" in self.moderation_scopes:
+        if "organizational" in self.admin_write_scopes:
             options.append(and_(
                 request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "organizational",
-                request.memory_scope == "project", request.memory_scope_id.in_(self.human_projects),
+                or_(
+                    request.memory_scope == "user",
+                    and_(request.memory_scope == "project", "project" in self.moderation_scopes,
+                         request.memory_scope_id.in_(self.human_projects)),
+                ),
             ))
         moderated = []
         if "project" in self.moderation_scopes:

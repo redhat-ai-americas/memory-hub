@@ -248,10 +248,6 @@ async def _promotable_memory(session, access: Access, memory_id, target_scope, p
         raise RequestValidationError(f"The target scope must be one of: {', '.join(PROMOTION_TARGETS)}")
     if node.scope not in PROMOTION_ORDER or PROMOTION_ORDER.index(node.scope) >= PROMOTION_ORDER.index(target_scope):
         raise RequestValidationError(f"A {node.scope} memory cannot move to {target_scope} scope")
-    if node.scope == "user" and target_scope != "project":
-        # The first publication step is to a project; organizational promotion
-        # requires a separately reviewed request from shared scope.
-        raise RequestValidationError("Share a personal memory with a project first; the project can publish it further")
     if target_scope == "project":
         if not project:
             raise RequestValidationError("Choose the project to promote to")
