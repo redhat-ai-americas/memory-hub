@@ -2,6 +2,7 @@
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -10,13 +11,26 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from memoryhub_core.queries.filters import QueryAccessError, QueryValidationError
 
+from src.access_admin import router as access_admin_router
+from src.accounts_adapter import router as accounts_router
+from src.admin_audit_adapter import router as admin_audit_router
+from src.audit_adapter import router as audit_router
 from src.config import get_settings
+from src.connection_adapter import router as connection_router
 from src.csrf import CrossSiteRequestGuard
+from src.dream_adapter import router as dream_router
+from src.dream_worker import dream_scheduler
 from src.export_adapter import router as export_router
 from src.graph_adapters import router as graph_router
 from src.human_adapters import router as human_router
+from src.identities_adapter import router as identities_router
+from src.knowledge_adapter import router as knowledge_router
 from src.memory_context import router as context_router
+from src.overview_adapter import router as overview_router
+from src.prefs_adapter import router as prefs_router
+from src.projects_teams_adapter import router as projects_teams_router
 from src.requests_adapter import router as requests_router
+from src.review_adapter import router as review_router
 from src.routes import router
 from src.search_adapter import router as search_router
 
@@ -35,9 +49,14 @@ def create_app() -> FastAPI:
     settings = get_settings()
     # Say at startup how people are identified, so a misconfiguration shows in
     # the pod log rather than as every request being refused.
-    admins, users = settings.human_access()
-    logger.info("Dashboard identity: mode=%s, %d admin(s), %d user(s), tenant=%s",
-                settings.ui_auth_mode, len(admins), len(users), settings.ui_tenant_id)
+    if settings.ui_role_source == "openshift-rbac":
+        logger.info("Dashboard identity: mode=%s, roles=openshift-rbac (%s check, namespace %s), tenant=%s",
+                    settings.ui_auth_mode, settings.ui_rbac_check, settings.rbac_namespace(),
+                    settings.ui_tenant_id)
+    else:
+        admins, users = settings.human_access()
+        logger.info("Dashboard identity: mode=%s, roles=lists, %d admin(s), %d user(s), tenant=%s",
+                    settings.ui_auth_mode, len(admins), len(users), settings.ui_tenant_id)
     if settings.ui_auth_mode == "local":
         logger.warning("LOCAL identity mode: every request acts as %r; never use this in a cluster",
                        settings.ui_local_user)
@@ -50,10 +69,19 @@ def create_app() -> FastAPI:
     if not cors_origins:
         cors_origins = ["*"]
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await dream_scheduler.start()
+        try:
+            yield
+        finally:
+            await dream_scheduler.stop()
+
     app = FastAPI(
         title="MemoryHub UI BFF",
         description="BFF API for the MemoryHub dashboard",
         version="0.1.0",
+        lifespan=lifespan,
     )
 
     @app.exception_handler(QueryValidationError)
@@ -76,13 +104,25 @@ def create_app() -> FastAPI:
     # dashboard's session cookie (src/csrf.py).
     app.add_middleware(CrossSiteRequestGuard, allowed_origins=trusted_origins)
 
+    app.include_router(identities_router)
     app.include_router(router)
     app.include_router(human_router)
     app.include_router(requests_router)
+    app.include_router(review_router)
     app.include_router(context_router)
     app.include_router(graph_router)
     app.include_router(search_router)
     app.include_router(export_router)
+    app.include_router(projects_teams_router)
+    app.include_router(access_admin_router)
+    app.include_router(accounts_router)
+    app.include_router(audit_router)
+    app.include_router(connection_router)
+    app.include_router(admin_audit_router)
+    app.include_router(overview_router)
+    app.include_router(prefs_router)
+    app.include_router(knowledge_router)
+    app.include_router(dream_router)
 
     # Serve the compiled frontend if dist/ exists (single-container deployment)
     if FRONTEND_DIST.is_dir():
