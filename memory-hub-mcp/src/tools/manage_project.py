@@ -11,22 +11,6 @@ from typing import Annotated, Any
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import Field
-
-from memoryhub_core.services.exceptions import (
-    LastAdminError,
-    MembershipNotFoundError,
-    ProjectAlreadyExistsError,
-    ProjectNotFoundError,
-)
-from memoryhub_core.services.project import (
-    add_project_member,
-    create_project,
-    get_project,
-    get_project_members,
-    list_projects_for_tenant,
-    memory_counts,
-    remove_project_member,
-)
 from src.core.app import mcp
 from src.core.authz import (
     AuthenticationError,
@@ -35,11 +19,34 @@ from src.core.authz import (
 )
 from src.tools._deps import get_db_session, release_db_session
 
+from memoryhub_core.authorization.actor import ActorContext
+from memoryhub_core.exceptions import (
+    LastAdminError,
+    LastOwnerError,
+    MembershipNotFoundError,
+    ProjectAccessDeniedError,
+    ProjectAlreadyExistsError,
+    ProjectNotFoundError,
+    ProjectReadOnlyError,
+    ProjectRoleError,
+    ProjectStateError,
+)
+from memoryhub_core.models.project import PROJECT_ROLES
+from memoryhub_core.queries import projects as project_queries
+from memoryhub_core.services import project_governance
+from memoryhub_core.services.project import (
+    get_project,
+    get_project_members,
+    list_projects_for_tenant,
+    memory_counts,
+)
+
 logger = logging.getLogger(__name__)
 
 _VALID_ACTIONS = {"list", "create", "describe", "add_member", "remove_member"}
 _VALID_FILTERS = {"mine", "all"}
-_VALID_ROLES = {"member", "admin"}
+# Project roles come from Core: owner, admin (project manager), member (contributor), viewer.
+_VALID_ROLES = PROJECT_ROLES
 _ACTIONS_REQUIRING_PROJECT = {"create", "describe", "add_member", "remove_member"}
 _ACTIONS_REQUIRING_USER = {"add_member", "remove_member"}
 
@@ -124,7 +131,8 @@ async def manage_project(
         Field(
             description=(
                 "Role for the user. Used with action='add_member'. "
-                "One of: 'member' (default), 'admin'."
+                "One of: 'member' (default, contributor), 'admin' (project manager), "
+                "'viewer' (read only), 'owner' (only an owner grants it)."
             ),
         ),
     ] = "member",
@@ -166,16 +174,17 @@ async def manage_project(
 
     if action == "add_member" and role not in _VALID_ROLES:
         raise ToolError(
-            f"Invalid role '{role}'. Must be one of: member, admin."
+            f"Invalid role '{role}'. Must be one of: {', '.join(_VALID_ROLES)}."
         )
 
     tenant = get_tenant_filter(claims)
     caller = claims["sub"]
-
-    # These mutations correspond to Admin-only dashboard actions. A normal
-    # user-owned OAuth agent must not gain them through the MCP transport.
+    # Project mutations go through the same Core service as the dashboard.
+    # memory:admin is this transport's half of the rule; Core rechecks the
+    # caller's live owner or project-manager role before any change.
+    actor = ActorContext.for_agent(caller, tenant, claims.get("scopes", []))
     admin_mutation = action in ("create", "add_member") or (action == "remove_member" and user_id != caller)
-    if admin_mutation and "memory:admin" not in claims.get("scopes", []):
+    if admin_mutation and not actor.administers:
         raise ToolError("Project administration requires memory:admin scope")
 
     gen = None
@@ -185,19 +194,13 @@ async def manage_project(
         if action == "list":
             return await _handle_list(session, tenant, caller, filter)
         elif action == "create":
-            return await _handle_create(
-                session, tenant, caller, project_name, description, invite_only,
-            )
+            return await _handle_create(session, actor, project_name, description, invite_only)
         elif action == "describe":
             return await _handle_describe(session, tenant, caller, project_name)
         elif action == "add_member":
-            return await _handle_add_member(
-                session, tenant, caller, project_name, user_id, role,
-            )
+            return await _handle_add_member(session, actor, project_name, user_id, role)
         else:  # remove_member
-            return await _handle_remove_member(
-                session, tenant, caller, project_name, user_id,
-            )
+            return await _handle_remove_member(session, actor, project_name, user_id)
 
     except ToolError:
         raise
@@ -224,29 +227,25 @@ async def _handle_list(
 
 
 async def _handle_create(
-    session: Any,
-    tenant: str,
-    caller: str,
-    name: str,
-    desc: str | None,
-    invite_only: bool,
+    session: Any, actor: ActorContext, name: str, desc: str | None, invite_only: bool,
 ) -> dict[str, Any]:
     try:
-        project = await create_project(
-            session,
-            name=name,
-            tenant_id=tenant,
-            created_by=caller,
-            description=desc,
-            invite_only=invite_only,
+        project = await project_governance.create_project(
+            session, actor, name, description=desc, invite_only=invite_only,
         )
     except ProjectAlreadyExistsError:
+        await session.rollback()
         raise ToolError(
             f"Project '{name}' already exists. "
             "Use action='describe' to see its details."
         ) from None
 
     await session.commit()
+    enrollment_message = (
+        "Invite-only: members must be added explicitly."
+        if invite_only
+        else "Open: anyone can join by writing a project-scoped memory."
+    )
     return {
         "project": {
             "name": project.name,
@@ -254,10 +253,7 @@ async def _handle_create(
             "invite_only": project.invite_only,
             "created_by": project.created_by,
         },
-        "message": (
-            f"Project '{name}' created. "
-            f"{'Invite-only: members must be added explicitly.' if invite_only else 'Open: anyone can join by writing a project-scoped memory.'}"
-        ),
+        "message": f"Project '{name}' created. {enrollment_message}",
     }
 
 
@@ -291,44 +287,46 @@ async def _handle_describe(
     }
 
 
-async def _handle_add_member(
-    session: Any,
-    tenant: str,
-    caller: str,
-    project_name: str,
-    target_user: str,
-    role: str,
-) -> dict[str, Any]:
-    project = await get_project(session, project_name)
-    if project is None or project.tenant_id != tenant:
-        raise ToolError(
+def _governance_error(exc: Exception, project_name: str, target_user: str | None = None) -> ToolError:
+    """Explain a refusal from project governance in agent terms."""
+    if isinstance(exc, ProjectNotFoundError):
+        return ToolError(
             f"Project '{project_name}' not found. "
             "Use action='list' with filter='all' to see available projects."
-        ) from None
-
-    # Membership alone must not grant the power to enroll other identities.
-    # Open projects already support self-enrollment through project writes.
-    caller_membership = await _get_membership(session, project_name, caller)
-    if caller_membership is None:
-        raise ToolError(
-            f"You are not a member of project '{project_name}'. "
-            "Join the project first by writing a project-scoped memory, "
-            "or ask an admin to add you."
         )
-    if caller_membership.role != "admin":
-        raise ToolError(
-            f"Only project admins can add members to project "
-            f"'{project_name}'."
+    if isinstance(exc, ProjectAccessDeniedError):
+        return ToolError(
+            f"Only an owner or project admin of '{project_name}' can change its members; "
+            "only an owner grants or removes ownership."
         )
+    if isinstance(exc, MembershipNotFoundError):
+        return ToolError(f"User '{target_user}' is not a member of project '{project_name}'.")
+    if isinstance(exc, LastOwnerError):
+        return ToolError(f"Cannot remove the last owner of project '{project_name}'. Make someone else owner first.")
+    if isinstance(exc, LastAdminError):
+        return ToolError(
+            f"Cannot remove the last admin from project '{project_name}'. "
+            "Promote another member to admin first."
+        )
+    if isinstance(exc, ProjectReadOnlyError):
+        return ToolError(f"Project '{project_name}' is archived; unarchive it in the dashboard first.")
+    return ToolError(str(exc))
 
+
+_GOVERNANCE_ERRORS = (
+    ProjectNotFoundError, ProjectAccessDeniedError, MembershipNotFoundError, LastOwnerError, LastAdminError,
+    ProjectReadOnlyError, ProjectRoleError, ProjectStateError,
+)
+
+
+async def _handle_add_member(
+    session: Any, actor: ActorContext, project_name: str, target_user: str, role: str,
+) -> dict[str, Any]:
     try:
-        was_added = await add_project_member(
-            session, project_name, target_user, added_by=caller, role=role,
-        )
-    except ProjectNotFoundError:
-        raise ToolError(
-            f"Project '{project_name}' not found."
-        ) from None
+        was_added = await project_governance.add_member(session, actor, project_name, target_user, role)
+    except _GOVERNANCE_ERRORS as exc:
+        await session.rollback()
+        raise _governance_error(exc, project_name, target_user) from None
 
     await session.commit()
     if was_added:
@@ -347,42 +345,14 @@ async def _handle_add_member(
 
 
 async def _handle_remove_member(
-    session: Any,
-    tenant: str,
-    caller: str,
-    project_name: str,
-    target_user: str,
+    session: Any, actor: ActorContext, project_name: str, target_user: str,
 ) -> dict[str, Any]:
-    project = await get_project(session, project_name)
-    if project is None or project.tenant_id != tenant:
-        raise ToolError(f"Project '{project_name}' not found.")
-    # Authorization: self-removal is always allowed; otherwise require admin.
-    if caller != target_user:
-        caller_membership = await _get_membership(session, project_name, caller)
-        if caller_membership is None or caller_membership.role != "admin":
-            raise ToolError(
-                f"Only project admins can remove other members from "
-                f"'{project_name}'. You can remove yourself by passing "
-                f"your own user_id."
-            )
-
+    # Self-removal needs no admin scope; removing someone else is checked in Core.
     try:
-        await remove_project_member(session, project_name, target_user)
-    except ProjectNotFoundError:
-        raise ToolError(
-            f"Project '{project_name}' not found. "
-            "Use action='list' with filter='all' to see available projects."
-        ) from None
-    except MembershipNotFoundError:
-        raise ToolError(
-            f"User '{target_user}' is not a member of project "
-            f"'{project_name}'."
-        ) from None
-    except LastAdminError:
-        raise ToolError(
-            f"Cannot remove the last admin from project '{project_name}'. "
-            "Promote another member to admin first."
-        ) from None
+        await project_governance.remove_member(session, actor, project_name, target_user)
+    except _GOVERNANCE_ERRORS as exc:
+        await session.rollback()
+        raise _governance_error(exc, project_name, target_user) from None
 
     await session.commit()
     return {
@@ -394,13 +364,4 @@ async def _get_membership(
     session: Any, project_name: str, user_id: str,
 ) -> Any | None:
     """Fetch a specific membership row, or None."""
-    from sqlalchemy import select as sa_select
-
-    from memoryhub_core.models.project import ProjectMembership
-
-    stmt = sa_select(ProjectMembership).where(
-        ProjectMembership.project_id == project_name,
-        ProjectMembership.user_id == user_id,
-    )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    return await project_queries.membership_row(session, project_name, user_id)
