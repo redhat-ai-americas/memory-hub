@@ -22,6 +22,13 @@ All notable changes to the `memoryhub-cli` package.
   actionable failures, and health-based exit codes; keep personal-edition checks
   unchanged. Add `--edition local`, `--edition cluster`, and `--context` options
   (#654).
+- **`memoryhub thread record`** (#554): appends a Claude Code hook payload
+  (stdin) to the session's thread as `user` / `tool_call` / `tool_result` /
+  `assistant` messages. Opt-in via `memoryhub config init --record-trajectories`
+  (async hooks). Never fails the host.
+- **`memoryhub thread outcome`** (#554): explicit session outcome marker.
+- **`memoryhub dream --procedures`** (#554): learn procedural graphs from
+  local threads (off by default).
 
 ## [0.12.1] -- 2026-07-29
 

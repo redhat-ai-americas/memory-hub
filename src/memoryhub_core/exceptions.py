@@ -31,6 +31,19 @@ class GuidanceAccessDeniedError(Exception):
         super().__init__(f"Not authorized to read memory {node_id}.")
 
 
+class ProcedureNotEstablishedError(GuidanceAccessDeniedError):
+    """Guidance was requested for a procedure that is still a candidate."""
+
+    def __init__(self, node_id: uuid.UUID, procedure_id: uuid.UUID) -> None:
+        self.node_id = node_id
+        self.procedure_id = procedure_id
+        Exception.__init__(
+            self,
+            f"Procedure {procedure_id} was extracted automatically and is still a candidate; "
+            "guidance is served once it is established by more sessions.",
+        )
+
+
 class EntryStepResolutionError(Exception):
     """Raised when a procedure has no single step to enter on.
 
