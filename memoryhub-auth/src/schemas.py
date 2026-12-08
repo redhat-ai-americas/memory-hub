@@ -35,6 +35,9 @@ class ClientResponse(BaseModel):
     active: bool
     created_at: datetime
     updated_at: datetime
+    # The person the client belongs to (dashboard owner binding), if any.
+    owner: str | None = None
+    last_used_at: datetime | None = None
 
 
 class ClientCreatedResponse(ClientResponse):
@@ -63,3 +66,72 @@ class ValidateApiKeyResponse(BaseModel):
     identity_type: str
     tenant_id: str
     scopes: list[str]
+
+
+class CreateApiKeyRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=255)
+    created_by: str = Field(min_length=1, max_length=255)
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+
+
+class RevokeApiKeyRequest(BaseModel):
+    revoked_by: str = Field(min_length=1, max_length=255)
+
+
+class ApiKeyResponse(BaseModel):
+    id: str
+    client_id: str
+    prefix: str
+    label: str
+    created_by: str
+    created_at: datetime
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    revoked_by: str | None = None
+
+
+class ApiKeyCreatedResponse(ApiKeyResponse):
+    api_key: str  # plaintext, shown once
+
+
+class ServiceKeyResponse(ApiKeyResponse):
+    client_name: str
+    client_active: bool
+
+
+class ServiceKeysPage(BaseModel):
+    items: list[ServiceKeyResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class VerifyApiKeyRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=255)
+    tenant_id: str = Field(min_length=1, max_length=255)
+
+
+class VerifyApiKeyResponse(BaseModel):
+    client_id: str
+    identity_type: str
+
+
+class EndSessionsRequest(BaseModel):
+    """Explicit end of a person's sessions (compromise, offboarding, block)."""
+
+    tenant_id: str
+    # Also revoke the refresh tokens of agents the person owns.
+    include_agents: bool = False
+    # Block the person: a disabled profile is refused by the dashboard, the
+    # broker, refresh and every personal agent until re-enabled.
+    disable: bool = False
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class EndSessionsResponse(BaseModel):
+    username: str
+    sessions_revoked: int
+    agent_tokens_revoked: int
+    disabled: bool
+    profile_found: bool
