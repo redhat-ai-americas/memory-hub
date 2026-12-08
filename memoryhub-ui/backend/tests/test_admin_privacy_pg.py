@@ -91,7 +91,10 @@ def database():
 async def env(database):
     """Project 'atlas': alice member, bob admin, carol member. alice owns agent alice-agent."""
     async with database.begin() as conn:
-        for table in ("audit_log", "contradiction_reports", "memory_relationships", "memory_nodes",
+        # The audit table has forced append-only RLS; DELETE silently keeps rows.
+        # This integration database is dedicated to tests, so reset it here.
+        await conn.execute(text("truncate audit_log"))
+        for table in ("contradiction_reports", "memory_relationships", "memory_nodes",
                       "curator_rules"):
             await conn.execute(text(f"delete from {table} where tenant_id = :t"), {"t": TENANT})
         await conn.execute(text("delete from project_memberships where project_id = 'atlas-p'"))
