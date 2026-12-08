@@ -892,3 +892,53 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 
 .pol-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 @media (max-width: 900px) { .pol-grid { grid-template-columns: 1fr; } }
+
+/* Search playground (#714): per-result signal shares, budget meter, nested branches, pager */
+.sig { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.sig-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: #f0f0f0; max-width: 360px; }
+.sig-bar i { display: block; height: 100%; }
+.sig-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--mh-muted); }
+.sig-legend span { display: inline-flex; gap: 4px; align-items: center; }
+.sig-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.sig-legend b { color: var(--mh-ink); font-family: var(--mh-font-mono); font-weight: 500; }
+.meter { height: 6px; background: #f0f0f0; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+.meter i { display: block; height: 100%; background: #3d7317; border-radius: 99px; }
+.branches { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--mh-border); }
+.branch { font-size: 13px; }
+.pager-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+/* Projects & teams (#720, #728): team badge and quota bar thresholds */
+.lbl.pur { background: #f2eefb; border-color: #b6a6e9; color: #3c2c74; }
+.quota { display: inline-flex; flex-direction: column; gap: 2px; min-width: 110px; }
+.quota .bar { max-width: 110px; }
+.bar.thin span.warm { background: #f0ab00; }
+.bar.thin span.hot { background: #c9190b; }
+/* Agents & identities */
+.lbl.id-type-user { background: #f2f2f2; border-color: #d2d2d2; color: #1f1f1f; }
+.lbl.id-type-service { background: #e7f1fa; border-color: #b9dafc; color: #004080; }
+.lbl.id-new { background: #e7f1fa; border-color: #b9dafc; color: #004080; }
+.lbl.id-active { background: #f3faf0; border-color: #afdc8f; color: #204d00; }
+.lbl.id-stale { background: #fff7d6; border-color: #f3d36b; color: #73480b; }
+.lbl.id-revoked { background: #fdf1f1; border-color: #f9a8a8; color: #7d1007; }
+.id-panel { display: flex; flex-direction: column; gap: 16px; }
+.id-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 13px; }
+.id-facts dt { color: var(--mh-muted); }
+.id-facts dd { margin: 0; }
+.id-activity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; font-size: 13px; }
+.id-activity .num-lg { font-size: 20px; }
+.id-spark { width: 100%; height: 36px; margin-top: 10px; }
+.id-key-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.id-key-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid #f0f0f0; font-size: 13px; }
+.id-key-list li:first-child { border-top: 0; }
+/* Retrieval checks and operations */
+.retrieval-ops { display: grid; gap: 18px; }
+.retrieval-ops .retrieval-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.retrieval-ops .retrieval-actions label, .retrieval-ops .retrieval-form label { display: grid; gap: 5px; font-size: 13px; }
+.retrieval-ops .retrieval-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+.retrieval-ops input, .retrieval-ops select, .retrieval-ops textarea { border: 1px solid var(--border, #d2d2d2); border-radius: 6px; padding: 8px; font: inherit; background: var(--surface, #fff); color: inherit; }
+.retrieval-ops .retrieval-form textarea { min-height: 72px; }
+.retrieval-ops .retrieval-stats { margin: 16px 0; }
+.retrieval-ops .retrieval-stats b { font-size: 22px; }
+.retrieval-ops .retrieval-result { padding: 12px 0; border-top: 1px solid #ddd; }
+.retrieval-ops .retrieval-stage { display: grid; grid-template-columns: minmax(90px, 150px) minmax(60px, 1fr) 70px; align-items: center; gap: 12px; margin: 12px 0; font-size: 13px; }
+.retrieval-ops .retrieval-track { height: 9px; background: #eee; border-radius: 8px; overflow: hidden; }
+.retrieval-ops .retrieval-track i { display: block; height: 100%; background: #0066cc; border-radius: inherit; }
