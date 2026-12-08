@@ -1,6 +1,37 @@
 import type { AuditEvent } from './audit';
 import type { Scope } from './session';
 
+/** GET /api/overview: the same Core aggregates for User and Admin. */
+export interface OverviewSnapshot {
+  range_days: 1 | 7 | 30;
+  activity_period: OverviewRange;
+  activity_bucket_seconds: number;
+  visibility: 'own' | 'service_and_self';
+  memories: { current: number; new_7d: number; previous_7d: number };
+  scopes: { scope: string; count: number }[];
+  categories: { name: string; memory_count: number }[];
+  /** Total distinct visible memory-to-domain assignments, including unlisted names. */
+  category_assignments_total: number;
+  /** Number of distinct visible domain names before the display limit. */
+  category_names_total: number;
+  activity: { date: string; writes: number; searches: number }[];
+  searches: { last_24h: number };
+  agent_usage: null | { days: number; served: number; used: number; skipped: number; full: number; use_rate: number | null; memories_served: number };
+  /** Admin only. Already filtered in Core by the admin audit policy. */
+  service_identities: number | null;
+  /** Number of agents bound to the signed-in person; absent for administrators. */
+  my_agents: number | null;
+  policy_blocks_7d: number | null;
+  actor_activity: { actor: string; kind: 'self' | 'service'; writes: number; searches: number }[];
+  recent: { id: number; timestamp: string; event_type: string; actor_id: string; scope: string; memory_id: string | null; decision: 'allowed' | 'denied' }[];
+}
+
+export interface SearchComponentHealth {
+  embedding: { configured: boolean; available: boolean; error: string | null };
+  reranker: { configured: boolean; available: boolean; error: string | null };
+  retrieval: 'vector' | 'text';
+}
+
 export type OverviewRange = 'all' | '1h' | '12h' | '1d' | '7d' | '30d';
 
 export interface HealthItem {
@@ -40,6 +71,8 @@ export interface Overview {
   approvals: { enterprise_pending: number; pending_total: number };
   scopes: { scope: Scope; count: number; pending: number }[];
   categories: { name: string; memory_count: number }[];
+  category_assignments_total: number;
+  category_names_total: number;
   /** Bucket start (ISO, UTC) with counts for that bucket. */
   activity: { date: string; searches: number; writes: number }[];
   activity_range: OverviewRange;
