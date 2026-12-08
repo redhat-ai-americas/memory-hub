@@ -3,6 +3,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: memoryhub-ui
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"memoryhub-ui:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"memoryhub-ui\")].image"}]'
 spec:
   replicas: 1
   selector:

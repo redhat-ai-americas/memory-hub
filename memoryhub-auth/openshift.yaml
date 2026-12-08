@@ -74,6 +74,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: auth-server
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"auth-server:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"auth-server\")].image"},{"from":{"kind":"ImageStreamTag","name":"auth-server:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"auth-public\")].image"}]'
 spec:
   replicas: 1
   selector:
