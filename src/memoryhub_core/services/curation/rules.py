@@ -21,6 +21,7 @@ async def load_rules(
     session: AsyncSession,
     *,
     tenant_id: str,
+    allowed_layers: frozenset[str] | None = None,
 ) -> list[CuratorRule]:
     """Load and merge rules for a given trigger context.
 
@@ -52,6 +53,8 @@ async def load_rules(
     user_rules: dict[str, CuratorRule] = {}
 
     for rule in all_rules:
+        if allowed_layers is not None and rule.layer not in allowed_layers:
+            continue
         # Skip rules whose scope_filter doesn't match the write scope
         if rule.scope_filter is not None and scope is not None and rule.scope_filter != scope:
             continue
