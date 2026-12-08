@@ -22,6 +22,9 @@ cp "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR/requirements.txt" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/conftest.py" "$BUILD_DIR/" 2>/dev/null || true
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' \
     --exclude='.mypy_cache' "$SCRIPT_DIR/src/" "$BUILD_DIR/src/"
+mkdir -p "$BUILD_DIR/memoryhub_core"
+cp "$SCRIPT_DIR/../src/memoryhub_core/__init__.py" "$BUILD_DIR/memoryhub_core/"
+cp "$SCRIPT_DIR/../src/memoryhub_core/policy.py" "$BUILD_DIR/memoryhub_core/"
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' \
     "$SCRIPT_DIR/alembic" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/alembic.ini" "$BUILD_DIR/"
