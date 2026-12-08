@@ -12,6 +12,9 @@ from memoryhub_core.models.conversation import (
     PurgeLog,
 )
 from memoryhub_core.models.curation import CuratorRule
+from memoryhub_core.models.dashboard_invite import DashboardInvite
+from memoryhub_core.models.human_identity import HumanIdentity
+from memoryhub_core.models.knowledge import ContextPack, DocumentRevision, DreamRun, DreamSchedule, KnowledgeDocument
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import Project, ProjectMembership
 from memoryhub_core.models.reconciliation import ReconciliationDecision
@@ -57,6 +60,8 @@ from memoryhub_core.models.schemas import (
     StorageType,
     ThreadStatus,
 )
+from memoryhub_core.models.team import Team, TeamMembership, TeamProject
+from memoryhub_core.models.user_prefs import TenantSettings, UserPreference
 from memoryhub_core.models.utils import generate_stub
 
 __all__ = [
@@ -72,6 +77,7 @@ __all__ = [
     "CampaignRead",
     "CampaignStatus",
     "ContradictionReport",
+    "ContextPack",
     "ConversationExtraction",
     "ConversationExtractionRead",
     "ConversationMessage",
@@ -82,6 +88,12 @@ __all__ = [
     "ConversationThreadRead",
     "CurationResult",
     "CuratorRule",
+    "DashboardInvite",
+    "HumanIdentity",
+    "DocumentRevision",
+    "DreamRun",
+    "DreamSchedule",
+    "KnowledgeDocument",
     "CuratorRuleCreate",
     "CuratorRuleRead",
     "MemoryNode",
@@ -108,6 +120,8 @@ __all__ = [
     "RelationshipType",
     "ReviewRequest",
     "RoleAssignment",
+    "TenantSettings",
+    "UserPreference",
     "RoleAssignmentCreate",
     "RoleAssignmentRead",
     "RuleAction",
@@ -115,6 +129,9 @@ __all__ = [
     "RuleTier",
     "RuleTrigger",
     "StorageType",
+    "Team",
+    "TeamMembership",
+    "TeamProject",
     "ThreadStatus",
     "TimestampMixin",
     "generate_stub",
