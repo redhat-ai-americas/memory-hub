@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '@/api/client';
-import { PageHeader, useApp } from '@/components/Shell';
+import { PageHeader } from '@/components/Shell';
 import { Empty, ErrorState, Modal, ScopeLabel, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
@@ -21,7 +21,6 @@ const typeOf = (t: string) => TYPES.find((x) => x.value === t) ?? { value: t, la
 const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   const id = route.path.split('/')[2] ?? '';
   const toast = useToast();
-  const { me } = useApp();
   const { data, error, loading, reload } = useApi<EntityDetailT>(() => api.entity(id), [id]);
   const [modal, setModal] = useState<null | 'edit' | 'merge'>(null);
 
@@ -74,15 +73,22 @@ const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
         actions={
           e && (
             <>
-              {me?.labs && (
+              {e.can_edit ? (
                 <>
                   <button type="button" className="btn bg" onClick={() => setModal('edit')}>
-                    Rename · aliases
+                    Rename
                   </button>
                   <button type="button" className="btn bs" onClick={() => setModal('merge')}>
                     Merge into…
                   </button>
                 </>
+              ) : (
+                <span
+                  className="sm muted"
+                  title="Rename and merge work on entities you created yourself, when you can edit every memory that mentions them. Entities your agents extracted belong to the agent."
+                >
+                  Read only
+                </span>
               )}
               <a className="btn bp" href={buildHash('/memories', filter)}>
                 Open in Memory browser
@@ -129,14 +135,9 @@ const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                 <section className="card" style={{ padding: 0 }}>
                   <div className="ch" style={{ padding: '18px 20px 0' }}>
                     <h2 data-h="3">Memories</h2>
-                    <span style={{ display: 'flex', gap: 12 }}>
-                      <a className="sm" href={buildHash('/memories', { ...filter, view: 'graph' })}>
-                        Graph
-                      </a>
-                      <a className="sm" href={buildHash('/memories', { ...filter, view: 'timeline', tdays: '0' })}>
-                        Timeline
-                      </a>
-                    </span>
+                    <a className="sm" href={buildHash('/memories', { ...filter, view: 'graph' })}>
+                      Graph
+                    </a>
                   </div>
                   <div className="scroll">
                     <table className="tbl mid">
@@ -231,7 +232,7 @@ const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           )
         )}
       </div>
-      {modal === 'edit' && e && (
+      {modal === 'edit' && e && e.can_edit && (
         <EditEntityModal
           entity={e}
           onClose={() => setModal(null)}
@@ -242,7 +243,7 @@ const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           }}
         />
       )}
-      {modal === 'merge' && e && (
+      {modal === 'merge' && e && e.can_edit && (
         <MergeModal
           entity={e}
           onClose={() => setModal(null)}
@@ -265,20 +266,11 @@ const EntityDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
 const EditEntityModal: React.FC<{ entity: EntityDetailT; onClose: () => void; onSaved: () => void }> = ({ entity, onClose, onSaved }) => {
   const toast = useToast();
   const [name, setName] = useState(entity.name);
-  const [type, setType] = useState(entity.entity_type);
-  const [aliases, setAliases] = useState(entity.aliases.join(', '));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await api.updateEntity(entity.id, {
-        name: name.trim() !== entity.name ? name.trim() : undefined,
-        entity_type: type !== entity.entity_type ? type : undefined,
-        aliases: aliases
-          .split(',')
-          .map((a) => a.trim())
-          .filter(Boolean),
-      });
+      await api.renameEntity(entity.id, name.trim());
       onSaved();
     } catch (e) {
       toast(errorMessage(e), 'err');
@@ -288,11 +280,11 @@ const EditEntityModal: React.FC<{ entity: EntityDetailT; onClose: () => void; on
   };
   return (
     <Modal
-      title="Rename · aliases"
+      title="Rename entity"
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn bp" disabled={busy || !name.trim()} onClick={save}>
+          <button type="button" className="btn bp" disabled={busy || !name.trim() || name.trim() === entity.name} onClick={save}>
             Save
           </button>
           <button type="button" className="btn bg" onClick={onClose}>
@@ -306,21 +298,9 @@ const EditEntityModal: React.FC<{ entity: EntityDetailT; onClose: () => void; on
         <input id="en" className="in" value={name} onChange={(ev) => setName(ev.target.value)} />
         <span className="hint">The old name is kept as an alias.</span>
       </div>
-      <div className="f">
-        <label htmlFor="et">Type</label>
-        <select id="et" className="in" value={type} onChange={(ev) => setType(ev.target.value)}>
-          {TYPES.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="f">
-        <label htmlFor="ea">Aliases</label>
-        <input id="ea" className="in" value={aliases} onChange={(ev) => setAliases(ev.target.value)} placeholder="Comma-separated" />
-        <span className="hint">Other names agents use for it. Recorded in the audit log.</span>
-      </div>
+      <p className="hint" style={{ margin: 0 }}>
+        Type and aliases come from extraction and stay as they are. Recorded in the audit log.
+      </p>
     </Modal>
   );
 };
@@ -329,22 +309,26 @@ const MergeModal: React.FC<{ entity: EntityDetailT; onClose: () => void; onMerge
   const toast = useToast();
   const [q, setQ] = useState('');
   const [into, setInto] = useState<{ id: string; name: string } | null>(null);
-  const [preview, setPreview] = useState<EntityMergePreview | null>(null);
+  const [loadedPreview, setPreview] = useState<EntityMergePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const { data } = useApi<EntitiesResponse>(() => api.entities({ q: q || entity.name.slice(0, 3), per_page: 8 }), [q]);
   const options = (data?.items ?? []).filter((x) => x.id !== entity.id);
+  const preview = loadedPreview?.source.id === entity.id && loadedPreview.target.id === into?.id ? loadedPreview : null;
 
   useEffect(() => {
-    if (!into) {
-      setPreview(null);
-      return;
-    }
+    let cancelled = false;
+    setPreview(null);
+    if (!into) return;
     api
       .mergeEntity(entity.id, into.id, true)
-      .then(setPreview)
-      .catch((e) => toast(errorMessage(e), 'err'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [into?.id]);
+      .then((result) => {
+        if (!cancelled) setPreview(result);
+      })
+      .catch((e) => {
+        if (!cancelled) toast(errorMessage(e), 'err');
+      });
+    return () => { cancelled = true; };
+  }, [entity.id, into?.id, toast]);
 
   return (
     <Modal
@@ -357,10 +341,10 @@ const MergeModal: React.FC<{ entity: EntityDetailT; onClose: () => void; onMerge
             className="btn bp"
             disabled={!preview || busy}
             onClick={async () => {
-              if (!into) return;
+              if (!preview || busy) return;
               setBusy(true);
               try {
-                onMerged(await api.mergeEntity(entity.id, into.id, false));
+                onMerged(await api.mergeEntity(entity.id, preview.target.id, false));
               } catch (e) {
                 toast(errorMessage(e), 'err');
               } finally {
@@ -384,7 +368,7 @@ const MergeModal: React.FC<{ entity: EntityDetailT; onClose: () => void; onMerge
         {options.length === 0 && <span className="sm muted">No other entity matches.</span>}
         {options.map((o) => (
           <label key={o.id} className={`radio ${into?.id === o.id ? 'on' : ''}`}>
-            <input type="radio" name="into" checked={into?.id === o.id} onChange={() => setInto({ id: o.id, name: o.name })} />
+            <input type="radio" name="into" disabled={busy} checked={into?.id === o.id} onChange={() => setInto({ id: o.id, name: o.name })} />
             <span>
               <span className="sm b6">{o.name}</span>{' '}
               <span className="hint">

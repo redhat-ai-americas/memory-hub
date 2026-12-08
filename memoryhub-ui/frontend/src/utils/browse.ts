@@ -1,13 +1,14 @@
 import type { BrowseParams } from '@/types';
 
-/** The table, graph, timeline and export use the same URL filter contract. */
+/** GET /api/memories/browse parameters from the Memory browser URL (the graph view reuses scope, writer and weight). */
 export function browseParams(p: URLSearchParams): BrowseParams {
   const list = (key: string) => (p.get(key) || '').split(',').filter(Boolean);
   const q = p.get('q') || undefined;
   return {
     tab: p.get('tab') || 'current',
     q,
-    mode: p.get('mode') || 'semantic',
+    // The BFF matches text (or ID / owner with mode=metadata); it has no semantic browse.
+    mode: p.get('mode') || 'text',
     scope: list('scope'),
     actor: list('actor'),
     project: p.get('project') || undefined,
@@ -19,7 +20,8 @@ export function browseParams(p: URLSearchParams): BrowseParams {
     branch_type: p.get('branch') || undefined,
     flag: list('flag'),
     entity: p.get('entity') || undefined,
-    sort: p.get('sort') || (q ? 'relevance' : 'updated'),
+    // Browse has no relevance ranking in the BFF; old 'relevance' links sort by last update.
+    sort: p.get('sort') && p.get('sort') !== 'relevance' ? p.get('sort')! : 'updated',
     order: 'desc',
     page: Number(p.get('page') || 1),
     per_page: Number(p.get('per') || 20),

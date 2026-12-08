@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
 import { copyText, Dropdown, Empty, ErrorState, Icon, Modal, ScopeLabel, Seg, SkLines, Standby, Tokens, useToast } from '@/components/ui';
-import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { DroppedMemory, ExplainResult, FunnelKey, SavedQuery, SearchRequest, SearchResponse } from '@/types';
-import { errorMessage, shortId, truncate } from '@/utils/format';
+import type { HashRoute } from '@/hooks/useHashRoute';
+import type { DroppedMemory, ExplainResult, FunnelKey, SearchRequest, SearchResponse } from '@/types';
+import { shortId, truncate } from '@/utils/format';
 import { MemoryPicker, memoryHref } from './common';
 
 const ENTITY_ICON: Record<string, { color: string; d: string; label: string }> = {
@@ -125,7 +125,6 @@ const STAGE_COLORS: Record<string, string> = {
   rerank: '#8f4700',
   assemble: '#3d7317',
 };
-const SAVED_KEY = 'memoryhub.search.saved';
 
 interface Form extends SearchRequest {}
 
@@ -146,17 +145,9 @@ const sdkCall = (f: Form) =>
     .filter(Boolean)
     .join('\n');
 
-const readSaved = (): Form[] => {
-  try {
-    return JSON.parse(window.localStorage.getItem(SAVED_KEY) || '[]') as Form[];
-  } catch {
-    return [];
-  }
-};
-
 const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
-  const { standby, me, refreshCounts, role, superuser } = useApp();
+  const { standby, me, role } = useApp();
   const [form, setForm] = useState<Form>({
     query: route.params.get('q') || '',
     focus: '',
@@ -169,7 +160,8 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
     max_response_tokens: 4000,
     current_only: true,
     include_branches: false,
-    rerank: true,
+    // The BFF accepts rerank but no reranker is configured; it reports `not_configured`.
+    rerank: false,
     temporal_status: 'current',
   });
   const [identities, setIdentities] = useState<{ id: string; label: string }[]>([]);
@@ -178,69 +170,22 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
   const [error, setError] = useState<Error | null>(null);
   const [running, setRunning] = useState(false);
   const [tab, setTab] = useState<'ranked' | 'dropped' | 'context' | 'json'>('ranked');
-  const [legacy, setLegacy] = useState<Form[]>(readSaved);
-  const [saved, setSaved] = useState<SavedQuery[]>([]);
-  const [loaded, setLoaded] = useState<SavedQuery | null>(null);
-  const [saveOpen, setSaveOpen] = useState(false);
   const [why, setWhy] = useState<ExplainResult[]>([]);
   const [whyOpen, setWhyOpen] = useState(false);
   const [compareB, setCompareB] = useState<Form | null>(null);
   const [resultB, setResultB] = useState<SearchResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [dropStage, setDropStage] = useState<FunnelKey | 'all'>('all');
-  const loadSaved = () =>
-    api
-      .savedQueries()
-      .then((r) => setSaved(r.items))
-      .catch(() => undefined);
   useEffect(() => {
-    void loadSaved().then(() => undefined);
-  }, []);
-  // ?saved=<id> opens a saved query (from Retrieval checks) and runs it.
-  const savedParam = route.params.get('saved');
-  useEffect(() => {
-    if (!savedParam) return;
-    api
-      .savedQueries()
-      .then(({ items }) => {
-        const q = items.find((i) => i.id === savedParam);
-        if (!q) return;
-        const f = { ...form, ...q.request } as Form;
-        setForm(f);
-        setLoaded(q);
-        void run(f, q.expected);
-      })
+    // GET /api/users: for a user, their own identities and agents; an identity only narrows the search.
+    if (me?.capabilities.individual_activity) api
+      .users()
+      .then((rows) => setIdentities(rows.map((u) => ({ id: u.owner_id, label: `${u.name} (${u.identity_type})` }))))
       .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedParam]);
-
-  useEffect(() => {
-    api
-      .settings()
-      .then((s) =>
-        setForm((f) => ({
-          ...f,
-          max_results: s.values.retrieval.max_results,
-          max_response_tokens: s.values.retrieval.max_response_tokens,
-          session_focus_weight: s.values.retrieval.session_focus_weight,
-          rerank: s.values.retrieval.rerank,
-        })),
-      )
-      .catch(() => undefined);
-    api
-      .identities()
-      .then((r) =>
-        setIdentities(
-          r.items.map((i) => ({
-            id: i.id,
-            label: `${i.name}${i.bound_to ? ` · ${i.bound_to}` : ''} (${i.type})`,
-          })),
-        ),
-      )
-      .catch(() => undefined);
+    // Project context must be a project the viewer is a member of.
     api
       .projects(false)
-      .then((r) => setProjects(r.items.map((p) => p.name)))
+      .then((r) => setProjects(r.items.filter((p) => p.my_role).map((p) => p.name)))
       .catch(() => undefined);
   }, []);
 
@@ -249,7 +194,7 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
   const clean = (body: Form, explain: string[] = []): SearchRequest => ({
     ...body,
     focus: body.focus?.trim() || undefined,
-    identity: body.identity?.trim() || undefined,
+    identity: me?.capabilities.individual_activity ? body.identity?.trim() || undefined : undefined,
     project: body.project?.trim() || undefined,
     explain,
   });
@@ -269,46 +214,6 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       setRunning(false);
-    }
-  };
-
-  const moveLegacy = async () => {
-    try {
-      for (const f of legacy) await api.createSavedQuery({ name: truncate(f.query, 60), request: clean(f) });
-      window.localStorage.removeItem(SAVED_KEY);
-      setLegacy([]);
-      toast(`${legacy.length} saved ${legacy.length === 1 ? 'query' : 'queries'} moved to your account.`);
-      void loadSaved();
-      refreshCounts();
-    } catch (e) {
-      toast(errorMessage(e), 'err');
-    }
-  };
-
-  const toggleExpected = async (id: string) => {
-    if (!loaded || !loaded.mine) return;
-    const next = loaded.expected.includes(id) ? loaded.expected.filter((x) => x !== id) : [...loaded.expected, id];
-    try {
-      await api.updateSavedQuery(loaded.id, { expected: next });
-      setLoaded({ ...loaded, expected: next, is_check: next.length > 0 });
-      void loadSaved();
-      refreshCounts();
-    } catch (e) {
-      toast(errorMessage(e), 'err');
-    }
-  };
-
-  const saveAsPack = async () => {
-    try {
-      const res = await api.createPack({
-        name: truncate(form.query, 60),
-        queries: [{ query: form.query, max_results: Math.min(form.max_results, 10), weight_threshold: form.weight_threshold, project: form.project || null }],
-        token_budget: Math.min(form.max_response_tokens, 4000),
-      });
-      refreshCounts();
-      navigate(`/knowledge/packs/${res.id}`);
-    } catch (e) {
-      toast(errorMessage(e), 'err');
     }
   };
 
@@ -332,58 +237,13 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
             {role === 'admin' && (
               <>
                 {' '}
-                As a platform admin you search the scopes you moderate; personal memories are left out
-                {superuser ? ' unless you hold an incident grant.' : '.'}
+                As a platform admin you search the scopes you moderate; personal memories are left out.
               </>
             )}
           </>
         }
         actions={
           <>
-            <Dropdown
-              align="right"
-              toggle={(p) => (
-                <button type="button" className="btn bg" {...p}>
-                  Saved queries
-                </button>
-              )}
-            >
-              {(close) => (
-                <div style={{ minWidth: 300, maxWidth: 380 }}>
-                  <button type="button" disabled={!form.query.trim()} onClick={() => { setSaveOpen(true); close(); }}>
-                    Save current query…
-                  </button>
-                  {legacy.length > 0 && (
-                    <button type="button" onClick={() => { void moveLegacy(); close(); }}>
-                      Move {legacy.length} browser-saved {legacy.length === 1 ? 'query' : 'queries'} to your account
-                    </button>
-                  )}
-                  {saved.length > 0 && <hr />}
-                  {saved.map((q) => (
-                    <button
-                      key={q.id}
-                      type="button"
-                      onClick={() => {
-                        const f = { ...form, ...q.request } as Form;
-                        setForm(f);
-                        setLoaded(q);
-                        close();
-                        void run(f, q.expected);
-                      }}
-                    >
-                      <span style={{ display: 'flex', justifyContent: 'space-between', gap: 10, width: '100%' }}>
-                        <span className="ellipsis">{q.name}</span>
-                        <span className="hint" style={{ whiteSpace: 'nowrap' }}>
-                          {q.is_check ? `check · ${q.expected.length}` : ''}
-                          {!q.mine ? ` ${q.owner}` : ''}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                  {saved.length === 0 && <div className="mh">No saved queries yet</div>}
-                </div>
-              )}
-            </Dropdown>
             <button type="button" className="btn bs" onClick={copySdk}>
               Copy as SDK call
             </button>
@@ -409,12 +269,16 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
               <span className="lbl-t" id="fo-l">
                 Session focus
               </span>
-              <EntityFocusSelect value={form.focus ?? ''} onChange={(v) => set('focus', v)} />
-              <span className="hint">Pick an entity the session is about. Blended with the query via reciprocal-rank fusion.</span>
+              {role === 'user' ? (
+                <EntityFocusSelect value={form.focus ?? ''} onChange={(v) => set('focus', v)} />
+              ) : (
+                <input aria-labelledby="fo-l" className="in" value={form.focus ?? ''} onChange={(e) => set('focus', e.target.value)} placeholder="What the session is about" />
+              )}
+              <span className="hint">Biases ranking toward this topic, weighted by the session focus weight below.</span>
             </div>
-            <div className="f">
-              <label htmlFor="as">Run as identity</label>
-              <input id="as" className="in" list="identity-list" value={form.identity} onChange={(e) => set('identity', e.target.value)} placeholder={`Dashboard (${me?.username ?? 'admin'})`} />
+            {me?.capabilities.individual_activity && <div className="f">
+              <label htmlFor="as">Written by (owner)</label>
+              <input id="as" className="in" list="identity-list" value={form.identity} onChange={(e) => set('identity', e.target.value)} placeholder="Any owner" />
               <datalist id="identity-list">
                 {identities.map((i) => (
                   <option key={i.id} value={i.id}>
@@ -422,8 +286,10 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                   </option>
                 ))}
               </datalist>
-              <span className="hint">Search runs as the selected identity and stays within your access permissions.</span>
-            </div>
+              <span className="hint">
+                Keeps only memories owned by this identity{role === 'user' ? ' (you or one of your agents)' : ''}. The search itself always runs as {me?.username ?? 'you'}, within your access.
+              </span>
+            </div>}
             <div className="f">
               <label htmlFor="pj">Project context</label>
               <input id="pj" className="in" list="project-list" value={form.project} onChange={(e) => set('project', e.target.value)} />
@@ -478,10 +344,6 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
               <span>Include branches</span>
               <input type="checkbox" checked={form.include_branches} onChange={(e) => set('include_branches', e.target.checked)} />
             </label>
-            <label className="swrow">
-              <span>Cross-encoder rerank</span>
-              <input type="checkbox" checked={form.rerank} onChange={(e) => set('rerank', e.target.checked)} />
-            </label>
             <button type="submit" className="btn bp" style={{ justifyContent: 'center' }} disabled={running || standby || !form.query.trim()}>
               {running ? 'Running…' : 'Run search'}
             </button>
@@ -502,7 +364,7 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
             ) : !result && !running ? (
               <div className="card">
                 <Empty title="Run a search">
-                  Enter a query and choose who to run it as. You will see each pipeline stage’s timing and why every result ranked where it did.
+                  Enter a query to search within your access. You will see each pipeline stage’s timing and why every result ranked where it did.
                 </Empty>
               </div>
             ) : running && !result ? (
@@ -521,8 +383,9 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                     <div className="ch">
                       <h2 data-h="3">Pipeline · {Math.round(result.total_ms)} ms</h2>
                       <span className="sm muted">
-                        {result.returned} returned · {result.full_count} full · {result.stub_count} stubs · <Tokens n={result.tokens} /> ·{' '}
-                        {result.omitted_count} filtered by RBAC
+                        {result.returned} returned · {result.full_count} full · {result.stub_count} stubs · <Tokens n={result.tokens} />
+                        {/* The BFF applies access before retrieval, so it cannot count what access removed. */}
+                        {result.omitted_count > 0 && ` · ${result.omitted_count} filtered by access`}
                       </span>
                     </div>
                     <div className="pipe" role="img" aria-label={result.stages.map((s) => `${s.name} ${s.ms} ms`).join(', ')}>
@@ -544,35 +407,6 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                       <span>run as {result.run_as}</span>
                     </div>
                   </div>
-
-                  {loaded && (
-                    <div className="alert" role="status">
-                      <div style={{ flex: 1 }}>
-                        <b>{loaded.name}</b> · saved query{loaded.mine ? '' : ` by ${loaded.owner}`}
-                        {loaded.is_check ? (
-                          <>
-                            {' '}
-                            · retrieval check with {loaded.expected.length} expected{' '}
-                            {loaded.expected.length === 1 ? 'memory' : 'memories'} ({results.filter((r) => loaded.expected.includes(r.id)).length} came back).
-                          </>
-                        ) : loaded.mine && me?.labs ? (
-                          ' · mark the memories it should return (☆) to turn it into a retrieval check.'
-                        ) : (
-                          '.'
-                        )}
-                      </div>
-                      <span style={{ display: 'flex', gap: 10 }}>
-                        {loaded.is_check && (
-                          <a href={buildHash('/quality')} className="sm" style={{ whiteSpace: 'nowrap' }}>
-                            Retrieval checks
-                          </a>
-                        )}
-                        <button type="button" className="link-btn sm" onClick={() => setLoaded(null)}>
-                          Close
-                        </button>
-                      </span>
-                    </div>
-                  )}
 
                   {result.funnel && (
                     <Funnel
@@ -617,7 +451,8 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                         onChange={setTab}
                         tabs={[
                           { value: 'ranked', label: 'Ranked results', count: results.length },
-                          { value: 'dropped', label: 'Didn’t come back', count: (result.dropped?.length ?? 0) + Object.values(result.hidden_dropped ?? {}).reduce((x, y) => x + y, 0) },
+                          // The BFF returns only the authorized result set: no funnel or dropped list yet.
+                          ...(result.dropped ? [{ value: 'dropped' as const, label: 'Didn’t come back', count: result.dropped.length + Object.values(result.hidden_dropped ?? {}).reduce((x, y) => x + y, 0) }] : []),
                           { value: 'context', label: 'Assembled context' },
                           { value: 'json', label: 'Raw JSON' },
                         ]}
@@ -628,25 +463,20 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                             Compare settings
                           </button>
                         )}
-                        {me?.labs && (
-                          <button type="button" className="btn bl sm" onClick={saveAsPack} disabled={!results.length}>
-                            Save as context pack
-                          </button>
-                        )}
                       </span>
                     </div>
                     {tab === 'dropped' && <DroppedList result={result} stage={dropStage} setStage={setDropStage} />}
                     {tab === 'ranked' &&
                       (results.length === 0 ? (
                         <Empty compact title="No results">
-                          {result.omitted_count > 0
-                            ? `${result.omitted_count} candidate${result.omitted_count === 1 ? '' : 's'} matched but ${result.omitted_count === 1 ? 'is' : 'are'} outside this identity’s access.`
-                            : 'Nothing matched this query. Try fewer words or a lower weight threshold.'}
+                          {(form.identity ?? '').trim()
+                            ? `Nothing you may read matched this query among memories owned by ${(form.identity ?? '').trim()}. Clear the owner filter or try fewer words.`
+                            : 'Nothing matched this query among the memories you may read. Try fewer words or a lower weight threshold.'}
                         </Empty>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                           {shownRanked.map((r) => (
-                            <div className={`res ${loaded?.expected.includes(r.id) ? 'exp' : ''}`} key={r.id}>
+                            <div className="res" key={r.id}>
                               <span className="rk">{r.rank}</span>
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
@@ -655,18 +485,6 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
                                   <span className="sm muted">{r.scope === 'campaign' ? `campaign:${r.scope_id ?? r.owner_id}` : r.scope_id ?? r.owner_id}</span>
                                   {r.downgraded && <span className="lbl ylw">stub · budget</span>}
                                   {r.historical && <span className="lbl ylw" title={r.relevant_until ? `Relevant until ${r.relevant_until}` : undefined}>historical · expired</span>}
-                                  {loaded?.mine && me?.labs && (
-                                    <button
-                                      type="button"
-                                      className={`star ${loaded.expected.includes(r.id) ? 'on' : ''}`}
-                                      aria-pressed={loaded.expected.includes(r.id)}
-                                      title={loaded.expected.includes(r.id) ? 'Expected — click to unmark' : 'Mark as a memory this query should return'}
-                                      onClick={() => void toggleExpected(r.id)}
-                                      style={{ marginLeft: 'auto' }}
-                                    >
-                                      {loaded.expected.includes(r.id) ? '★ expected' : '☆ expected'}
-                                    </button>
-                                  )}
                                 </div>
                                 <a href={memoryHref(r.id)} style={{ fontWeight: 500, textDecoration: 'none', color: '#151515' }}>
                                   {r.delivery === 'full' && r.content ? r.content : truncate(r.stub, 80)}
@@ -735,21 +553,6 @@ const Search: React.FC<{ route: HashRoute }> = ({ route }) => {
           </div>
         </div>
       </div>
-      {saveOpen && (
-        <SaveQueryModal
-          form={clean(form)}
-          projects={projects}
-          onClose={() => setSaveOpen(false)}
-          onSaved={(q) => {
-            setSaveOpen(false);
-            setLoaded(q);
-            setTab('ranked');
-            void loadSaved();
-            refreshCounts();
-            toast(me?.labs ? 'Saved. Mark the memories it should return (☆) to make it a retrieval check.' : 'Query saved.');
-          }}
-        />
-      )}
     </>
   );
 };
@@ -858,7 +661,7 @@ const DroppedList: React.FC<{ result: SearchResponse; stage: FunnelKey | 'all'; 
       ))}
       {hidden.length > 0 && (
         <p className="hint" style={{ margin: 0 }}>
-          Also dropped: {hidden.map(([k, n]) => `${n} at ${STAGE_SHORT[k] ?? k}`).join(', ')} — memories you cannot read are counted, never shown.
+          Also dropped: {hidden.map(([k, n]) => `${n} at ${STAGE_SHORT[k] ?? k}`).join(', ')}. Memories outside your access are excluded before retrieval.
         </p>
       )}
     </div>
@@ -1031,64 +834,6 @@ const CompareCard: React.FC<{
 /* ------------------------------------------------------------------ */
 /* Save a query on the server                                          */
 /* ------------------------------------------------------------------ */
-
-const SaveQueryModal: React.FC<{ form: SearchRequest; projects: string[]; onClose: () => void; onSaved: (q: SavedQuery) => void }> = ({
-  form,
-  projects,
-  onClose,
-  onSaved,
-}) => {
-  const toast = useToast();
-  const [name, setName] = useState(truncate(form.query, 60));
-  const [share, setShare] = useState('');
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    setBusy(true);
-    try {
-      const { id } = await api.createSavedQuery({ name, request: form, visibility: share ? 'project' : 'private', project: share || null });
-      const { items } = await api.savedQueries();
-      const q = items.find((i) => i.id === id);
-      if (q) onSaved(q);
-    } catch (e) {
-      toast(errorMessage(e), 'err');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      title="Save query"
-      onClose={onClose}
-      actions={
-        <>
-          <button type="button" className="btn bp" disabled={busy || !name.trim()} onClick={save}>
-            Save
-          </button>
-          <button type="button" className="btn bg" onClick={onClose}>
-            Cancel
-          </button>
-        </>
-      }
-    >
-      <div className="f">
-        <label htmlFor="sqn">Name</label>
-        <input id="sqn" className="in" value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div className="f">
-        <label htmlFor="sqs">Share with</label>
-        <select id="sqs" className="in" value={share} onChange={(e) => setShare(e.target.value)}>
-          <option value="">Only me</option>
-          {projects.map((p) => (
-            <option key={p} value={p}>
-              Project {p}
-            </option>
-          ))}
-        </select>
-        <span className="hint">Shared queries run with each person’s own access, so nobody sees more than they may read.</span>
-      </div>
-    </Modal>
-  );
-};
 
 export default Search;
 

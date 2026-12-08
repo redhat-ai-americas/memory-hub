@@ -288,21 +288,29 @@ export const PieChart: React.FC<{ slices: PieSlice[]; label: string; size?: numb
 }) => {
   const [hover, setHover] = useState<string | null>(null);
   const total = slices.reduce((a, s) => a + s.value, 0);
+  const hasData = total > 0;
   const cx = size / 2;
   const r = size / 2 - 4;
   let acc = 0;
   const shaped = slices.map((s, i) => {
-    const a0 = (acc / total) * Math.PI * 2;
+    const a0 = hasData ? (acc / total) * Math.PI * 2 : 0;
     acc += s.value;
-    const a1 = (acc / total) * Math.PI * 2;
-    return { ...s, a0, a1, color: s.color ?? PIE_COLORS[i % PIE_COLORS.length], pct: total ? (s.value / total) * 100 : 0 };
+    const a1 = hasData ? (acc / total) * Math.PI * 2 : 0;
+    return { ...s, a0, a1, color: s.color ?? PIE_COLORS[i % PIE_COLORS.length], pct: hasData ? (s.value / total) * 100 : 0 };
   });
   const fmtPct = (p: number) => (p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`);
 
   return (
     <div className="pie">
-      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img" aria-label={label} className="pie-svg">
-        {shaped.length === 1 ? (
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="img" aria-label={hasData ? label : `${label}: no data`} className="pie-svg">
+        {!hasData ? (
+          <>
+            <circle cx={cx} cy={cx} r={r} fill="#f2f2f2" />
+            <text x={cx} y={cx} textAnchor="middle" dominantBaseline="middle" fill="#6a6e73" fontSize="14">
+              No data
+            </text>
+          </>
+        ) : shaped.length === 1 ? (
           <circle cx={cx} cy={cx} r={r} fill={shaped[0].color} />
         ) : (
           shaped.map((s) => {

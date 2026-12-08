@@ -1,0 +1,41 @@
+import type { BrowseParams, BrowseResponse, MemoryContext, MemoryRecord, MemoryVersion } from '@/types';
+import { BASE, del, enc, get, post, qs } from './http';
+
+/** Memories. */
+export const memoriesApi = {
+  browse: (params: BrowseParams) => get<BrowseResponse>(`/memories/browse${qs(params as Record<string, unknown>)}`),
+  memory: (id: string) => get<MemoryRecord>(`/memory/${enc(id)}`),
+  memoryHistory: (id: string) => get<MemoryVersion[]>(`/memory/${enc(id)}/history`),
+  /** Memory page: record, versions, branches, links, reports and similar memories, each checked for access. */
+  memoryContext: (id: string) => get<MemoryContext>(`/memory/${enc(id)}/context`),
+  /** User: JSONL with content; admin: CSV metadata only. Same filters as browse. */
+  exportUrl: (params: BrowseParams = {}) => `${BASE}/memories/export${qs(params as Record<string, unknown>)}`,
+  writeMemory: (body: {
+    content: string;
+    scope: 'user' | 'project' | 'organizational';
+    weight?: number;
+    owner_id?: string;
+    scope_id?: string;
+    domains?: string[];
+  }) => post<{ id: string }>('/memories', body),
+  newVersion: (id: string, body: { content?: string; weight?: number; domains?: string[]; metadata?: Record<string, unknown> }) =>
+    post<{ id: string; version: number }>(`/memory/${enc(id)}/versions`, body),
+  addBranch: (id: string, body: { branch_type: 'rationale' | 'provenance' | 'evidence' | 'description'; content: string }) =>
+    post<{ id: string }>(`/memory/${enc(id)}/branches`, body),
+  reportContradiction: (id: string, body: { observed_behavior: string; confidence: number }) =>
+    post<{ unresolved: number }>(`/memory/${enc(id)}/contradictions`, body),
+  createRelationship: (body: { source_id: string; target_id: string; relationship_type: 'related_to' | 'derived_from' | 'supersedes' | 'conflicts_with' }) =>
+    post<{ id: string }>('/relationships', body),
+  deleteMemory: (id: string) => del<void>(`/memory/${enc(id)}`),
+  /**
+   * Several memories in one transaction: delete (authors, project admins), relate
+   * (both ends writable), and for admins quarantine / restore from quarantine.
+   */
+  bulk: (body: {
+    action: 'quarantine' | 'restore' | 'delete' | 'relate';
+    ids: string[];
+    reason?: string;
+    relationship_type?: 'related_to' | 'derived_from' | 'supersedes' | 'conflicts_with';
+    target_id?: string;
+  }) => post<{ done: string[]; errors: { id: string; detail: string }[] }>('/memories/bulk', body),
+};

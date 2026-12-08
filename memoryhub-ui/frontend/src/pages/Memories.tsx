@@ -2,22 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { browseParams } from '@/utils/browse';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
-import { Dropdown, Empty, ErrorState, Icon, Modal, Pager, ScopeLabel, SelectMenu, SkTable, SkLines, Standby, useToast } from '@/components/ui';
+import { Dropdown, Empty, ErrorState, Icon, Pager, ScopeLabel, SelectMenu, SkTable, SkLines, Standby, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { BrowseResponse, MemoryRow, MyPrefsResponse } from '@/types';
+import type { BrowseResponse, MemoryRow } from '@/types';
 import { errorMessage, fmtCompact, fmtInt, fmtRelative, fmtWeight, SCOPE_ORDER, scopeMeta, shortId } from '@/utils/format';
 import { ConfirmModal, memoryHref, RelationshipModal, WriteMemoryModal } from './common';
 import MemoryGraph, { LockIcon } from './MemoryGraph';
-import MemoryTimeline from './MemoryTimeline';
-import { UploadDocumentModal } from './Documents';
 
 const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : []);
 const COLUMNS = ['scope', 'entities', 'owner', 'weight', 'version', 'branches', 'relevant', 'updated'] as const;
 type Column = (typeof COLUMNS)[number];
 const COLUMN_LABEL: Record<Column, string> = { scope: 'Scope', entities: 'Entities', owner: 'Owner', weight: 'Weight', version: 'Ver.', branches: 'Branches', relevant: 'Relevant until', updated: 'Updated' };
 // v4 (Nov 2026): Relevant until and Updated are on for everyone again; older saved choices would hide them.
-const COLS_KEY = 'memoryhub.browser.columns.v5';
+const COLS_KEY = 'memoryhub.browser.columns.v7';
 
 /** Moderators work on scope, owner, weight and dates; entities and branches are one click away in Columns. */
 const ADMIN_DEFAULT: Column[] = ['scope', 'owner', 'weight', 'relevant', 'updated'];
@@ -34,31 +32,18 @@ const readCols = (admin = false): Column[] => {
 
 const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
-  const { standby, refreshCounts, role, me, superuser, tenantContext } = useApp();
+  const { standby, refreshCounts, role, me } = useApp();
   const isAdmin = role === 'admin';
-  const grant = me?.access?.break_glass ?? null;
-  const p = route.params;
-  const view: 'table' | 'graph' | 'timeline' = p.get('view') === 'graph' ? 'graph' : p.get('view') === 'timeline' ? 'timeline' : 'table';
-  // Platform admins: the table is the page; graph and timeline open on their own page.
-  useEffect(() => {
-    if (isAdmin && view !== 'table') {
-      const next = new URLSearchParams(p);
-      next.set('view', view);
-      navigate('/graph', next, { replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, view]);
-  // Old links drew time inside the graph; it is its own view now.
-  useEffect(() => {
-    if (p.get('layout') === 'timeline') navigate('/memories', { ...Object.fromEntries(p), layout: '', view: 'timeline' }, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const canWrite = (me?.write?.scopes ?? []).length > 0;
+  const p = new URLSearchParams(route.params);
+  if (isAdmin) p.delete('actor');
+  const view: 'table' | 'graph' = p.get('view') === 'graph' ? 'graph' : 'table';
   const state = {
     entity: p.get('entity') || '',
     entityName: p.get('entityName') || '',
     tab: p.get('tab') || 'current',
     q: p.get('q') || '',
-    mode: p.get('mode') || 'semantic',
+    mode: p.get('mode') || 'text',
     scope: list(p.get('scope')),
     actor: list(p.get('actor')),
     project: p.get('project') || '',
@@ -73,7 +58,8 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
     page: Number(p.get('page') || 1),
     per: Number(p.get('per') || 20),
   };
-  const sort = state.sort || (state.q ? 'relevance' : 'updated');
+  // The BFF has no relevance ranking for browse (it would sort by last update), so it is not offered.
+  const sort = state.sort && state.sort !== 'relevance' ? state.sort : 'updated';
 
   const setParams = (changes: Record<string, string | number | string[] | undefined>, resetPage = true) => {
     const next = new URLSearchParams(p);
@@ -86,28 +72,31 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
     navigate('/memories', next, { replace: true });
   };
 
+  const clearFilters = (clearSearch = false) => setParams({
+    scope: [], actor: [], project: '', domain: [], minw: '', maxw: '', from: '', to: '', branch: '',
+    flag: [], entity: '', entityName: '', ...(clearSearch ? { q: '' } : {}),
+  });
+
   const params = browseParams(p);
   const key = JSON.stringify(params);
-  const { data, error, loading, reload } = useApi<BrowseResponse>(
-    () => (view === 'table' ? api.browse(params) : Promise.resolve(null as unknown as BrowseResponse)),
+  const { data: loaded, error, loading, reload } = useApi<{ key: string; response: BrowseResponse } | null>(
+    async () => (view === 'table' ? { key, response: await api.browse(params) } : null),
     [key, view],
     standby && view === 'table' ? 5000 : null,
   );
+  // A retained response belongs only to the query that produced it.
+  const data = loaded?.key === key && view === 'table' ? loaded.response : null;
 
   const [query, setQuery] = useState(state.q);
   useEffect(() => setQuery(state.q), [state.q]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  useEffect(() => setSelected(new Set()), [key]);
+  useEffect(() => setSelected(new Set()), [key, error]);
   const [columns, setColumns] = useState<Column[]>(() => readCols(isAdmin));
   const [moreWriters, setMoreWriters] = useState(false);
   const [moreDomains, setMoreDomains] = useState(false);
-  const [modal, setModal] = useState<null | 'write' | 'weight' | 'relate' | 'promote' | 'delete' | 'quarantine'>(null);
+  const [modal, setModal] = useState<null | 'write' | 'relate' | 'delete' | 'quarantine'>(null);
   const [qReason, setQReason] = useState('');
   const [rowDelete, setRowDelete] = useState<MemoryRow | null>(null);
-  const [docOpen, setDocOpen] = useState(false);
-  const [weightValue, setWeightValue] = useState(0.7);
-  const [promoteScope, setPromoteScope] = useState('organizational');
-  const [promoteScopeId, setPromoteScopeId] = useState('');
 
   const toggleColumn = (c: Column) => {
     const next = columns.includes(c) ? columns.filter((x) => x !== c) : COLUMNS.filter((x) => columns.includes(x) || x === c);
@@ -121,7 +110,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
 
   const facets = data?.facets;
   const tabCounts = data?.tab_counts;
-  const items = data?.items ?? [];
+  const items = error ? [] : data?.items ?? [];
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
   const ids = [...selected];
   const selectedItems = items.filter((item) => selected.has(item.id));
@@ -153,15 +142,20 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
 
   const toggleIn = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 
+  /**
+   * POST /api/memories/bulk: one transaction for delete and relate (anyone with
+   * the right on every memory) and quarantine / restore (admins).
+   */
   const runBulk = async (body: Parameters<typeof api.bulk>[0], done: string) => {
     const res = await api.bulk(body);
     if (res.errors.length) toast(`${res.errors.length} failed: ${res.errors[0].detail}`, 'err');
-    if (res.forgotten?.length) toast(forgetReport(res.forgotten));
     else if (res.done.length) toast(done);
     setSelected(new Set());
     reload();
     refreshCounts();
   };
+  const moderate = (action: 'quarantine' | 'restore', targets: string[], done: string, reason?: string) =>
+    runBulk({ action, ids: targets, reason }, done);
 
   const writers = facets?.writers ?? [];
   const domains = facets?.domains ?? [];
@@ -174,16 +168,10 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
           isAdmin ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               Content moderation
-              {grant ? (
-                <span className="lbl red" style={{ fontFamily: 'var(--mh-font-text)' }}>
-                  Incident {grant.incident_ref} · user memories open
-                </span>
-              ) : (
-                <span className="lbl g" style={{ fontFamily: 'var(--mh-font-text)' }}>
-                  <LockIcon size={12} />
-                  Personal memories: metadata only
-                </span>
-              )}
+              <span className="lbl g" style={{ fontFamily: 'var(--mh-font-text)' }}>
+                <LockIcon size={12} />
+                Personal memories excluded
+              </span>
             </span>
           ) : (
             'Memory browser'
@@ -192,37 +180,17 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
         crumbs={[{ label: isAdmin ? 'Content moderation' : 'Memory browser' }]}
         description={
           isAdmin
-            ? grant
-              ? 'Search, quarantine, restore and delete memories across owners, including personal (user-scope) memories while incident access is on.'
-              : 'Search, quarantine, restore and delete memories across owners. Project, campaign, role, organizational and enterprise memories are readable; what a personal (user-scope) memory says stays private.'
-            : role === 'user'
-              ? 'Every memory you are allowed to read — your own, and what your projects, campaigns, roles and organization share with you — as a table, a graph of how they connect, or a timeline.'
-              : 'Every memory you are allowed to read, across all six scopes — as a table, a graph of how they connect, or a timeline. Nodes you cannot read are counted, never shown.'
+            ? 'Search, quarantine, restore and delete memories in the scopes you moderate — as a table or a graph of how they connect. What a personal (user-scope) memory says stays private.'
+            : 'Every memory you are allowed to read — your own, and what your projects, campaigns, roles and organization share with you — as a table or a graph of how they connect.'
         }
         actions={
           <>
-            {isAdmin && (
-              <a className="btn bs" href={buildHash('/graph', Object.fromEntries([...new URLSearchParams(p)].filter(([k]) => !['view', 'page', 'sel'].includes(k))))}>
-                Open graph (admin scopes)
-              </a>
-            )}
             {view === 'table' && (
               <a className={`btn ${isAdmin ? 'bs' : 'bg'}`} href={api.exportUrl(params)} download aria-disabled={standby}>
                 {isAdmin ? 'Export metadata CSV' : 'Export JSONL'}
               </a>
             )}
-            {isAdmin && (
-              <button type="button" className="btn bp" onClick={() => setModal('write')}>
-                <Icon.Plus />
-                Write org memory
-              </button>
-            )}
-            {!isAdmin && me?.labs && (
-              <button type="button" className="btn bg" onClick={() => setDocOpen(true)}>
-                Add document
-              </button>
-            )}
-            {!isAdmin && (
+            {canWrite && (
               <button type="button" className="btn bp" onClick={() => setModal('write')}>
                 <Icon.Plus />
                 Write memory
@@ -240,12 +208,13 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 tabs={[
                   { value: 'current', label: 'Current', count: tabCounts?.current ?? null },
                   { value: 'all', label: 'All versions', count: tabCounts?.all ?? null },
+                  ...(isAdmin ? [
                   { value: 'quarantined', label: 'Quarantined', count: tabCounts?.quarantined ?? null },
                   { value: 'deleted', label: 'Deleted', count: tabCounts?.deleted ?? null },
+                  ] : []),
                 ]}
               />
             )}
-            {!isAdmin && (
             <div className="viewtoggle">
               <span className="sm muted">View</span>
               <div className="seg lg" role="group" aria-label="View as">
@@ -265,44 +234,17 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                   </svg>
                   Graph
                 </button>
-                <button type="button" className={view === 'timeline' ? 'on' : ''} aria-pressed={view === 'timeline'} onClick={() => setParams({ view: 'timeline' }, false)}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path d="M3 18h18M6 18V9M11 18V5M16 18v-7M21 18v-4" />
-                  </svg>
-                  Timeline
-                </button>
               </div>
             </div>
-            )}
           </div>
         }
       />
       <div className="body">
         {isAdmin && (
-          <div className={`alert ${grant ? 'err-a' : ''}`} role="note">
+          <div className="alert" role="note">
             <LockIcon size={18} />
             <div style={{ flex: '1 1 400px', minWidth: 0 }}>
-              {grant ? (
-                <>
-                  <b>Incident access {grant.incident_ref} is on.</b> User memories are readable until {new Date(grant.expires_at).toLocaleString()}. Every one you open is
-                  logged with HIGH severity and its owner is told. <a href={buildHash('/incident')}>End it</a> as soon as you are done.
-                </>
-              ) : (
-                <>
-                  <b>Personal memories are private.</b> You read and moderate project, campaign, role, organizational and enterprise memories. User-scope memories show
-                  metadata only and are left out of search{data?.hidden_scopes?.includes('user') && (facets?.scopes.find((f) => f.value === 'user')?.count ?? 0) > 0
-                    ? ` (${fmtCompact(facets!.scopes.find((f) => f.value === 'user')!.count)} here)`
-                    : ''}
-                  .{' '}
-                  {superuser ? (
-                    <>
-                      For an incident, start <a href={buildHash('/incident')}>incident access</a>.
-                    </>
-                  ) : (
-                    'Opening them needs a super-user with an incident reference.'
-                  )}
-                </>
-              )}
+              <b>Personal memories are private.</b> Their content, metadata and counts are excluded. You read and moderate only the shared scopes granted to you.
             </div>
           </div>
         )}
@@ -318,16 +260,14 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 </button>
               </span>
             ))}
-            {state.q && <span className="sm muted">Search text and the Current / Deleted tabs apply to the table only.</span>}
+            <span className="sm muted">The graph uses the same filters and search as the table.</span>
             <button type="button" className="btn bl sm" onClick={() => setParams({ view: '' }, false)}>
               Edit filters
             </button>
           </div>
         )}
         {view === 'graph' ? (
-          <MemoryGraph route={route} setParams={setParams} />
-        ) : view === 'timeline' ? (
-          <MemoryTimeline route={route} setParams={setParams} />
+          <MemoryGraph route={{ ...route, params: p }} setParams={setParams} />
         ) : (
         <div className="row-wrap">
           <aside className="card" style={{ flex: '1 1 230px', maxWidth: '100%', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 20 }} aria-label="Filters">
@@ -337,7 +277,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 type="button"
                 className="btn bl sm"
                 disabled={!chips.length}
-                onClick={() => setParams({ scope: [], actor: [], project: '', domain: [], minw: '', flag: [], entity: '', entityName: '' })}
+                onClick={() => clearFilters()}
               >
                 Clear all
               </button>
@@ -367,7 +307,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                       ))}
                   </div>
                 </div>
-                <div>
+                {!isAdmin && <div>
                   <p className="fh">Written by</p>
                   <div className="fx">
                     {writers.length === 0 && <span className="sm muted">No writers yet</span>}
@@ -386,7 +326,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                       </button>
                     )}
                   </div>
-                </div>
+                </div>}
                 <div>
                   <p className="fh">Project</p>
                   <SelectMenu
@@ -450,13 +390,13 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 <div>
                   <p className="fh">Flags</p>
                   <div className="fx">
-                    {(['contradicted', 'has_branches', 'near_duplicate'] as const).map((f) => (
+                    {(['contradicted', 'has_branches'] as const).map((f) => (
                       <label key={f}>
                         <span>
                           <input type="checkbox" disabled={filtersDisabled} checked={state.flag.includes(f)} onChange={() => setParams({ flag: toggleIn(state.flag, f) })} />{' '}
                           {FLAG_LABEL[f]}
                         </span>
-                        <span className="muted sm">{facets.flags[f] === null ? '—' : fmtCompact(facets.flags[f] as number)}</span>
+                        {facets.flags[f] !== null && <span className="muted sm">{fmtCompact(facets.flags[f] as number)}</span>}
                       </label>
                     ))}
                   </div>
@@ -486,16 +426,16 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                   disabled={standby}
                   onChange={(e) => setQuery(e.target.value)}
                   onBlur={() => query.trim() !== state.q && setParams({ q: query.trim(), sort: '' })}
-                  placeholder={isAdmin ? (grant ? 'Search every scope, including user memories' : 'Search project, campaign, role, organizational and enterprise memories') : 'Semantic search or filter by text'}
+                  placeholder={isAdmin ? 'Search the scopes you moderate' : 'Filter by text'}
                 />
               </div>
               {<SelectMenu
                 label="Search mode"
                 value={state.mode}
-                onChange={(v) => setParams({ mode: v === 'semantic' ? '' : v })}
+                onChange={(v) => setParams({ mode: v === 'text' ? '' : v })}
                 options={[
-                  { value: 'semantic', label: 'Semantic' },
                   { value: 'text', label: 'Text' },
+                  { value: 'metadata', label: 'ID or owner' },
                 ]}
               />}
               <SelectMenu
@@ -504,11 +444,9 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 value={sort}
                 onChange={(v) => setParams({ sort: v })}
                 options={[
-                  ...(state.q ? [{ value: 'relevance', label: 'Relevance' }] : []),
                   { value: 'updated', label: 'Last updated' },
                   { value: 'created', label: 'Created' },
                   { value: 'weight', label: 'Weight' },
-                  { value: 'version', label: 'Version' },
                 ]}
               />
               <Dropdown
@@ -542,78 +480,46 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                     </button>
                   </span>
                 ))}
-                {data?.search_mode === 'text' && state.mode === 'semantic' && (
-                  <span className="sm warn">Embedding service unavailable — showing text matches.</span>
-                )}
               </div>
             )}
             {selected.size > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', background: '#e7f1fa', borderTop: '1px solid #b9dafc', borderBottom: '1px solid #b9dafc', padding: '10px 20px', fontSize: 14 }}>
                 <b>{selected.size} selected</b>
-                {state.tab === 'deleted' && !isAdmin ? (
+                {isAdmin ? (
                   <>
-                    <button
-                      type="button"
-                      className="btn bp"
-                      disabled={!selectionCanModerate}
-                      title={!selectionCanModerate ? 'Restore requires moderation access to every selected memory.' : undefined}
-                      onClick={() =>
-                        runBulk({ action: 'restore', ids }, `${fmtInt(ids.length)} restored — agents get ${ids.length === 1 ? 'it' : 'them'} again.`).catch((e) =>
-                          toast(errorMessage(e), 'err'),
-                        )
-                      }
-                    >
-                      Restore
-                    </button>
-                    <span style={{ marginLeft: 'auto' }} className="sm muted">
-                      Brings back every version deleted with it · newest becomes current · audited
-                    </span>
-                  </>
-                ) : isAdmin ? (
-                  <>
-                    {state.tab === 'deleted' ? (
+                    {state.tab === 'quarantined' ? (
                       <button
                         type="button"
                         className="btn bp"
                         disabled={!selectionCanModerate}
-                        title={!selectionCanModerate ? 'Restore requires moderation access to every selected memory.' : undefined}
-                        onClick={() => runBulk({ action: 'restore', ids }, `${fmtInt(ids.length)} restored.`).catch((e) => toast(errorMessage(e), 'err'))}
+                        title={!selectionCanModerate ? 'Moderation access is required for every selected memory.' : undefined}
+                        onClick={() => moderate('restore', ids, `${fmtInt(ids.length)} restored — agents get ${ids.length === 1 ? 'it' : 'them'} again.`).catch((e) => toast(errorMessage(e), 'err'))}
                       >
                         Restore
                       </button>
-                    ) : (
+                    ) : state.tab !== 'deleted' ? (
                       <>
-                        {state.tab !== 'quarantined' && (
-                          <button type="button" className="btn bl" disabled={!selectionCanModerate} title={!selectionCanModerate ? 'Moderation access is required for every selected memory.' : undefined} onClick={() => setModal('quarantine')}>
-                            Quarantine
-                          </button>
-                        )}
+                        <button type="button" className="btn bl" disabled={!selectionCanModerate} title={!selectionCanModerate ? 'Moderation access is required for every selected memory.' : undefined} onClick={() => setModal('quarantine')}>
+                          Quarantine
+                        </button>
                         <button type="button" className="btn bl danger" disabled={!selectionCanDelete} title={!selectionCanDelete ? 'Delete needs authorship, or project admin, for every selected memory.' : undefined} onClick={() => setModal('delete')}>
                           Delete
                         </button>
                       </>
+                    ) : null}
+                    {state.tab !== 'deleted' && (
+                      <button type="button" className="btn bl" onClick={() => setParams({ view: 'graph', gfocus: 'memory', focus: ids[0] }, false)}>
+                        Show in graph
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn bl"
-                      onClick={() => setParams({ view: 'graph', gfocus: 'memory', focus: ids[0] }, false)}
-                    >
-                      Show in graph
-                    </button>
                     <span style={{ marginLeft: 'auto' }} className="sm muted">
-                      {grant ? `Incident ${grant.incident_ref} · every action audited with HIGH severity` : 'User memories need incident access · audited'}
+                      Personal memories are excluded · audited
                     </span>
                   </>
                 ) : (
                 <>
-                <button type="button" className="btn bl" disabled={!selectionCanWrite} title={!selectionCanWrite ? 'Write access is required for every selected memory.' : undefined} onClick={() => setModal('weight')}>
-                  Change weight
-                </button>
                 <button type="button" className="btn bl" disabled={!selectionCanWrite} title={!selectionCanWrite ? 'Write access is required for every selected memory.' : undefined} onClick={() => setModal('relate')}>
                   Add relationship
-                </button>
-                <button type="button" className="btn bl" disabled={!selectionCanWrite} title={!selectionCanWrite ? 'Write access is required for every selected memory.' : undefined} onClick={() => setModal('promote')}>
-                  Propose promotion
                 </button>
                 <button type="button" className="btn bl danger" disabled={!selectionCanDelete} title={!selectionCanDelete ? 'Delete needs authorship, or project admin, for every selected memory.' : undefined} onClick={() => setModal('delete')}>
                   Delete
@@ -629,16 +535,18 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
               </div>
             )}
 
-            {standby ? (
+            {error ? (
+              <ErrorState error={error} onRetry={reload} />
+            ) : standby ? (
               <Standby
                 compact={false}
                 title="No memories yet"
                 action={
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <a className="btn bp" href={buildHash('/clients')}>
+                    <a className="btn bp" href={buildHash(isAdmin ? '/clients' : '/identities', isAdmin ? undefined : { view: 'keys' })}>
                       Connect an agent
                     </a>
-                    {!isAdmin && (
+                    {canWrite && (
                       <button type="button" className="btn bs" onClick={() => setModal('write')}>
                         Write memory
                       </button>
@@ -648,8 +556,6 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
               >
                 Memories appear here, with scope, owner, weight and version, as soon as an agent calls write_memory.
               </Standby>
-            ) : error && !data ? (
-              <ErrorState error={error} onRetry={reload} />
             ) : loading && !data ? (
               <SkTable rows={8} cols={6} />
             ) : items.length === 0 ? (
@@ -657,7 +563,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 title={state.q || chips.length ? 'No memories match' : state.tab === 'current' ? 'No current memories' : `Nothing ${state.tab === 'all' ? 'here' : state.tab}`}
                 action={
                   chips.length || state.q ? (
-                    <button type="button" className="btn bs" onClick={() => setParams({ q: '', scope: [], actor: [], project: '', domain: [], minw: '', flag: [], entity: '', entityName: '' })}>
+                    <button type="button" className="btn bs" onClick={() => clearFilters(true)}>
                       Clear search and filters
                     </button>
                   ) : undefined
@@ -668,7 +574,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                   : state.tab === 'quarantined'
                     ? 'Writes held by a quarantine rule will be listed here for review.'
                     : state.tab === 'deleted'
-                      ? 'Soft-deleted memories stay here, with their version chains. Select one and press Restore to bring it back.'
+                      ? 'Soft-deleted memories stay here, with their version chains, for forensics.'
                       : 'Memories appear here as agents write them.'}
               </Empty>
             ) : (
@@ -739,7 +645,6 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                               {!m.flags?.some((f) => f.kind === 'conflict') && m.open_contradictions > 0 && (
                                 <span className="lbl red">{m.open_contradictions === 1 ? 'open contradiction' : `${m.open_contradictions} open contradictions`}</span>
                               )}
-                              {!m.flags?.some((f) => f.kind === 'duplicate') && m.near_duplicate !== null && <span className="lbl ylw">near-duplicate {m.near_duplicate.toFixed(2)}</span>}
                               {m.status === 'quarantined' && !m.flags?.length && <span className="lbl red">quarantined</span>}
                               {m.status !== 'active' && m.status !== 'quarantined' && <span className="lbl g">{m.status}</span>}
                               {!m.is_current && state.tab === 'all' && <span className="lbl g">v{m.version} · superseded</span>}
@@ -762,11 +667,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                           )}
                           {columns.includes('entities') && (
                             <td>
-                              {m.redacted ? (
-                                <span className="sm muted">
-                                  {m.entity_count ?? 0} {(m.entity_count ?? 0) === 1 ? 'entity' : 'entities'}
-                                </span>
-                              ) : m.entities?.length ? (
+                              {m.entities?.length ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                                   {m.entities.slice(0, 3).map((e) => (
                                     <button
@@ -844,64 +745,34 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                                 <>
                                   <a href={memoryHref(m.id)}>Open</a>
                                   <a href={buildHash('/memories', { ...Object.fromEntries(p), view: 'graph', gfocus: 'memory', focus: m.id, sel: m.id })}>Open in graph</a>
-                                  <a href={buildHash('/memories', { ...Object.fromEntries(p), view: 'timeline', sel: m.id })}>Show on timeline</a>
-                                  <a href={buildHash(`/memory/${m.id}`, { tab: 'access' })}>Access log</a>
-                                  {isAdmin && m.capabilities?.moderate && (
+                                  {isAdmin && m.capabilities?.moderate && state.tab !== 'deleted' && (
                                     <>
                                       <hr />
-                                      {state.tab === 'deleted' ? (
+                                      {state.tab === 'quarantined' ? (
                                         <button
                                           type="button"
                                           onClick={() => {
                                             close();
-                                            runBulk({ action: 'restore', ids: [m.id] }, 'Memory restored.').catch((e) => toast(errorMessage(e), 'err'));
+                                            moderate('restore', [m.id], 'Memory restored.').catch((e) => toast(errorMessage(e), 'err'));
                                           }}
                                         >
                                           Restore
                                         </button>
                                       ) : (
-                                        <>
-                                          {state.tab !== 'quarantined' && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                close();
-                                                setSelected(new Set([m.id]));
-                                                setModal('quarantine');
-                                              }}
-                                            >
-                                              Quarantine
-                                            </button>
-                                          )}
-                                          <button
-                                            type="button"
-                                            className="danger"
-                                            onClick={() => {
-                                              close();
-                                              setRowDelete(m);
-                                            }}
-                                          >
-                                            Delete
-                                          </button>
-                                        </>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            close();
+                                            setSelected(new Set([m.id]));
+                                            setModal('quarantine');
+                                          }}
+                                        >
+                                          Quarantine
+                                        </button>
                                       )}
                                     </>
                                   )}
-                                  {state.tab === 'deleted' && !isAdmin && m.capabilities?.moderate && (
-                                    <>
-                                      <hr />
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          close();
-                                          runBulk({ action: 'restore', ids: [m.id] }, 'Memory restored.').catch((e) => toast(errorMessage(e), 'err'));
-                                        }}
-                                      >
-                                        Restore
-                                      </button>
-                                    </>
-                                  )}
-                                  {state.tab !== 'deleted' && !isAdmin && m.can_delete && (
+                                  {state.tab !== 'deleted' && m.can_delete && (
                                     <>
                                       <hr />
                                       <button
@@ -938,99 +809,16 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
           </section>
         </div>
         )}
-        {tenantContext && <TenantContextCards tenant={tenantContext.tenant} grant={grant} />}
       </div>
 
-      {docOpen && <UploadDocumentModal onClose={() => setDocOpen(false)} />}
       {modal === 'write' && (
         <WriteMemoryModal
           onClose={() => setModal(null)}
           onSaved={() => reload()}
-          title={isAdmin ? 'Write org memory' : undefined}
           initialScope={isAdmin ? 'organizational' : undefined}
         />
       )}
       {modal === 'relate' && <RelationshipModal sourceIds={ids} onClose={() => setModal(null)} onDone={reload} />}
-      {modal === 'weight' && (
-        <Modal
-          title={`Change weight of ${ids.length} ${ids.length === 1 ? 'memory' : 'memories'}`}
-          onClose={() => setModal(null)}
-          actions={
-            <>
-              <button
-                type="button"
-                className="btn bp"
-                onClick={async () => {
-                  setModal(null);
-                  await runBulk({ action: 'weight', ids, weight: weightValue }, `Weight set to ${weightValue.toFixed(2)} — new versions created.`).catch((e) =>
-                    toast(errorMessage(e), 'err'),
-                  );
-                }}
-              >
-                Create new versions
-              </button>
-              <button type="button" className="btn bg" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-            </>
-          }
-        >
-          <div className="f">
-            <label htmlFor="bw">Weight · {weightValue.toFixed(2)}</label>
-            <input id="bw" type="range" min={0} max={100} value={Math.round(weightValue * 100)} onChange={(e) => setWeightValue(Number(e.target.value) / 100)} />
-            <span className="hint">Each memory gets a new version; old versions stay readable for forensics. Audited.</span>
-          </div>
-        </Modal>
-      )}
-      {modal === 'promote' && (
-        <Modal
-          title="Propose promotion"
-          onClose={() => setModal(null)}
-          actions={
-            <>
-              <button
-                type="button"
-                className="btn bp"
-                onClick={async () => {
-                  setModal(null);
-                  await runBulk(
-                    { action: 'promote', ids, target_scope: promoteScope, target_scope_id: promoteScopeId || undefined },
-                    'Promotion proposed — waiting in the review queue.',
-                  ).catch((e) => toast(errorMessage(e), 'err'));
-                }}
-              >
-                Send to review queue
-              </button>
-              <button type="button" className="btn bg" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-            </>
-          }
-        >
-          <p className="sm muted" style={{ margin: 0 }}>
-            A copy of each selected memory is created at the broader scope with status <span className="mono">pending</span> and a{' '}
-            <span className="mono">derived_from</span> link. Agents see it only after a reviewer approves it.
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div className="f">
-              <label htmlFor="ps">Target scope</label>
-              <select id="ps" className="in" value={promoteScope} onChange={(e) => setPromoteScope(e.target.value)}>
-                {SCOPE_ORDER.filter((s) => s !== 'user').map((s) => (
-                  <option key={s} value={s}>
-                    {scopeMeta(s).label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {['project', 'role', 'campaign'].includes(promoteScope) && (
-              <div className="f">
-                <label htmlFor="psid">{scopeMeta(promoteScope).label} ID</label>
-                <input id="psid" className="in" value={promoteScopeId} onChange={(e) => setPromoteScopeId(e.target.value)} />
-              </div>
-            )}
-          </div>
-        </Modal>
-      )}
       {modal === 'quarantine' && (
         <ConfirmModal
           title={`Quarantine ${ids.length} ${ids.length === 1 ? 'memory' : 'memories'}?`}
@@ -1038,11 +826,11 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
           danger
           onClose={() => setModal(null)}
           onConfirm={async () => {
-            await runBulk({ action: 'quarantine', ids, reason: qReason.trim() || undefined }, `${fmtInt(ids.length)} quarantined — agents stop receiving ${ids.length === 1 ? 'it' : 'them'}.`);
+            await moderate('quarantine', ids, `${fmtInt(ids.length)} quarantined — agents stop receiving ${ids.length === 1 ? 'it' : 'them'}.`, qReason.trim() || undefined);
             setQReason('');
           }}
         >
-          Agents stop receiving {ids.length === 1 ? 'it' : 'them'} at once. Quarantined memories wait in the Review queue, where a moderator restores or rejects them. Audited.
+          Agents stop receiving {ids.length === 1 ? 'it' : 'them'} at once. Quarantined memories wait in the Quarantined tab, where a moderator restores them. Audited.
           <div className="f" style={{ marginTop: 12 }}>
             <label htmlFor="qr">Reason</label>
             <input id="qr" className="in" maxLength={500} value={qReason} onChange={(e) => setQReason(e.target.value)} placeholder="e.g. Contains a customer contract number" />
@@ -1064,7 +852,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
           }}
         >
           This soft-deletes {rowDelete ? <b>“{rowDelete.stub}”</b> : <b>{ids.length} memories</b>} together with every version and child branch. Agents stop
-          receiving {rowDelete ? 'it' : 'them'} immediately; the rows stay in the Deleted tab for forensics. The action is recorded in the audit log.
+          receiving {rowDelete ? 'it' : 'them'} immediately; the rows are kept for forensics. The action is recorded in the audit log.
           {!rowDelete && undeletable > 0 && (
             <div className="alert warn-a" style={{ marginTop: 12 }}>
               {fmtInt(undeletable)} of them {undeletable === 1 ? 'was' : 'were'} written by someone else and will be skipped: only the author or a project admin can delete a shared memory.
@@ -1096,7 +884,6 @@ const EntityIcon: React.FC<{ type: string }> = ({ type }) => {
 const FLAG_LABEL: Record<string, string> = {
   contradicted: 'Has open contradiction',
   has_branches: 'Has branches',
-  near_duplicate: 'Near-duplicate (≥0.90)',
 };
 
 const writtenBy = (m: MemoryRow) => {
@@ -1132,31 +919,15 @@ const WeightFilter: React.FC<{ value: number; disabled?: boolean; onCommit: (v: 
 
 export default Memories;
 
-/** What a delete actually did, in the scope it did it (R1-022: forget reports the real result). */
-const forgetReport = (rows: { scope: string; scope_id: string | null; owner_id: string; versions: number; branches: number }[]) => {
-  const versions = rows.reduce((a, r) => a + r.versions, 0);
-  const branches = rows.reduce((a, r) => a + r.branches, 0);
-  const scopes = [...new Set(rows.map((r) => `${scopeMeta(r.scope).label.toLowerCase()} · ${r.scope_id ?? r.owner_id}`))];
-  return `Forgot ${rows.length} ${rows.length === 1 ? 'memory' : 'memories'} — ${versions} ${versions === 1 ? 'version' : 'versions'}${
-    branches ? ` and ${branches} ${branches === 1 ? 'branch' : 'branches'}` : ''
-  } in ${scopes.join(', ')}. Agents no longer receive ${rows.length === 1 ? 'it' : 'them'}; restore from the Deleted tab.`;
-};
-
 /** Who you are browsing as and which project — R1-022: the active scope is always visible. */
 const ScopeBar: React.FC<{ project: string; onProject: (v: string) => void; tenant: string }> = ({ project, onProject, tenant }) => {
-  const { data } = useApi<MyPrefsResponse>(() => api.myPrefs(), []);
-  const a = data?.account;
-  if (!a) return null;
+  const { me } = useApp();
+  if (!me) return null;
+  const projects = me.write?.project_ids ?? [];
   return (
     <div className="scopebar" role="region" aria-label="Active scope">
       <span>
-        <span className="hint">Signed in as</span> <b className="mono">{a.username}</b>
-        {a.agents.length > 0 && (
-          <span className="hint">
-            {' '}
-            + {a.agents.length === 1 ? 'agent' : 'agents'} <span className="mono">{a.agents.join(', ')}</span>
-          </span>
-        )}
+        <span className="hint">Signed in as</span> <b className="mono">{me.username}</b>
       </span>
       <span>
         <span className="hint">Tenant</span> <b className="mono">{tenant || '—'}</b>
@@ -1166,8 +937,8 @@ const ScopeBar: React.FC<{ project: string; onProject: (v: string) => void; tena
           Project
         </label>
         <select id="scope-project" className="in auto" value={project} onChange={(e) => onProject(e.target.value)}>
-          <option value="">All my projects ({a.projects.length})</option>
-          {a.projects.map((p) => (
+          <option value="">All my projects ({projects.length})</option>
+          {projects.map((p) => (
             <option key={p} value={p}>
               {p}
             </option>
@@ -1180,47 +951,3 @@ const ScopeBar: React.FC<{ project: string; onProject: (v: string) => void; tena
     </div>
   );
 };
-
-
-/** Super Admin in a tenant console: what the context changes, and how to reach a hidden record. */
-const TenantContextCards: React.FC<{ tenant: string; grant: { id: string; incident_ref: string; expires_at: string } | null }> = ({ tenant, grant }) => (
-  <div className="acc-cards two">
-    <section className="card">
-      <h2 data-h="3">What changes in tenant context</h2>
-      <ul className="role-list">
-        {(
-          [
-            [true, 'Tenant administration: people, projects, clients, settings, review'],
-            [true, 'Personal records isolated on a policy signal, by metadata'],
-            [false, <>Reading personal content — needs an <span className="lbl inspect">inspect</span> grant</>],
-            [false, <>Changing a personal record — needs a <span className="lbl remediate">remediate</span> grant</>],
-            [false, 'Acting as a Platform Admin or any user'],
-          ] as const
-        ).map(([ok, l], i) => (
-          <li key={i}>
-            <span className={`role-mark ${ok ? 'on' : ''}`}>{ok ? <Icon.Check size={12} /> : <Icon.X size={12} />}</span>
-            <span>{l}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-    <section className="card">
-      <h2 data-h="3">Need this record?</h2>
-      <p className="sm" style={{ margin: '10px 0 14px', lineHeight: 1.55 }}>
-        {grant
-          ? `Your grant ${grant.id} (${grant.incident_ref}, until ${new Date(grant.expires_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}) covers its named records. Open them under the grant, or request a remediate grant to restore or delete one.`
-          : `Personal records in ${tenant} stay closed in tenant context. Request an inspect grant for an open incident to read named records, or a remediate grant to restore or delete one.`}
-      </p>
-      <div className="rq-actions">
-        {grant ? (
-          <a className="btn bs sm-btn" href={buildHash(`/grant/${grant.id}`)}>
-            Open under {grant.id.startsWith('grt_') ? grant.id : 'grant'}
-          </a>
-        ) : null}
-        <a className="link-btn" href={buildHash('/incident-request')}>
-          Request {grant ? 'remediate' : 'inspect'} grant…
-        </a>
-      </div>
-    </section>
-  </div>
-);

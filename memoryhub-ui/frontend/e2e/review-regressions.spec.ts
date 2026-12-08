@@ -1,130 +1,208 @@
-import { expect, test } from '@playwright/test';
-import { commonMemory, memoryId, mockDashboardApi } from './fixtures';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import type { BrowseResponse, EntitiesResponse, EntityMergePreview, GraphAll, GraphNeighbourhood } from '../src/types';
+import { entityId, memoryId, mockBff, type Role } from './fixtures';
 
-const filterQuery = 'tab=deleted&q=needle&mode=text&scope=project&actor=alice&project=p1&domain=security&minw=0.75&maxw=0.95&from=2026-11-01&to=2026-11-04&branch=evidence&flag=contradicted&entity=33333333-3333-4333-8333-333333333333';
-function expectFilters(url: string) {
-  const params = new URL(url, 'http://test').searchParams;
-  for (const [key, value] of new URLSearchParams(filterQuery)) {
-    expect(params.get(({ minw: 'min_weight', maxw: 'max_weight', from: 'created_from', to: 'created_to', branch: 'branch_type' } as Record<string, string>)[key] || key)).toBe(value);
+const filters = {
+  scope: 'project', actor: 'mchen', project: 'atlas-planner', domain: 'robotics',
+  minw: '0.2', maxw: '0.5', from: '2026-01-01', to: '2026-11-01',
+  branch: 'evidence', flag: 'has_branches', entity: entityId, entityName: 'Atlas gripper',
+};
+const apiFilters = [
+  'scope', 'actor', 'project', 'domain', 'min_weight', 'max_weight',
+  'created_from', 'created_to', 'branch_type', 'flag', 'entity',
+];
+
+test('a failed new filter cannot display or select the previous query results', async ({ page }) => {
+  await mockBff(page, 'user');
+  const pending: Route[] = [];
+  await page.route('**/api/memories/browse?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('min_weight') === '0.5' && params.get('max_weight') === '0.1') pending.push(route);
+    else await route.fallback();
+  });
+  await page.goto('/#/memories');
+  await expect(page.getByRole('table')).toBeVisible();
+  await page.evaluate(() => { window.location.hash = '/memories?minw=0.5&maxw=0.1'; });
+  await expect.poll(() => pending.length).toBe(1);
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await pending[0].fulfill({ status: 422, json: { detail: 'Invalid weight range' } });
+  await expect(page.getByText('Invalid weight range', { exact: true })).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add relationship', exact: true })).toHaveCount(0);
+
+  await page.evaluate(() => { window.location.hash = '/memories'; });
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(page.getByText('Invalid weight range', { exact: true })).toHaveCount(0);
+});
+
+test('graph Reset restores current versions and keeps browse filters', async ({ page }) => {
+  await mockBff(page, 'user');
+  await page.goto('/#/memories?view=graph&tab=all&depth=3&scope=project&minw=0.2');
+  const settings = page.getByRole('complementary', { name: 'Graph settings' });
+  const request = page.waitForRequest((r) => {
+    const url = new URL(r.url());
+    return url.pathname === '/api/graph/all' && url.searchParams.get('tab') === 'current';
+  });
+  await settings.getByRole('button', { name: 'Reset', exact: true }).click();
+  const reset = new URL((await request).url()).searchParams;
+  expect(reset.get('tab')).toBe('current');
+  expect(reset.get('scope')).toBe('project');
+  expect(reset.get('min_weight')).toBe('0.2');
+  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  expect(params.get('tab')).toBe('current');
+  expect(params.has('depth')).toBe(false);
+});
+
+for (const role of ['user', 'admin'] satisfies Role[]) {
+  for (const writable of [false, true]) {
+    for (const focused of [false, true]) {
+      test(`${role}: ${focused ? 'focused' : 'all'} graph relationship action follows write=${writable}`, async ({ page }) => {
+        await mockBff(page, role, (key, payload) => {
+          const capabilities = { write: writable, moderate: false };
+          if (key === 'GET /api/graph/all') {
+            const graph = payload as GraphAll;
+            return { ...graph, nodes: graph.nodes.map((node) => ({ ...node, capabilities })) };
+          }
+          if (key === 'GET /api/graph/neighbourhood') {
+            const graph = payload as GraphNeighbourhood;
+            return { ...graph, focus: { ...graph.focus, capabilities },
+              nodes: graph.nodes.map((node) => ({ ...node, capabilities })) };
+          }
+          return payload;
+        });
+        const focus = focused ? `&gfocus=memory&focus=${memoryId}` : '';
+        await page.goto(`/#/memories?view=graph&sel=${memoryId}${focus}`);
+        const panel = page.getByRole('complementary', { name: 'Selected memory' });
+        await expect(panel.getByRole('link', { name: 'Open memory', exact: true })).toBeVisible();
+        const action = panel.getByRole('button', { name: 'Relationship', exact: true });
+        if (writable) {
+          await action.click();
+          await expect(page.getByRole('dialog', { name: 'Add relationship' })).toBeVisible();
+        } else {
+          await expect(action).toHaveCount(0);
+        }
+      });
+    }
   }
 }
 
-for (const scenario of [
-  { name: 'read-only shared memory', role: 'user', write: false, moderate: false, canDelete: false },
-  { name: 'moderator', role: 'admin', write: false, moderate: true, canDelete: true },
-  { name: 'writer', role: 'user', write: true, moderate: true, canDelete: true },
-] as const) {
-  test(`memory detail actions follow server permissions for ${scenario.name}`, async ({ page }) => {
-    await mockDashboardApi(page, { role: scenario.role });
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    const memory = {
-      ...commonMemory, content: 'Shared context', logical_id: memoryId, parent_id: null, branch_type: null,
-      tenant_id: 'demo-tenant', source: 'agent', metadata: null, expires_at: null, embedding_dims: null,
-      injection: 'full', full_content_threshold: 0.8,
-      capabilities: { write: scenario.write, moderate: scenario.moderate },
-      // #671: deleting a shared memory needs authorship or project admin, not moderation alone.
-      can_delete: scenario.canDelete,
-    };
-    await page.route('**/api/memory/*/context', (route) => route.fulfill({ json: {
-      memory, versions: [memory], branches: [], relationships: [], relationships_omitted: 0,
-      contradictions: [], contradiction_threshold: 3, similar: [], access_count: 0,
-    } }));
-    await page.goto(`/#/memory/${memoryId}`);
-    await expect(page.getByRole('heading', { name: 'Shared context', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Edit · new version', exact: true })).toHaveCount(scenario.write ? 1 : 0);
-    await expect(page.getByRole('button', { name: 'Report contradiction', exact: true })).toHaveCount(scenario.write ? 1 : 0);
-    await expect(page.getByRole('button', { name: 'Add branch', exact: true })).toHaveCount(scenario.write ? 1 : 0);
-    // Users delete from the details panel ("Delete memory…"), moderators from the header ("Delete memory").
-    await expect(page.getByRole('button', { name: /^Delete memory/ })).toHaveCount(scenario.canDelete ? 1 : 0);
-    expect(errors).toEqual([]);
+for (const role of ['user', 'admin'] satisfies Role[]) {
+  for (const empty of [false, true]) {
+    test(`${role}: ${empty ? 'empty results reset clears search and filters' : 'Clear all removes every filter and keeps search'}`, async ({ page }) => {
+      await mockBff(page, role, (key, payload) => {
+        if (key !== 'GET /api/memories/browse' || !empty) return payload;
+        return { ...(payload as BrowseResponse), items: [], total: 0 };
+      });
+      const params = new URLSearchParams({ ...filters, q: 'torque', tab: 'all', sort: 'weight', per: '50', page: '3' });
+      await page.goto(`/#/memories?${params}`);
+      await expect(page.getByLabel('Created from (UTC)')).toHaveValue(filters.from);
+      const request = page.waitForRequest((r) => {
+        const url = new URL(r.url());
+        return url.pathname === '/api/memories/browse';
+      });
+      await page.getByRole('button', { name: empty ? 'Clear search and filters' : 'Clear all', exact: true }).click();
+      const cleared = new URL((await request).url()).searchParams;
+      for (const key of apiFilters) expect(cleared.has(key), key).toBe(false);
+      expect(cleared.get('q')).toBe(empty ? null : 'torque');
+      expect(cleared.get('page')).toBe('1');
+      expect(cleared.get('tab')).toBe('all');
+      expect(cleared.get('sort')).toBe('weight');
+      expect(cleared.get('per_page')).toBe('50');
+      const remaining = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+      for (const key of Object.keys(filters)) expect(remaining.has(key), key).toBe(false);
+      await expect(page.getByLabel('Maximum weight')).toHaveValue('');
+      await expect(page.getByLabel('Created from (UTC)')).toHaveValue('');
+      await expect(page.getByLabel('Created through (UTC)')).toHaveValue('');
+      await expect(page.getByLabel('Has branch type')).toHaveValue('');
+      await expect(page.getByRole('textbox', { name: 'Search memories', exact: true })).toHaveValue(empty ? '' : 'torque');
+    });
+  }
+}
+
+async function mergeDialog(page: Page) {
+  await mockBff(page, 'user', (key, payload) => {
+    if (key !== 'GET /api/entities') return payload;
+    const entities = payload as EntitiesResponse;
+    return { ...entities, items: [
+      { ...entities.items[0], id: 'target-a', name: 'Target A' },
+      { ...entities.items[0], id: 'target-b', name: 'Target B' },
+    ] };
+  });
+  const previews: Route[] = [];
+  const merges: string[] = [];
+  await page.route(`**/api/entities/${entityId}/merge`, async (route) => {
+    const body = route.request().postDataJSON() as { into: string; dry_run: boolean };
+    if (body.dry_run) previews.push(route);
+    else {
+      merges.push(body.into);
+      await route.fulfill({ json: preview(body.into, false) });
+    }
+  });
+  await page.goto(`/#/entity/${entityId}`);
+  await page.getByRole('button', { name: 'Merge into…' }).click();
+  const dialog = page.getByRole('dialog');
+  const select = async (name: string) => {
+    const count = previews.length;
+    await dialog.getByRole('radio', { name: new RegExp(name) }).check();
+    await expect.poll(() => previews.length).toBe(count + 1);
+    return previews[count];
+  };
+  return { dialog, select, merges, confirm: dialog.getByRole('button', { name: 'Merge', exact: true }) };
+}
+
+function preview(id: string, dryRun = true): EntityMergePreview {
+  return {
+    source: { id: entityId, name: 'Atlas gripper', entity_type: 'object', aliases: [] },
+    target: { id, name: id === 'target-a' ? 'Target A' : 'Target B', entity_type: 'object', aliases: [] },
+    moving: 1, both: 0, staying: 0, aliases_after: [], source_removed: !dryRun, memories: [], dry_run: dryRun,
+  };
+}
+
+for (const fails of [false, true]) {
+  test(`entity merge requires the selected target's preview${fails ? ' even after an error' : ''}`, async ({ page }) => {
+    const { dialog, select, merges, confirm } = await mergeDialog(page);
+    await expect(confirm).toBeDisabled();
+    const first = await select('Target A');
+    await first.fulfill({ json: preview('target-a') });
+    await expect(dialog.getByRole('status')).toContainText('Target A');
+    await expect(confirm).toBeEnabled();
+    const second = await select('Target B');
+    await expect(confirm).toBeDisabled();
+    await expect(dialog.getByRole('status')).toHaveCount(0);
+    expect(merges).toEqual([]);
+    if (fails) {
+      await second.fulfill({ status: 409, json: { detail: 'Selected target cannot be merged' } });
+      await expect(page.getByText('Selected target cannot be merged', { exact: true })).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      expect(merges).toEqual([]);
+    } else {
+      await second.fulfill({ json: preview('target-b') });
+      await expect(dialog.getByRole('status')).toContainText('Target B');
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect.poll(() => merges).toEqual(['target-b']);
+    }
   });
 }
 
-test('read-only selections cannot start bulk mutations', async ({ page }) => {
-  await mockDashboardApi(page, { role: 'user' });
-  await page.route('**/api/memories/browse?**', (route) => route.fulfill({ json: {
-    items: [{ ...commonMemory, capabilities: { write: false, moderate: false }, can_delete: false }],
-    total: 1, page: 1, per_page: 20, search_mode: 'none',
-    tab_counts: { current: 1, all: 1, quarantined: 0, deleted: 0 },
-    facets: { scopes: [], writers: [], projects: [], domains: [], flags: {} },
-  } }));
-  await page.goto('/#/memories');
-  await page.getByRole('checkbox', { name: 'Select memory', exact: true }).check();
-  for (const name of ['Change weight', 'Add relationship', 'Propose promotion', 'Delete']) {
-    await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
-  }
-  await page.getByRole('button', { name: 'Actions', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
-});
-
-test('switching browser views and exporting preserves every filter', async ({ page }) => {
-  await mockDashboardApi(page);
-  await page.goto(`/#/memories?${filterQuery}`);
-  await expect(page.getByRole('heading', { name: 'Memory browser', exact: true })).toBeVisible();
-  expectFilters((await page.getByRole('link', { name: 'Export JSONL' }).getAttribute('href'))!);
-  const graphRequest = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/graph/all');
-  await page.getByRole('button', { name: 'Graph', exact: true }).click();
-  expectFilters((await graphRequest).url());
-  const timelineRequest = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/memories/timeline');
-  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
-  const timelineUrl = (await timelineRequest).url();
-  expectFilters(timelineUrl);
-  expect(new URL(timelineUrl).searchParams.get('days')).toBe('0');
-});
-
-test('write form uses server capabilities and the actual owner', async ({ page }) => {
-  await mockDashboardApi(page, { role: 'user' });
-  // A previously saved admin-only default must not reappear in the form.
-  await page.route('**/api/me/prefs', (route) => route.fulfill({ json: { prefs: { write: { default_scope: 'enterprise', default_weight: 0.7 } } } }));
-  await page.goto('/#/memories');
-  await page.getByRole('button', { name: 'Write memory', exact: true }).click();
-  await expect(page.locator('#wm-scope option')).toHaveText(['User', 'Project', 'Campaign']);
-  await expect(page.getByLabel('Scope', { exact: true })).toHaveValue('user');
-  await expect(page.getByLabel('Owner', { exact: true })).toHaveValue('admin');
-  await expect(page.getByLabel('Owner', { exact: true })).toHaveAttribute('readonly', '');
-  await page.getByLabel('Scope', { exact: true }).selectOption('project');
-  await expect(page.locator('#wm-sid option')).toHaveText(['Select a project', 'memoryhub-ui']);
-  await page.getByLabel('Project ID', { exact: true }).selectOption('memoryhub-ui');
-  await page.getByLabel('Content', { exact: true }).fill('A project memory');
-  const write = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/memories');
-  await page.getByRole('dialog').getByRole('button', { name: 'Write memory', exact: true }).click();
-  expect((await write).postDataJSON()).toMatchObject({ scope: 'project', scope_id: 'memoryhub-ui', owner_id: 'memoryhub-ui' });
-});
-
-for (const trigger of ['expiry', 'focus', 'storage', 'poll'] as const) {
-  test(`incident access clears cached content on ${trigger}`, async ({ page }) => {
-    const start = new Date('2026-11-02T12:00:00Z');
-    await page.clock.install({ time: start });
-    await mockDashboardApi(page, { role: 'superuser', grant: true });
-    await page.addInitScript(() => sessionStorage.setItem('memoryhub.tenantContext', JSON.stringify({ tenant: 'demo-tenant', reason: 'test', since: new Date().toISOString() })));
-    let revoked = false;
-    let offline = false;
-    const grant = { id: 'g1', incident_ref: 'INC-1234', justification: 'Investigate customer data exposure', expires_at: new Date(start.getTime() + 3600_000).toISOString() };
-    await page.route('**/api/me', (route) => offline ? route.abort() : route.fulfill({ json: {
-      username: 'admin', name: 'Admin', initials: 'AD', role: 'superuser', tenant_id: 'demo-tenant', source: 'api-key',
-      access: { hidden_scopes: revoked ? ['user'] : [], break_glass: revoked ? null : grant },
-    } }));
-    await page.route('**/api/memories/browse?**', (route) => route.fulfill({ json: {
-      items: [{ id: memoryId, stub: revoked ? 'Content hidden' : 'Private incident evidence', content_preview: revoked ? 'Content hidden' : 'Private incident evidence', scope: 'user', owner_id: 'alice', score: null, near_duplicate: null, weight: 0.8, version: 1, is_current: true, status: 'active', domains: [], entities: [], branch_summary: [], branch_count: 0, open_contradictions: 0, created_at: start.toISOString(), updated_at: start.toISOString(), redacted: revoked }],
-      total: 1, page: 1, per_page: 20, tab_counts: { current: 1, all: 1, quarantined: 0, deleted: 0 }, facets: { scopes: [], writers: [], projects: [], domains: [], flags: {} },
-    } }));
-    await page.goto('/#/memories');
-    await expect(page.locator('.incident-banner')).toBeVisible();
-    await expect(page.getByText('Private incident evidence').first()).toBeVisible();
-    revoked = true;
-    if (trigger === 'expiry') {
-      offline = true;
-      await page.clock.fastForward(3600_001);
-    } else if (trigger === 'poll') {
-      await page.clock.fastForward(15_001);
-    } else if (trigger === 'focus') {
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    } else {
-      await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'memoryhub:authorization-changed', newValue: 'revoked' })));
-    }
-    await expect(page.locator('.incident-banner')).toHaveCount(0);
-    await expect(page.getByText('Private incident evidence')).toHaveCount(0);
-    if (!offline) await expect(page.getByText('Content hidden').first()).toBeVisible();
+for (const fails of [false, true]) {
+  test(`a late merge preview ${fails ? 'error' : 'response'} cannot affect the current selection`, async ({ page }) => {
+    const { dialog, select, merges, confirm } = await mergeDialog(page);
+    const first = await select('Target A');
+    const second = await select('Target B');
+    await second.fulfill({ json: preview('target-b') });
+    await expect(dialog.getByRole('status')).toContainText('Target B');
+    await expect(confirm).toBeEnabled();
+    const finished = page.waitForEvent('requestfinished', (request) => request === first.request());
+    await first.fulfill(fails
+      ? { status: 409, json: { detail: 'Outdated preview failed' } }
+      : { json: preview('target-a') });
+    await finished;
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await expect(dialog.getByRole('status')).toContainText('Target B');
+    await expect(page.getByText('Outdated preview failed', { exact: true })).toHaveCount(0);
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await expect.poll(() => merges).toEqual(['target-b']);
   });
 }

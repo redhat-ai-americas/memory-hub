@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { PageHeader, Tabs, useApp } from '@/components/Shell';
-import { Empty, ErrorState, Modal, Pager, ScopeLabel, Sk, SkLines, useToast } from '@/components/ui';
+import { Empty, ErrorState, Modal, ScopeLabel, Sk, SkLines, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
 import { buildHash, navigate, type HashRoute } from '@/hooks/useHashRoute';
-import type { AuditEvent, MemoryContext, MemorySource, MemoryUsage } from '@/types';
-import { errorMessage, fmtDateTime, fmtMonthDay, fmtRelative, fmtShortDateTime, fmtUtc, fmtWeight, scopeMeta, shortId, truncate } from '@/utils/format';
-import { actorName, ConfirmModal, decisionOf, memoryHref, MemoryLink, RelationshipModal } from './common';
+import type { MemoryContext } from '@/types';
+import { errorMessage, fmtDateTime, fmtMonthDay, fmtRelative, fmtShortDateTime, fmtWeight, scopeMeta, shortId, truncate } from '@/utils/format';
+import { ConfirmModal, memoryHref, MemoryLink, RelationshipModal } from './common';
 
 type Version = MemoryContext['versions'][number];
 
@@ -42,15 +42,17 @@ const changeSummary = (v: Version, prev?: Version): string => {
       parts.push(added ? `Added “${truncate(added, 60)}”` : 'Content edited');
     } else parts.push('Content rewritten');
   }
-  if (prev.weight !== v.weight) parts.push(`Weight ${fmtWeight(prev.weight)} → ${fmtWeight(v.weight)}`);
-  return parts.join(' · ') || 'Metadata updated';
+  // /history carries no weight per version; only compare weights we know.
+  if (Number.isFinite(prev.weight) && Number.isFinite(v.weight) && prev.weight !== v.weight) parts.push(`Weight ${fmtWeight(prev.weight)} → ${fmtWeight(v.weight)}`);
+  return parts.join(' · ') || 'New version';
 };
 
-const who = (actor: string | null, driver: string | null, owner: string) => {
-  const a = actor || owner;
+const who = (actor: string | null, driver: string | null, owner: string | null) => {
+  const a = actor || owner || '—';
   if (driver && driver !== a) return `${a} (${driver})`;
   return a;
 };
+
 
 const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   const id = decodeURIComponent(route.path.replace(/^\/memory\//, ''));
@@ -58,9 +60,9 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const { refreshCounts, role } = useApp();
   const userView = role === 'user';
-  const [restoring, setRestoring] = useState(false);
   const { data, error, loading, reload } = useApi<MemoryContext>(() => api.memoryContext(id), [id]);
-  const [modal, setModal] = useState<null | 'contradiction' | 'branch' | 'edit' | 'delete' | 'relate'>(null);
+  const [modal, setModal] = useState<null | 'contradiction' | 'branch' | 'edit' | 'delete' | 'relate' | 'quarantine' | 'restore'>(null);
+  const [qReason, setQReason] = useState('');
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ from: string; to: string } | null>(null);
   const [showAllReports, setShowAllReports] = useState(false);
@@ -101,13 +103,16 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
   }
 
   const m = data?.memory;
-  const unresolved = (data?.contradictions ?? []).filter((c) => !c.resolved);
   const threshold = data?.contradiction_threshold ?? 5;
+  const unresolved = (data?.contradictions ?? []).filter((c) => !c.resolved);
   const deleted = Boolean(m?.deleted_at);
   const canWrite = Boolean(m?.capabilities?.write);
-  const canModerate = Boolean(m?.capabilities?.moderate);
   /** #671: authors (and project admins) delete; moderation alone is not enough for shared memories. */
   const canDelete = Boolean(m?.can_delete);
+  /** Admin moderation (POST /api/memories/bulk with one id): quarantine an active memory, restore a quarantined one. */
+  const canModerate = !userView && Boolean(m?.capabilities?.moderate) && !deleted;
+  /** The BFF blanks what a personal memory says for admins; show that instead of an empty page. */
+  const hidden = Boolean(m?.redacted);
 
   return (
     <>
@@ -118,7 +123,19 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           { label: 'Memory browser', href: buildHash('/memories') },
           { label: <span className="mono">{shortId(id)}</span> },
         ]}
-        title={m ? m.content.length > 160 ? truncate(m.content, 160) : m.content : <Sk w={480} h={28} />}
+        title={
+          m ? (
+            hidden ? (
+              <span className="muted">{m.scope === 'user' ? 'Personal memory · content hidden' : 'Content hidden'}</span>
+            ) : m.content.length > 160 ? (
+              truncate(m.content, 160)
+            ) : (
+              m.content
+            )
+          ) : (
+            <Sk w={480} h={28} />
+          )
+        }
         below={
           m ? (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -147,29 +164,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           ) : null
         }
         actions={
-          m && deleted && canModerate ? (
-            <button
-              type="button"
-              className="btn bp"
-              disabled={restoring}
-              onClick={async () => {
-                setRestoring(true);
-                try {
-                  const res = await api.restoreMemory(m.id);
-                  toast(`Restored ${res.restored_rows} ${res.restored_rows === 1 ? 'row' : 'rows'} — agents get it again.`);
-                  refreshCounts();
-                  if (res.id !== m.id) navigate(`/memory/${res.id}`);
-                  else reload();
-                } catch (e) {
-                  toast(errorMessage(e), 'err');
-                } finally {
-                  setRestoring(false);
-                }
-              }}
-            >
-              {restoring ? 'Restoring…' : 'Restore memory'}
-            </button>
-          ) : m && !deleted ? (
+          m && !deleted ? (
             <>
               {canWrite && (
                 <>
@@ -184,6 +179,16 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                   </button>
                 </>
               )}
+              {canModerate && m.status === 'active' && (
+                <button type="button" className="btn bd outline" onClick={() => setModal('quarantine')}>
+                  Quarantine
+                </button>
+              )}
+              {canModerate && m.status === 'quarantined' && (
+                <button type="button" className="btn bs" onClick={() => setModal('restore')}>
+                  Restore
+                </button>
+              )}
               {canDelete && !userView && (
                 <button type="button" className="btn bd outline" onClick={() => setModal('delete')}>
                   Delete memory
@@ -196,13 +201,12 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
           <Tabs
             label="Memory sections"
             value={tab}
-            onChange={(t) => (t === 'relationships' ? navigate('/graph', { focus: id }) : setTab(t))}
+            onChange={(t) => (t === 'relationships' ? navigate('/memories', { view: 'graph', gfocus: 'memory', focus: id, sel: id }) : setTab(t))}
             tabs={[
               { value: 'details', label: 'Details' },
               { value: 'versions', label: 'Versions', count: data ? versions.length : null },
               { value: 'branches', label: 'Branches', count: data ? data.branches.length : null },
               { value: 'relationships', label: 'Relationships', count: data ? data.relationships.length : null },
-              { value: 'access', label: 'Access log', count: data ? data.access_count : null },
             ]}
           />
         }
@@ -226,11 +230,15 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
         ) : data && m && userView && tab === 'details' ? (
           <UserMemoryView data={data} byVersion={byVersion} canWrite={canWrite} canDelete={canDelete} deleted={deleted} onDelete={() => setModal('delete')} onRelate={() => setModal('relate')} />
         ) : data && m ? (
-          tab === 'access' ? (
-            <AccessLog id={id} />
-          ) : (
+          (
             <div className="row-wrap">
               <div className="col-main">
+                {hidden && (
+                  <div className="alert" role="note">
+                    <b>{m.scope === 'user' ? 'Personal memory.' : 'Content hidden.'}</b> What it says is private to its owner, so versions and branches below show
+                    metadata only: who changed it, when and with what weight.
+                  </div>
+                )}
                 {(tab === 'details' || tab === 'versions') && (
                   <div className="card">
                     <div className="ch">
@@ -265,7 +273,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                                   <div className="sm muted">
                                     {fmtShortDateTime(v.created_at)} · {who(v.actor_id, v.driver_id, v.owner_id)}
                                   </div>
-                                  <div className="sm">{changeSummary(v, prev)}</div>
+                                  <div className="sm">{hidden ? (prev && prev.weight !== v.weight ? `weight ${fmtWeight(prev.weight)} → ${fmtWeight(v.weight)}` : <span className="muted">content hidden</span>) : changeSummary(v, prev)}</div>
                                 </div>
                               </button>
                             </div>
@@ -292,7 +300,11 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                             </select>
                           </div>
                         )}
-                        {diffPair ? (
+                        {hidden ? (
+                          <div className="diff">
+                            <div className="same">Content hidden</div>
+                          </div>
+                        ) : diffPair ? (
                           <>
                             {!compare && (
                               <div className="sm muted" style={{ marginBottom: 8 }}>
@@ -301,7 +313,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                             )}
                             <div className="diff">
                               {diffPair[0].content === diffPair[1].content ? (
-                                <div className="same">Content unchanged{diffPair[0].weight !== diffPair[1].weight ? ` · weight ${fmtWeight(diffPair[0].weight)} → ${fmtWeight(diffPair[1].weight)}` : ''}</div>
+                                <div className="same">Content unchanged{Number.isFinite(diffPair[0].weight) && Number.isFinite(diffPair[1].weight) && diffPair[0].weight !== diffPair[1].weight ? ` · weight ${fmtWeight(diffPair[0].weight)} → ${fmtWeight(diffPair[1].weight)}` : ''}</div>
                               ) : (
                                 lineDiff(diffPair[0].content, diffPair[1].content).map((l, i) => (
                                   <div key={i} className={l.kind}>
@@ -341,7 +353,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                               {b.actor_id} · {fmtMonthDay(b.created_at)}
                             </span>
                           </div>
-                          {b.content}
+                          {hidden || !b.content ? <span className="sm muted">Content hidden</span> : b.content}
                         </div>
                       ))}
                       {!deleted && canWrite && (
@@ -363,7 +375,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                             + Add relationship
                           </button>
                         )}
-                        <a className="sm" href={buildHash('/graph', { focus: id })}>
+                        <a className="sm" href={buildHash('/memories', { view: 'graph', gfocus: 'memory', focus: id, sel: id })}>
                           Open in graph
                         </a>
                       </div>
@@ -382,28 +394,12 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                           </MemoryLink>
                         </div>
                       ))}
-                      {data.relationships_omitted > 0 && (
-                        <div className="sm muted" style={{ paddingTop: 6 }}>
-                          {data.relationships_omitted} relationship{data.relationships_omitted === 1 ? '' : 's'} hidden — points to a memory outside your access
-                          (omitted_count = {data.relationships_omitted}).
-                        </div>
-                      )}
                     </div>
                   </div>
                 )}
               </div>
 
               <aside className="col-side" style={{ flex: '1 1 320px' }}>
-                {deleted && (
-                  <div className="alert" role="note">
-                    <div>
-                      <b>Deleted {fmtRelative(m.deleted_at as string).toLowerCase()}.</b> Agents no longer receive it.
-                      {canModerate ? ' Restore brings back every version deleted with it and makes the newest one current.' : ''}
-                    </div>
-                  </div>
-                )}
-                <SourceCard id={m.id} />
-                <UsageCard id={m.id} />
                 <div className="card">
                   <h2 data-h="3" style={{ marginBottom: 14 }}>Details</h2>
                   <dl className="dl">
@@ -439,7 +435,6 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                         : `Stub only (weight < ${m.full_content_threshold.toFixed(1)})`}
                     </dd>
                   </dl>
-                  {m.taint_metadata != null && <><h4>Taint metadata</h4><pre>{JSON.stringify(m.taint_metadata, null, 2)}</pre></>}
                   {m.metadata && Object.keys(m.metadata).length > 0 && (
                     <>
                       <div className="sm" style={{ fontWeight: 600, margin: '16px 0 8px' }}>
@@ -453,9 +448,11 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                 <div className="card">
                   <div className="ch">
                     <h2 data-h="3">Contradictions</h2>
-                    <a className="sm" href={buildHash('/review', { tab: 'contradictions' })}>
-                      Review
-                    </a>
+                    {role === 'admin' && (
+                      <a className="sm" href={buildHash('/review', { memory: id })}>
+                        Review
+                      </a>
+                    )}
                   </div>
                   <div className="sm" style={{ marginBottom: 8 }}>
                     <b>
@@ -496,7 +493,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
                     ))}
                     {data.similar.length > 0 && !deleted && canWrite && (
                       <button type="button" className="btn bs" style={{ alignSelf: 'flex-start', marginTop: 4 }} onClick={() => setModal('relate')}>
-                        Suggest merge
+                        Link a memory
                       </button>
                     )}
                   </div>
@@ -524,82 +521,60 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
         />
       )}
       {modal === 'relate' && canWrite && <RelationshipModal sourceIds={[id]} onClose={() => setModal(null)} onDone={reload} />}
-      {modal === 'delete' && m && (canModerate || canDelete) && (
+      {modal === 'delete' && m && canDelete && (
         <ConfirmModal
           title="Delete memory?"
           confirmLabel="Delete"
           danger
           onClose={() => setModal(null)}
           onConfirm={async () => {
-            const res = await api.bulk({ action: 'delete', ids: [id] });
-            if (res.errors.length) throw new Error(res.errors[0].detail);
-            const f = res.forgotten?.[0];
-            toast(
-              f
-                ? `Forgot it — ${f.versions} ${f.versions === 1 ? 'version' : 'versions'}${f.branches ? ` and ${f.branches} branches` : ''} in ${f.scope} · ${f.scope_id ?? f.owner_id}. Restore from the Deleted tab.`
-                : 'Memory deleted.',
-            );
+            await api.deleteMemory(id);
+            toast('Memory deleted. Agents no longer receive it.');
             refreshCounts();
             navigate('/memories');
           }}
         >
-          This soft-deletes <b>“{truncate(m.content, 80)}”</b>, all {versions.length} version{versions.length === 1 ? '' : 's'} and {data?.branches.length ?? 0}{' '}
+          This soft-deletes <b>{hidden ? shortId(id) : `“${truncate(m.content, 80)}”`}</b>, all {versions.length} version{versions.length === 1 ? '' : 's'} and {data?.branches.length ?? 0}{' '}
           branch{data?.branches.length === 1 ? '' : 'es'}. Agents stop receiving it immediately. The deletion is recorded in the audit log.
         </ConfirmModal>
       )}
-    </>
-  );
-};
-
-const AccessLog: React.FC<{ id: string }> = ({ id }) => {
-  const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useApi<{ total: number; items: AuditEvent[] }>(() => api.memoryAccessLog(id, page), [id, page]);
-  return (
-    <section className="card" style={{ padding: 0 }}>
-      <div style={{ padding: '16px 20px' }}>
-        <h2 data-h="3">Access log</h2>
-      </div>
-      {error && !data ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : loading && !data ? (
-        <SkLines lines={5} />
-      ) : data!.items.length === 0 ? (
-        <Empty title="No recorded access" compact>
-          Reads, searches and updates touching this memory will appear here.
-        </Empty>
-      ) : (
-        <>
-          <div className="scroll">
-            <table className="tbl" style={{ minWidth: 720 }}>
-              <thead>
-                <tr>
-                  <th>Timestamp (UTC)</th>
-                  <th>Operation</th>
-                  <th>Actor</th>
-                  <th>Decision</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data!.items.map((e) => {
-                  const d = decisionOf(e);
-                  return (
-                    <tr key={e.id}>
-                      <td className="mono muted">{fmtUtc(e.timestamp)}</td>
-                      <td className="mono">{e.operation}</td>
-                      <td className="sm">{actorName(e)}</td>
-                      <td className={`sm ${d.cls}`} style={{ fontWeight: 600 }}>
-                        {d.label}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+      {modal === 'quarantine' && m && canModerate && (
+        <ConfirmModal
+          title="Quarantine memory?"
+          confirmLabel="Quarantine"
+          danger
+          onClose={() => setModal(null)}
+          onConfirm={async () => {
+            await api.bulk({ action: 'quarantine', ids: [id], reason: qReason.trim() || undefined });
+            setQReason('');
+            toast('Memory quarantined — agents stop receiving it.');
+            refreshCounts();
+            reload();
+          }}
+        >
+          Agents stop receiving it at once. It waits in the Quarantined tab of Content moderation, where a moderator restores it. Audited.
+          <div className="f" style={{ marginTop: 12 }}>
+            <label htmlFor="mqr">Reason</label>
+            <input id="mqr" className="in" maxLength={500} value={qReason} onChange={(e) => setQReason(e.target.value)} placeholder="e.g. Contains a customer contract number" />
           </div>
-          <Pager page={page} perPage={25} total={data!.total} onPage={setPage} noun="events" />
-        </>
+        </ConfirmModal>
       )}
-    </section>
+      {modal === 'restore' && m && canModerate && (
+        <ConfirmModal
+          title="Restore memory?"
+          confirmLabel="Restore"
+          onClose={() => setModal(null)}
+          onConfirm={async () => {
+            await api.bulk({ action: 'restore', ids: [id] });
+            toast('Memory restored — agents get it again.');
+            refreshCounts();
+            reload();
+          }}
+        >
+          It leaves quarantine and agents receive it again. Audited.
+        </ConfirmModal>
+      )}
+    </>
   );
 };
 
@@ -656,7 +631,7 @@ const ContradictionModal: React.FC<{ id: string; onClose: () => void; onDone: ()
 
 const BranchModal: React.FC<{ id: string; onClose: () => void; onDone: () => void }> = ({ id, onClose, onDone }) => {
   const toast = useToast();
-  const [type, setType] = useState('rationale');
+  const [type, setType] = useState<'rationale' | 'provenance' | 'evidence' | 'description'>('rationale');
   const [content, setContent] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -694,7 +669,7 @@ const BranchModal: React.FC<{ id: string; onClose: () => void; onDone: () => voi
     >
       <div className="f">
         <label htmlFor="bt">Branch type</label>
-        <select id="bt" className="in" value={type} onChange={(e) => setType(e.target.value)}>
+        <select id="bt" className="in" value={type} onChange={(e) => setType(e.target.value as typeof type)}>
           {['rationale', 'provenance', 'evidence', 'description'].map((t) => (
             <option key={t}>{t}</option>
           ))}
@@ -791,102 +766,6 @@ const EditModal: React.FC<{
 export default MemoryDetail;
 
 /** Do agents act on this memory when search returns it? From the audit log. */
-const UsageCard: React.FC<{ id: string }> = ({ id }) => {
-  const { data } = useApi<MemoryUsage>(() => api.memoryUsage(id, 30), [id]);
-  if (!data) return null;
-  const measured = data.used + data.skipped;
-  return (
-    <div className="card">
-      <div className="ch">
-        <h2 data-h="3">Agent usage</h2>
-        <span className="sm muted">30 days</span>
-      </div>
-      {data.served === 0 ? (
-        <p className="sm muted" style={{ margin: 0 }}>
-          No agent search returned this memory in the last 30 days.
-        </p>
-      ) : (
-        <>
-          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginBottom: 10 }}>
-            <div>
-              <div className="b6" style={{ fontSize: 22 }}>{data.served}</div>
-              <div className="hint">times returned</div>
-            </div>
-            <div>
-              <div className="b6" style={{ fontSize: 22 }}>{data.used}</div>
-              <div className="hint">acted on</div>
-            </div>
-            <div>
-              <div className="b6" style={{ fontSize: 22 }}>{data.skipped}</div>
-              <div className="hint">skipped</div>
-            </div>
-          </div>
-          {measured > 0 && (
-            <div className="bar" aria-label={`Used ${Math.round((data.use_rate ?? 0) * 100)}% of the time`}>
-              <span style={{ width: `${Math.round((data.use_rate ?? 0) * 100)}%` }} />
-            </div>
-          )}
-          <p className="hint" style={{ margin: '8px 0 0' }}>
-            {data.full_text
-              ? 'Weight ≥ 0.80: agents get the full text in the search result, so a follow-up read is not needed and skips are not counted.'
-              : 'Acted on = the same agent read, updated, linked or reported it within 30 minutes. Memories that are often skipped may need a clearer text, a lower weight, or fading.'}
-          </p>
-        </>
-      )}
-    </div>
-  );
-};
-
-/** The document passage this memory was written from, if any. */
-const SourceCard: React.FC<{ id: string }> = ({ id }) => {
-  const { data } = useApi<MemorySource>(() => api.memorySource(id), [id]);
-  if (!data?.linked) return null;
-  return (
-    <div className="card">
-      <div className="ch">
-        <h2 data-h="3">Source</h2>
-        {data.status && data.status !== 'ok' && <span className={`lbl ${data.status === 'changed' ? 'ylw' : 'blue'}`}>{data.status === 'changed' ? 'source changed' : 'moved'}</span>}
-      </div>
-      {data.redacted ? (
-        <p className="sm muted" style={{ margin: 0 }}>
-          Written from a document. Its text is confidential.
-        </p>
-      ) : data.document_deleted ? (
-        <p className="sm muted" style={{ margin: 0 }}>
-          Written from a document that has been deleted. The passage was: “{data.snippet}”
-        </p>
-      ) : (
-        <>
-          <div className="sm b6" style={{ marginBottom: 6 }}>
-            {data.document_id ? <a href={buildHash(`/knowledge/documents/${data.document_id}`)}>{data.title}</a> : data.title} · v{data.version}
-          </div>
-          <blockquote className="srcq">
-            <span className="muted">{data.before ? `…${data.before.slice(-140)}` : ''}</span>
-            <mark>{data.passage}</mark>
-            <span className="muted">{data.after ? `${data.after.slice(0, 140)}…` : ''}</span>
-          </blockquote>
-          {data.status === 'changed' && (
-            <p className="hint warn" style={{ margin: '8px 0 0' }}>
-              This passage is no longer in version {data.version} of the document (linked from v{data.linked_version}). Check whether the memory still holds.
-            </p>
-          )}
-        </>
-      )}
-    </div>
-  );
-};
-
-/* ------------------------------------------------------------------ */
-/* User view: one page, content and details on the left, context right */
-/* ------------------------------------------------------------------ */
-
-const HOW: Record<string, string> = {
-  'memory.search': 'search_memory',
-  'memory.read': 'read_memory',
-  'memory.write': 'write_memory',
-  'memory.update': 'update_memory',
-  'memory.delete': 'delete_memory',
-};
 
 const UserMemoryView: React.FC<{
   data: MemoryContext;
@@ -947,8 +826,7 @@ const UserMemoryView: React.FC<{
             <dd>{m.relevant_until ? fmtDateTime(m.relevant_until) : 'No expiry'}</dd>
             <dt>Status</dt>
             <dd>
-              <span className={`lbl ${m.status === 'active' ? 'grn' : 'ylw'}`}>{m.status}</span>{' '}
-              <span className="hint">lifecycle: active / quarantined / soft_deleted / expired</span>
+              <span className={`lbl ${m.status === 'active' ? 'grn' : 'ylw'}`}>{m.status}</span>
             </dd>
             <dt>Weight</dt>
             <dd>
@@ -960,10 +838,6 @@ const UserMemoryView: React.FC<{
             </dd>
             <dt>Indexing</dt>
             <dd>{m.embedding_dims ? <span className="ok">● Indexed · searchable</span> : <span className="muted">Not indexed — found by text only</span>}</dd>
-            <dt>Provenance</dt>
-            <dd>
-              <Provenance id={m.id} source={m.source} />
-            </dd>
           </dl>
         </section>
 
@@ -985,7 +859,7 @@ const UserMemoryView: React.FC<{
                   <div style={{ minWidth: 0 }}>
                     <div className={i === 0 ? 'b6' : ''}>{prev ? changeSummary(v, prev) : truncate(v.content, 90)}</div>
                     <div className="hint">
-                      {fmtMonthDay(v.created_at)} · {who(v.actor_id, v.driver_id, v.owner_id)} · {v.is_current ? 'current' : 'superseded'}
+                      {fmtMonthDay(v.created_at)} · {v.is_current ? 'current' : 'superseded'}
                     </div>
                   </div>
                 </div>
@@ -1004,7 +878,6 @@ const UserMemoryView: React.FC<{
           )}
         </section>
 
-        <ReadersLog id={m.id} />
       </div>
 
       <aside className="col-side" style={{ flex: '1 1 300px' }}>
@@ -1022,7 +895,7 @@ const UserMemoryView: React.FC<{
               <div key={c.id} className="side-item">
                 <div className="sm">“{c.observed_behavior}”</div>
                 <div className="hint">
-                  Reported by {c.reporter} · {fmtMonthDay(c.created_at)} · <a href={buildHash('/review')}>resolve in My requests</a>
+                  Reported by {c.reporter} · {fmtMonthDay(c.created_at)} · resolved by a platform admin
                 </div>
               </div>
             ))
@@ -1051,7 +924,6 @@ const UserMemoryView: React.FC<{
               </MemoryLink>
             </div>
           ))}
-          {data.relationships_omitted > 0 && <p className="hint">{data.relationships_omitted} more point to memories you cannot read.</p>}
         </section>
 
         <section className="card">
@@ -1089,8 +961,6 @@ const UserMemoryView: React.FC<{
           </p>
         </section>
 
-        <UsageCompact id={m.id} />
-
         {canDelete && !deleted && (
           <button type="button" className="btn bd outline" style={{ alignSelf: 'flex-start' }} onClick={onDelete}>
             Delete memory…
@@ -1098,92 +968,5 @@ const UserMemoryView: React.FC<{
         )}
       </aside>
     </div>
-  );
-};
-
-const Provenance: React.FC<{ id: string; source: string | null | undefined }> = ({ id, source }) => {
-  const { data } = useApi<MemorySource>(() => api.memorySource(id), [id]);
-  return (
-    <>
-      {source || (data?.linked ? 'Document' : 'Not recorded')}
-      {data?.linked && data.document_id && !data.redacted && (
-        <>
-          {' · '}
-          <a href={buildHash(`/knowledge/documents/${data.document_id}`)}>open source</a>
-        </>
-      )}
-    </>
-  );
-};
-
-/** Who read this memory in the last 30 days: when, who, how and why. */
-const ReadersLog: React.FC<{ id: string }> = ({ id }) => {
-  const { data, error, loading, reload } = useApi<{ total: number; items: AuditEvent[] }>(() => api.memoryAccessLog(id, 1), [id]);
-  return (
-    <section className="card">
-      <div className="ch">
-        <h2 data-h="3">Access log</h2>
-        <span className="sm muted">Who read this memory · 30 days</span>
-      </div>
-      {error && !data ? (
-        <ErrorState error={error} onRetry={reload} compact />
-      ) : loading && !data ? (
-        <SkLines lines={4} />
-      ) : !data?.items?.length ? (
-        <p className="sm muted" style={{ margin: 0 }}>
-          Nobody read this memory in the last 30 days.
-        </p>
-      ) : (
-        <div className="scroll">
-          <table className="tbl" style={{ minWidth: 520 }}>
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Reader</th>
-                <th>How</th>
-                <th>Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.slice(0, 10).map((e) => {
-                const purpose = (e.metadata?.purpose as string) || (e.metadata?.reason as string) || (e.metadata?.origin as string) || '—';
-                const today = new Date(e.timestamp).toDateString() === new Date().toDateString();
-                return (
-                  <tr key={e.id}>
-                    <td className="mono muted">{today ? fmtShortDateTime(e.timestamp).split(' ').pop() : fmtMonthDay(e.timestamp)}</td>
-                    <td className="sm">
-                      {e.actor_id}
-                      {e.driver_id && e.driver_id !== e.actor_id && <span className="hint"> · for {e.driver_id}</span>}
-                    </td>
-                    <td className="mono sm">{HOW[e.operation] ?? e.operation}</td>
-                    <td className="sm">{String(purpose).replace(/_/g, ' ')}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-};
-
-const UsageCompact: React.FC<{ id: string }> = ({ id }) => {
-  const { data } = useApi<MemoryUsage>(() => api.memoryUsage(id, 30), [id]);
-  if (!data) return null;
-  const pct = data.use_rate === null ? null : Math.round(data.use_rate * 100);
-  return (
-    <section className="card">
-      <h2 data-h="3" style={{ marginBottom: 10 }}>Agent usage · 30 d</h2>
-      <dl className="kv">
-        <dt>Served in search</dt>
-        <dd>{data.served}</dd>
-        <dt>Acted on</dt>
-        <dd>
-          {data.used}
-          {pct !== null ? ` (${pct}%)` : ''}
-        </dd>
-      </dl>
-    </section>
   );
 };

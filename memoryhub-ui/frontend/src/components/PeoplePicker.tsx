@@ -1,14 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { useApi } from '@/hooks/useApi';
-import type { DirectoryEntry } from '@/types';
+import type { DirectoryEntry, UserRow } from '@/types';
 import { avatarColor, initials } from '@/utils/format';
 import { Icon } from './ui';
 
 const KIND_LABEL: Record<DirectoryEntry['kind'], string> = { person: 'People', agent: 'Agents', service: 'Service agents' };
 
+/** /api/users rows as picker entries: OAuth service clients are service agents, everyone else a person. */
+const toEntry = (u: UserRow): DirectoryEntry => ({
+  id: u.owner_id,
+  name: u.name,
+  kind: u.identity_type === 'service' ? 'service' : 'person',
+  owner: null,
+});
+
 /**
- * Pick people and agents from the directory (/api/directory) instead of typing
+ * Pick people and agents from /api/users instead of typing
  * IDs. Multi-select shows chips; single-select closes on pick. Already-added
  * IDs are listed but disabled. Someone not in the directory yet (an OpenShift
  * user who never signed in) can still be added from the search text.
@@ -24,7 +32,7 @@ export const PeoplePicker: React.FC<{
   placeholder?: string;
   autoFocus?: boolean;
 }> = ({ id, value, onChange, multiple = true, exclude = [], excludeNote = 'already a member', kinds, placeholder = 'Choose people or agents', autoFocus }) => {
-  const { data, loading } = useApi(() => api.directory(), []);
+  const { data, loading } = useApi(() => api.users().then((rows) => ({ items: rows.map(toEntry) })), []);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);

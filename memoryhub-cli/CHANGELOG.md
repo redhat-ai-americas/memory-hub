@@ -2,6 +2,27 @@
 
 All notable changes to the `memoryhub-cli` package.
 
+## [Unreleased]
+
+- Generated SessionStart hooks report missing credentials, URL, CLI, or
+  connection/search failures with a recovery action while keeping the session
+  available.
+- **Fix**: `memoryhub config regenerate` now emits compact-profile-consistent
+  instructions. All tool references in generated `.claude/rules/memoryhub-loading.md`
+  use the `memory(action=...)` dispatcher (#672):
+  - `search_memory` → `memory(action="search", ...)`
+  - `update_memory` / `write_memory` → `memory(action="update", ...)` / `memory(action="write", ...)`
+  - `report_contradiction` → `memory(action="report", ..., options={"observed_behavior": "..."})` (compact profile; correct parameter name)
+  - Contradiction handling no longer emits `manage_curation(...)` (a `full`-profile-only tool) for the default compact profile
+  - Added S3 content-delivery section (`content_truncated`, `hydrate`) to the generated rule
+- **`memoryhub doctor`**: When `memoryhub-local` is not installed, check the
+  configured cluster endpoint, authentication, and a write/search/read/delete
+  smoke test. Report per-stage results, authenticated session identity/scopes/
+  expiry/project memberships, selected context and sanitized endpoint,
+  actionable failures, and health-based exit codes; keep personal-edition checks
+  unchanged. Add `--edition local`, `--edition cluster`, and `--context` options
+  (#654).
+
 ## [0.12.1] -- 2026-07-29
 
 - Defer topic search until user provides actionable signal (#471)

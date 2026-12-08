@@ -430,10 +430,9 @@ const MemoryGraph: React.FC<{
             onClick={() => {
               setTypes(new Set(EDGE_TYPES));
               setShowOrphans(true);
-              setSuperseded(false);
               setLabels(true);
               setFade(true);
-              setParams({ gfocus: '', focus: undefined, depth: '', layout: '', color: '', glimit: '', gprefer: '', sel: '' }, false);
+              setParams({ tab: 'current', page: '', gfocus: '', focus: undefined, depth: '', layout: '', color: '', glimit: '', gprefer: '', sel: '' }, false);
             }}
           >
             Reset
@@ -578,7 +577,7 @@ const MemoryGraph: React.FC<{
           {[
             { label: 'Unconnected memories', hint: 'Memories with no relationships', on: showOrphans, set: setShowOrphans },
             { label: 'Superseded versions', hint: 'Older versions, faded', on: superseded, set: setSuperseded },
-            { label: 'Labels', hint: metadataOnly ? 'Names on readable nodes; personal memories show IDs' : 'Names on key nodes', on: labels, set: setLabels },
+            { label: 'Labels', hint: metadataOnly ? 'Names on readable shared nodes' : 'Names on key nodes', on: labels, set: setLabels },
             { label: 'Fade unrelated', hint: 'On select, keep only its links bright', on: fade, set: setFade },
           ].map((s) => (
             <div className="swrow" key={s.label}>
@@ -836,7 +835,7 @@ const MemoryGraph: React.FC<{
             provenance={focusNode && focusNode.id === sel.id ? (data as GraphNeighbourhood).provenance : []}
             recency={colorBy === 'recency' ? recencyColor(recency(sel)) : undefined}
             focused={focusMode === 'memory' && focusId === sel.id}
-            canWrite={role !== 'admin'}
+            canWrite={sel.capabilities?.write === true}
             onSelect={setSelected}
             onClose={() => setSelected(null)}
             onFocus={() => (focusMode === 'memory' && focusId === sel.id ? setFocus('all') : setFocus('memory', sel.id))}
@@ -857,8 +856,9 @@ const MemoryGraph: React.FC<{
           />
         </Modal>
       )}
-      {relate && sel && (
+      {relate && sel?.capabilities?.write && (
         <RelationshipModal
+          key={sel.id}
           sourceIds={[sel.id]}
           onClose={() => setRelate(false)}
           onDone={() => {
@@ -982,7 +982,7 @@ const SidePanel: React.FC<{
           <br />
           <span className="muted">conflicts_with {conflicts.map((c) => `“${truncate(name(c.other), 60)}”`).join(', ')}.</span>
           <div style={{ marginTop: 8 }}>
-            <a href={buildHash('/review', { tab: 'contradictions' })}>Resolve in review queue</a>
+            <a href={buildHash(`/memory/${node.id}`)}>Open the memory to correct it</a>
           </div>
         </div>
       )}

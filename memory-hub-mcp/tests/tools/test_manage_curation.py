@@ -15,9 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastmcp.exceptions import ToolError
-
 import src.tools.auth as auth_mod
+from fastmcp.exceptions import ToolError
 from src.tools.manage_curation import manage_curation
 
 # ---------------------------------------------------------------------------
@@ -148,6 +147,7 @@ async def test_report_contradiction_missing_memory_id():
 async def test_report_contradiction_passes_reporter_from_session():
     """Reporter is taken from the authenticated session; returns expected payload."""
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     mock_gen = AsyncMock()
     mock_gen.__anext__ = AsyncMock(side_effect=StopAsyncIteration)
 
@@ -246,15 +246,19 @@ async def test_resolve_contradiction_valid_actions(resolution_action):
     mock_report.resolved_by = "test-user"
 
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     mock_gen = AsyncMock()
 
     with (
+        patch(f"{_MOD}.get_claims_from_context", return_value={
+            "sub": "test-user", "tenant_id": "default", "scopes": ["memory:admin"],
+        }),
         patch(f"{_MOD}.get_db_session", return_value=(mock_session, mock_gen)),
         patch(f"{_MOD}.release_db_session", new_callable=AsyncMock),
         patch(
-            f"{_MOD}._resolve_contradiction",
+            f"{_MOD}._review_contradiction",
             new_callable=AsyncMock,
-            return_value=mock_report,
+            return_value=(mock_report, mock_report.memory),
         ) as mock_svc,
     ):
         result = await manage_curation(
@@ -266,8 +270,12 @@ async def test_resolve_contradiction_valid_actions(resolution_action):
     mock_svc.assert_awaited_once_with(
         uuid.UUID(CONTRADICTION_UUID),
         mock_session,
+        resolved=True,
         resolution_action=resolution_action,
         actor_id="test-user",
+        tenant_id="default",
+        live=False,
+        commit=False,
     )
     assert result["resolved"] is True
     assert result["contradiction_id"] == CONTRADICTION_UUID
@@ -286,15 +294,19 @@ async def test_resolve_contradiction_includes_note_in_message():
     mock_report.resolved_by = "test-user"
 
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     mock_gen = AsyncMock()
 
     with (
+        patch(f"{_MOD}.get_claims_from_context", return_value={
+            "sub": "test-user", "tenant_id": "default", "scopes": ["memory:admin"],
+        }),
         patch(f"{_MOD}.get_db_session", return_value=(mock_session, mock_gen)),
         patch(f"{_MOD}.release_db_session", new_callable=AsyncMock),
         patch(
-            f"{_MOD}._resolve_contradiction",
+            f"{_MOD}._review_contradiction",
             new_callable=AsyncMock,
-            return_value=mock_report,
+            return_value=(mock_report, mock_report.memory),
         ),
     ):
         result = await manage_curation(
@@ -308,6 +320,90 @@ async def test_resolve_contradiction_includes_note_in_message():
 
 
 @pytest.mark.asyncio
+async def test_resolve_contradiction_preserves_soft_deleted_memory_contract():
+    """MCP resolution does not add the dashboard's live-memory restriction."""
+    resolved_at = datetime(2026, 4, 20, 12, 0, 0, tzinfo=UTC)
+    memory = SimpleNamespace(
+        scope="user",
+        owner_id="test-user",
+        deleted_at=datetime(2026, 4, 19, 12, 0, 0, tzinfo=UTC),
+    )
+    mock_report = SimpleNamespace(
+        id=uuid.UUID(CONTRADICTION_UUID),
+        memory_id=uuid.UUID(MEMORY_UUID),
+        memory=memory,
+        resolved_at=resolved_at,
+        resolution_action="keep_old",
+        resolved_by="test-user",
+    )
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    mock_gen = AsyncMock()
+
+    with (
+        patch(f"{_MOD}.get_claims_from_context", return_value={
+            "sub": "test-user", "tenant_id": "default", "scopes": ["memory:admin"],
+        }),
+        patch(f"{_MOD}.get_db_session", return_value=(mock_session, mock_gen)),
+        patch(f"{_MOD}.release_db_session", new_callable=AsyncMock),
+        patch(f"{_MOD}._review_contradiction", new_callable=AsyncMock, return_value=(mock_report, memory)),
+    ):
+        result = await manage_curation(
+            action="resolve_contradiction",
+            contradiction_id=CONTRADICTION_UUID,
+            resolution_action="keep_old",
+        )
+
+    assert result["resolved"] is True
+    assert result["resolution_action"] == "keep_old"
+    mock_session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_resolve_contradiction_emits_compatibility_log_after_commit():
+    """The JSON compatibility log must not report success before commit."""
+    memory = SimpleNamespace(scope="user", owner_id="test-user", deleted_at=None)
+    mock_report = SimpleNamespace(
+        id=uuid.UUID(CONTRADICTION_UUID),
+        memory_id=uuid.UUID(MEMORY_UUID),
+        memory=memory,
+        resolved_at=datetime(2026, 4, 20, 12, 0, 0, tzinfo=UTC),
+        resolution_action="keep_old",
+        resolved_by="test-user",
+    )
+    committed = False
+
+    async def commit():
+        nonlocal committed
+        committed = True
+
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    mock_session.commit.side_effect = commit
+    mock_gen = AsyncMock()
+
+    def emit_log(**_kwargs):
+        assert committed
+
+    with (
+        patch(f"{_MOD}.get_claims_from_context", return_value={
+            "sub": "test-user", "tenant_id": "default", "scopes": ["memory:admin"],
+        }),
+        patch(f"{_MOD}.get_db_session", return_value=(mock_session, mock_gen)),
+        patch(f"{_MOD}.release_db_session", new_callable=AsyncMock),
+        patch(f"{_MOD}._review_contradiction", new_callable=AsyncMock, return_value=(mock_report, memory)),
+        patch(f"{_MOD}.emit_required_audit_log", side_effect=emit_log),
+    ):
+        await manage_curation(
+            action="resolve_contradiction",
+            contradiction_id=CONTRADICTION_UUID,
+            resolution_action="keep_old",
+        )
+
+    assert committed
+
+
+@pytest.mark.asyncio
 async def test_resolve_contradiction_not_found_raises_tool_error():
     """ContradictionNotFoundError from the service is surfaced as ToolError."""
     from memoryhub_core.services.exceptions import ContradictionNotFoundError
@@ -316,10 +412,13 @@ async def test_resolve_contradiction_not_found_raises_tool_error():
     mock_gen = AsyncMock()
 
     with (
+        patch(f"{_MOD}.get_claims_from_context", return_value={
+            "sub": "test-user", "tenant_id": "default", "scopes": ["memory:admin"],
+        }),
         patch(f"{_MOD}.get_db_session", return_value=(mock_session, mock_gen)),
         patch(f"{_MOD}.release_db_session", new_callable=AsyncMock),
         patch(
-            f"{_MOD}._resolve_contradiction",
+            f"{_MOD}._review_contradiction",
             new_callable=AsyncMock,
             side_effect=ContradictionNotFoundError("not found"),
         ),
