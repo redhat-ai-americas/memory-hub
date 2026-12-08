@@ -1,13 +1,14 @@
 import hashlib
 import logging
 import os
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
-from src.models import OAuthClient
+from src.queries import active_client_for_key
+from src.routes.token import _require_responsible_person
 from src.schemas import ValidateApiKeyRequest, ValidateApiKeyResponse
 
 log = logging.getLogger("memoryhub-auth.routes.internal")
@@ -32,15 +33,18 @@ async def validate_api_key(
     session: AsyncSession = Depends(get_session),
 ) -> ValidateApiKeyResponse:
     key_hash = hashlib.sha256(body.api_key.encode()).hexdigest()
-    result = await session.execute(
-        select(OAuthClient).where(
-            OAuthClient.api_key_hash == key_hash,
-            OAuthClient.active,
-        )
-    )
-    client = result.scalar_one_or_none()
-    if client is None:
+    now = datetime.now(UTC)
+    found = await active_client_for_key(session, key_hash)
+    if found is None:
         raise HTTPException(status_code=401, detail="Invalid API key")
+    client, key = found
+    # Both OAuth tokens and MCP API keys must recheck the human responsible
+    # for a personal agent before a new session can be established.
+    await _require_responsible_person(client, session)
+    if key is not None:
+        key.last_used_at = now
+    client.last_used_at = now
+    await session.commit()
     return ValidateApiKeyResponse(
         user_id=client.client_id,
         name=client.client_name,
