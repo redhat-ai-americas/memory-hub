@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.curation import CuratorRule
@@ -38,15 +39,16 @@ from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.entity import find_or_create_entity
 from memoryhub_core.services.exceptions import CurationBlockedError
 from memoryhub_core.services.memory import create_memory, delete_memory, update_memory
-from memoryhub_core.services.project import create_project, list_projects_for_tenant
+from memoryhub_core.services.project import list_projects_for_tenant
+from memoryhub_core.services.project_governance import create_project
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src import human_adapters
 from src.authorization import Access, Principal, get_access
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.human_adapters import get_embedding_service
 from src.main import app
 
 TENANT = "tenant-privacy"
@@ -116,7 +118,14 @@ async def env(database):
     app.dependency_overrides[get_db] = db_dep
     app.dependency_overrides[get_access] = lambda: who["access"]
     app.dependency_overrides[get_settings] = lambda: Settings(ui_tenant_id=TENANT, embedding_url="mock", mcp_server_url="http://127.0.0.1:9/")
-    app.dependency_overrides[get_embedding_service] = lambda: embedding
+    app.dependency_overrides[human_adapters.get_embedding_service] = lambda: embedding
+    # The optional dependency was named get_optional_embedding before #772 and
+    # get_browse_embedding after that PR. Override the actual function referenced
+    # by OptionalEmbeddingDep so tests work at every point in the stacked PRs.
+    optional_embedding_dependency = getattr(human_adapters, "get_browse_embedding", None)
+    if optional_embedding_dependency is None:
+        optional_embedding_dependency = human_adapters.get_optional_embedding
+    app.dependency_overrides[optional_embedding_dependency] = lambda: embedding
 
     def act_as(name: str, role: str = "user") -> None:
         grants = {
@@ -382,7 +391,7 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
         retired.deleted_at = datetime.now(UTC)
         # Even legacy rows retaining is_current must be excluded consistently.
         for name in names:
-            await create_project(db, name, TENANT, "alice")
+            await create_project(db, ActorContext("alice", TENANT, administers=True, via="dashboard"), name)
         await db.commit()
     statements = []
 
@@ -395,7 +404,8 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
     try:
         http = await env["http"].get("/api/projects")
         assert http.status_code == 200, http.text
-        assert len(statements) == 4
+        # Projects, members, memory counts, campaigns, owner roles, own stats, teams.
+        assert len(statements) == 7
         statements.clear()
         async with env["sessions"]() as db:
             core = await list_projects_for_tenant(db, TENANT, "alice", include_all_open=True)
