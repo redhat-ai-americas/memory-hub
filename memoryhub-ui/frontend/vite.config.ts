@@ -18,5 +18,15 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/')) return 'vendor';
+          if (/\/src\/pages\/(Knowledge|Documents|Packs|Dreaming|Curation)\.tsx$/.test(id)) return 'pages-knowledge';
+          if (id.includes('/src/pages/')) return 'pages';
+          return undefined;
+        },
+      },
+    },
   },
 });

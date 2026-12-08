@@ -1,9 +1,43 @@
-import type { BrowseParams, BrowseResponse, MemoryContext, MemoryRecord, MemoryVersion } from '@/types';
-import { BASE, del, enc, get, post, qs } from './http';
+import type {
+  BrowseParams,
+  BrowseResponse,
+  SavedBrowseQuery,
+  MemoryContext,
+  MemoryRecord,
+  MemoryVersion,
+  MemoryVersionsPage,
+  TimelineParams,
+  TimelineResponse,
+  TimelinePointsParams,
+  TimelinePointsResponse,
+} from '@/types';
+import { BASE, del, enc, get, patch, post, qs } from './http';
 
 /** Memories. */
 export const memoriesApi = {
   browse: (params: BrowseParams) => get<BrowseResponse>(`/memories/browse${qs(params as Record<string, unknown>)}`),
+  savedBrowseQueries: () => get<{ items: SavedBrowseQuery[] }>('/browse/saved-queries'),
+  saveBrowseQuery: (name: string, filters: SavedBrowseQuery['filters']) =>
+    post<SavedBrowseQuery>('/browse/saved-queries', { name, filters }),
+  renameBrowseQuery: (id: string, name: string) =>
+    patch<SavedBrowseQuery>(`/browse/saved-queries/${enc(id)}`, { name }),
+  deleteBrowseQuery: (id: string) => del<void>(`/browse/saved-queries/${enc(id)}`),
+  /** The browse selection counted per day, week or month; same filters as browse. */
+  timeline: (params: TimelineParams) => get<TimelineResponse>(`/memories/timeline${qs(params as Record<string, unknown>)}`),
+  timelinePoints: (params: TimelinePointsParams) =>
+    get<TimelinePointsResponse>(`/memories/timeline/points${qs(params as Record<string, unknown>)}`),
+  /** Paged version chain with weight and writer per version, newest first. */
+  memoryVersions: (id: string, page: { offset?: number; limit?: number } = {}) =>
+    get<MemoryVersionsPage>(`/memory/${enc(id)}/versions${qs(page)}`),
+  /** A moderator asks a second moderator to remove a memory for good (409 when one is already open). */
+  requestHardDelete: (id: string, reason: string) =>
+    post<{ id: string; kind: 'hard_delete'; state: string }>(`/memory/${enc(id)}/hard-delete-request`, { reason }),
+  /** The author asks a moderator to bring back a quarantined or deleted memory (My requests; 409 when already asked). */
+  requestRestore: (id: string, reason?: string) =>
+    post<{ id: string; state: string }>('/me/requests', { kind: 'restore', memory_id: id, reason: reason || undefined }),
+  /** Ask reviewers to promote a memory: a personal one into a project, a project one to the organization. */
+  requestPromotion: (id: string, body: { target_scope: string; project?: string; reason?: string }) =>
+    post<{ id: string; state: string }>('/me/requests', { kind: 'promotion', memory_id: id, ...body }),
   memory: (id: string) => get<MemoryRecord>(`/memory/${enc(id)}`),
   memoryHistory: (id: string) => get<MemoryVersion[]>(`/memory/${enc(id)}/history`),
   /** Memory page: record, versions, branches, links, reports and similar memories, each checked for access. */
@@ -32,10 +66,11 @@ export const memoriesApi = {
    * (both ends writable), and for admins quarantine / restore from quarantine.
    */
   bulk: (body: {
-    action: 'quarantine' | 'restore' | 'delete' | 'relate';
+    action: 'quarantine' | 'restore' | 'delete' | 'relate' | 'weight';
     ids: string[];
     reason?: string;
+    weight?: number;
     relationship_type?: 'related_to' | 'derived_from' | 'supersedes' | 'conflicts_with';
     target_id?: string;
-  }) => post<{ done: string[]; errors: { id: string; detail: string }[] }>('/memories/bulk', body),
+  }) => post<{ done: (string | { id: string; version_id: string })[]; errors: { id: string; code?: string; detail?: string }[] }>('/memories/bulk', body),
 };
