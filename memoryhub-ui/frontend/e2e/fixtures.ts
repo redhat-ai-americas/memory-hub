@@ -29,7 +29,6 @@ export const BFF_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/graph\/all$/],
   ['GET', /^\/api\/graph\/neighbourhood$/],
   ['GET', /^\/api\/graph\/search$/],
-  ['POST', /^\/api\/search$/],
   ['GET', /^\/api\/memories\/export$/],
   ['GET', /^\/api\/memory\/[^/]+\/context$/],
   ['GET', /^\/api\/me$/],
@@ -44,11 +43,6 @@ export const BFF_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/memory\/[^/]+\/versions$/],
   ['GET', /^\/api\/nav-counts$/],
   ['GET', /^\/api\/nav-features$/],
-  ['GET', /^\/api\/projects$/],
-  ['POST', /^\/api\/projects$/],
-  ['GET', /^\/api\/projects\/[^/]+$/],
-  ['POST', /^\/api\/projects\/[^/]+\/members$/],
-  ['DELETE', /^\/api\/projects\/[^/]+\/members\/[^/]+$/],
   ['GET', /^\/api\/public-config$/],
   ['POST', /^\/api\/relationships$/],
   ['GET', /^\/api\/rules$/],
@@ -198,20 +192,6 @@ const rule = (id: string, layer: string, owner: string | null) => ({
   updated_at: now,
 });
 
-const projectRow = {
-  name: 'atlas-planner',
-  description: 'Motion planning for the Atlas arm',
-  invite_only: true,
-  created_at: now,
-  created_by: 'dosei',
-  memories: 640,
-  last_write: now,
-  members: 3,
-  campaigns: [],
-  my_role: 'admin',
-  owner: 'dosei',
-};
-
 const brief = (id: string, stub: string) => ({
   id,
   stub,
@@ -231,7 +211,20 @@ const context = (role: Role) => ({
   memory: {
     ...brief(memoryId, 'Gripper torque limit is 11.5 N·m'),
     redacted: false,
-    capabilities: { write: true, moderate: role === 'admin' },
+    // Core memory views (#772): every action the page offers comes from here.
+    capabilities: {
+      write: true,
+      moderate: role === 'admin',
+      delete: true,
+      quarantine: role === 'admin',
+      unquarantine: false,
+      report_contradiction: true,
+      request_restore: false,
+      request_hard_delete: role === 'admin',
+      promote: role === 'user' ? ['organizational'] : [],
+    },
+    lifecycle: 'active',
+    pending_requests: [],
     can_delete: true,
     content: 'Gripper torque limit is 11.5 N·m. Full text.',
     logical_id: null,
@@ -281,27 +274,6 @@ const graphAll = {
   hidden_links: 0,
   metadata_only: false,
 };
-
-const searchResponse = (role: Role) => ({
-  run_as: me(role).username,
-  retrieval: 'vector',
-  rerank: 'not_configured',
-  stages: [{ name: 'Core search', ms: 12.5, detail: 'Human scope applied before retrieval and verified per result' }],
-  total_ms: 12.5,
-  candidates: 2,
-  omitted_count: 0,
-  weight_filtered: 0,
-  returned: 2,
-  full_count: 1,
-  stub_count: 1,
-  tokens: 40,
-  results: [
-    { rank: 1, id: memoryId, scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', stub: 'Gripper torque limit is 11.5 N·m', content: 'Gripper torque limit is 11.5 N·m. Full text.', delivery: 'full', weight: 0.9, version: 2, relevant_until: null, temporal_status: 'current', historical: false, scores: { vector: null, text: null, focus: null, rrf: 0.82, rerank: null, weight: 0.9 }, tokens: 30 },
-    { rank: 2, id: otherMemoryId, scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', stub: 'Path planner budget is 40 ms', content: null, delivery: 'stub', weight: 0.6, version: 1, relevant_until: null, temporal_status: 'current', historical: false, scores: { vector: null, text: null, focus: null, rrf: 0.61, rerank: null, weight: 0.6 }, tokens: 10 },
-  ],
-  assembled_context: 'Gripper torque limit is 11.5 N·m. Full text.\n\nPath planner budget is 40 ms',
-  explain: [],
-});
 
 function respond(role: Role, method: string, path: string, url: URL, body: unknown): unknown {
   const user = role === 'user';
@@ -395,7 +367,6 @@ function respond(role: Role, method: string, path: string, url: URL, body: unkno
       provenance: [],
       conflicts: [],
     };
-  if (path === '/api/search') return searchResponse(role);
   if (path === '/api/memories/export') return 'export';
   if (path === '/api/graph/search') return [{ id: memoryId, score: 0.82 }, { id: otherMemoryId, score: 0.61 }];
   if (path === '/api/entities')
@@ -440,23 +411,6 @@ function respond(role: Role, method: string, path: string, url: URL, body: unkno
       memories: [{ id: memoryId, stub: 'Gripper torque limit is 11.5 N·m', scope: 'project', scope_id: 'atlas-planner', owner_id: 'atlas-planner', weight: 0.8, version: 2, created_at: now, updated_at: now }],
     };
   }
-  if (path === '/api/projects' && method === 'GET') return { items: [projectRow], total: 1, viewer: me(role).username, can_create: !user, can_delete: false };
-  if (path === '/api/projects' && method === 'POST') return { name: (body as { name: string }).name };
-  if (/\/api\/projects\/[^/]+\/members/.test(path)) return method === 'DELETE' ? null : { ok: true };
-  if (path.startsWith('/api/projects/'))
-    return {
-      ...projectRow,
-      my_role: user ? 'member' : 'admin',
-      can_manage: !user,
-      can_delete: false,
-      members_list: [
-        { user_id: 'dosei', role: 'admin', joined_at: now },
-        { user_id: 'mchen', role: 'member', joined_at: now },
-        { user_id: 'claude-code-mchen', role: 'member', joined_at: now },
-      ],
-      focus_history: [{ focus: 'release', count: 3 }],
-      focus_available: true,
-    };
   if (path === '/api/users')
     return [
       { name: 'claude-code (Maya)', owner_id: 'claude-code-mchen', identity_type: 'user', memory_count: 12, last_active: now },
