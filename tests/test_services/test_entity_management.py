@@ -4,8 +4,10 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.utils import generate_stub
 from memoryhub_core.services.embeddings import EmbeddingService
@@ -775,6 +777,32 @@ async def test_rename_entity_basic(
 
 
 @pytest.mark.asyncio
+async def test_entity_edits_are_audited_in_core(
+    async_session: AsyncSession,
+    embedding_service: EmbeddingService,
+) -> None:
+    entity, _ = await find_or_create_entity(
+        name="Alice", entity_type="person", session=async_session,
+        embedding_service=embedding_service, tenant_id="test-tenant", owner_id="user-123",
+    )
+    await rename_entity(
+        entity.id, "Alice Smith", async_session, embedding_service,
+        tenant_id="test-tenant", owner_id="user-123",
+    )
+    await rename_entity(
+        entity.id, "Alice Smith", async_session, embedding_service,
+        tenant_id="test-tenant", owner_id="user-123", new_aliases=["A. Smith"],
+    )
+    events = (await async_session.scalars(select(AuditLog).where(
+        AuditLog.memory_id == entity.id,
+        AuditLog.event_type.in_(["entity.renamed", "entity.updated"]),
+    ).order_by(AuditLog.id))).all()
+    assert [event.event_type for event in events] == ["entity.renamed", "entity.updated"]
+    assert [event.event_metadata["fields"] for event in events] == [["name", "aliases"], ["aliases"]]
+    assert all(event.actor_id == "user-123" and event.tenant_id == "test-tenant" for event in events)
+
+
+@pytest.mark.asyncio
 async def test_rename_entity_content_hash_recalculated(
     async_session: AsyncSession,
     embedding_service: EmbeddingService,
@@ -801,6 +829,27 @@ async def test_rename_entity_content_hash_recalculated(
     )
 
     assert result["entity"]["content_hash"] != old_hash
+
+
+@pytest.mark.asyncio
+async def test_edit_entity_type_and_aliases_without_renaming(
+    async_session: AsyncSession,
+    embedding_service: EmbeddingService,
+) -> None:
+    entity, _ = await find_or_create_entity(
+        name="Atlas", entity_type="organization", session=async_session,
+        embedding_service=embedding_service, tenant_id="test-tenant", owner_id="user-123",
+    )
+    result = await rename_entity(
+        entity.id, "Atlas", async_session, embedding_service,
+        tenant_id="test-tenant", owner_id="user-123",
+        new_entity_type="object", new_aliases=["Atlas arm", "Atlas arm"],
+    )
+    assert result["entity"]["entity_type"] == "object"
+    assert result["entity"]["aliases"] == ["Atlas arm"]
+    persisted = await async_session.get(MemoryNode, entity.id)
+    assert persisted.branch_type == "entity:object"
+    assert persisted.content_hash == result["entity"]["content_hash"]
 
 
 @pytest.mark.asyncio

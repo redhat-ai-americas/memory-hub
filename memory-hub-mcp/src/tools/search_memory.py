@@ -10,12 +10,14 @@ token-efficient.
 
 import json
 import logging
+import time
 import uuid as uuid_mod
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import Field
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.app import mcp
 from src.core.authz import (
     PROJECT_ISOLATION_ENABLED,
@@ -38,6 +40,7 @@ from src.tools._guidance import run_guidance, search_guidance_response
 
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.schemas import MemoryNodeRead, MemoryNodeStub, MemoryScope
+from memoryhub_core.services.audit import record_served
 from memoryhub_core.services.campaign import get_campaigns_for_project
 from memoryhub_core.services.compilation import (
     CompilationEpoch,
@@ -64,7 +67,22 @@ from memoryhub_core.services.project import (
     assert_project_membership,
     get_projects_for_user_in_tenant,
 )
+from memoryhub_core.services.retrieval_ops import record_agent_search_sample
 from memoryhub_core.services.role import get_roles_for_user
+from memoryhub_core.services.search import (
+    DOMAIN_BOOST_CAP,
+    DOMAIN_BOOST_PER_MATCH,
+    SearchBackend,
+    SearchGrants,
+    SearchOptions,
+    apply_domain_boost,
+    apply_index_mode,
+    run_search,
+    split_branches,
+    to_stub,
+)
+from memoryhub_core.services.user_prefs import BUILTIN_TENANT, tenant_policy, validate_tenant
+from memoryhub_core.services.search_trace import SearchTrace
 from memoryhub_core.services.valkey_client import (
     ValkeyUnavailableError,
     get_valkey_client,
@@ -80,55 +98,11 @@ VALID_SCOPES = {s.value for s in MemoryScope}
 _CHARS_PER_TOKEN = 4
 
 
-def _to_stub(read: MemoryNodeRead) -> MemoryNodeStub:
-    """Project a MemoryNodeRead down to its stub form, preserving parent_id
-    so branch handling continues to work after a full→stub degradation.
-
-    Must carry over content_type/source -- omitting them silently degrades
-    to the schema defaults (content_type=None, source="agent") for any
-    result trimmed to stub form under token-budget/cache-ordering, even
-    though the full MemoryNodeRead being degraded already has the real
-    values (#552 follow-up)."""
-    return MemoryNodeStub(
-        id=read.id,
-        parent_id=read.parent_id,
-        stub=read.stub,
-        scope=read.scope,
-        weight=read.weight,
-        branch_type=read.branch_type,
-        has_children=read.has_children,
-        has_rationale=read.has_rationale,
-        domains=read.domains,
-        content_type=read.content_type,
-        source=read.source,
-        created_at=read.created_at,
-    )
-
-
-_DOMAIN_BOOST_PER_MATCH = 0.15  # 15% score boost per matching domain
-_DOMAIN_BOOST_CAP = 0.30  # max 30% total boost
-
-
-def _apply_domain_boost(
-    results: list[tuple[MemoryNodeRead | MemoryNodeStub, float]],
-    query_domains: list[str],
-) -> list[tuple[MemoryNodeRead | MemoryNodeStub, float]]:
-    """Boost results whose domain tags overlap with the query domains.
-
-    Non-matching results keep their original score — this is a boost,
-    not a filter. Results are re-sorted by boosted score.
-    """
-    query_set = {d.lower() for d in query_domains}
-    boosted = []
-    for item, score in results:
-        item_domains = {d.lower() for d in (getattr(item, "domains", None) or [])}
-        overlap = len(item_domains & query_set)
-        if overlap > 0:
-            boost = min(overlap * _DOMAIN_BOOST_PER_MATCH, _DOMAIN_BOOST_CAP)
-            score = min(1.0, score * (1.0 + boost))
-        boosted.append((item, score))
-    boosted.sort(key=lambda x: x[1], reverse=True)
-    return boosted
+# Shared with the dashboard through the Core search pipeline.
+_to_stub = to_stub
+_apply_domain_boost = apply_domain_boost
+_DOMAIN_BOOST_PER_MATCH = DOMAIN_BOOST_PER_MATCH
+_DOMAIN_BOOST_CAP = DOMAIN_BOOST_CAP
 
 
 _TAINTED_LEVELS = frozenset({"untrusted", "mixed"})
@@ -545,15 +519,15 @@ async def search_memory(
         ),
     ] = None,
     max_results: Annotated[
-        int,
+        int | None,
         Field(
             description="Maximum results to return (1-200). Keep low (5-15) to avoid context bloat.",
             ge=1,
             le=200,
         ),
-    ] = 10,
+    ] = None,
     weight_threshold: Annotated[
-        float,
+        float | None,
         Field(
             description=(
                 "(Advanced) Memories with weight below this value return as stubs "
@@ -562,7 +536,7 @@ async def search_memory(
             ge=0.0,
             le=1.0,
         ),
-    ] = 0.0,
+    ] = None,
     current_only: Annotated[
         bool,
         Field(
@@ -581,7 +555,7 @@ async def search_memory(
         ),
     ] = "full",
     max_response_tokens: Annotated[
-        int,
+        int | None,
         Field(
             description=(
                 "(Advanced) Soft cap on total response tokens. Past this cap, "
@@ -591,7 +565,7 @@ async def search_memory(
             ge=0,
             le=200000,
         ),
-    ] = 4000,
+    ] = None,
     include_branches: Annotated[
         bool,
         Field(
@@ -613,7 +587,7 @@ async def search_memory(
         ),
     ] = None,
     session_focus_weight: Annotated[
-        float,
+        float | None,
         Field(
             description=(
                 "(Advanced) Focus bias strength (0.0-1.0). Default 0.4. "
@@ -622,7 +596,7 @@ async def search_memory(
             ge=0.0,
             le=1.0,
         ),
-    ] = 0.4,
+    ] = None,
     domain_boost_weight: Annotated[
         float,
         Field(
@@ -1019,6 +993,24 @@ async def search_memory(
             f"Valid scopes: {', '.join(sorted(VALID_SCOPES))}."
         )
 
+    # Resolve all tenant-controlled retrieval defaults in Core. Explicit tool
+    # arguments win; omitted arguments inherit the tenant policy.
+    session, gen = await get_db_session()
+    try:
+        if isinstance(session, AsyncSession):
+            retrieval = (await tenant_policy(session, tenant))["retrieval"]
+        else:
+            raise TypeError("non-database test session")
+    except Exception:
+        # Keep the tool available during a control-plane/settings outage; the
+        # same built-in defaults are the documented deployment fallback.
+        retrieval = validate_tenant(BUILTIN_TENANT)["retrieval"]
+    max_results = max_results if max_results is not None else retrieval["max_results"]
+    weight_threshold = weight_threshold if weight_threshold is not None else retrieval["full_content_threshold"]
+    max_response_tokens = max_response_tokens if max_response_tokens is not None else retrieval["max_response_tokens"]
+    session_focus_weight = (session_focus_weight if session_focus_weight is not None
+                            else retrieval["session_focus_weight"])
+
     # effective_k: the actual result count limit the server will apply.
     # Pydantic already validated max_results to [1, 200], so this is
     # the value the server uses. Upstream caps (harness env, SDK config)
@@ -1030,7 +1022,6 @@ async def search_memory(
     # mode='full_only' overrides weight_threshold so the service never stubs.
     effective_weight_threshold = 0.0 if mode == "full_only" else weight_threshold
 
-    session, gen = await get_db_session()
     try:
         event_metadata: dict[str, Any] = {"query": query[:200], "max_results": max_results}
         if current_step_id is not None:
@@ -1083,130 +1074,47 @@ async def search_memory(
             await ctx.info(f"Searching memories: '{query}'")
 
         embedding_service = get_embedding_service()
-
-        # Route to the focused path when a focus is declared; otherwise
-        # the original cosine-only path stays on the hot code path.
-        focus_meta: dict[str, Any] | None = None
-        graph_bundle = None
-        pattern_signals: list[PatternSignal] = []
-        if focus and focus.strip():
-            reranker = get_reranker_service()
-            bundle = await search_memories_with_focus(
-                query=query,
-                session=session,
-                embedding_service=embedding_service,
-                tenant_id=tenant,
-                focus_string=focus.strip(),
-                session_focus_weight=session_focus_weight,
-                reranker=reranker,
-                scope=scope,
-                owner_id=owner_id,
-                weight_threshold=effective_weight_threshold,
-                max_results=max_results,
-                current_only=current_only,
-                authorized_scopes=authorized,
-                campaign_ids=campaign_ids,
-                project_ids=project_ids,
-                role_names=role_names,
-                domains=domains,
-                domain_boost_weight=domain_boost_weight,
-                graph_depth=graph_depth,
-                graph_relationship_types=graph_relationship_types,
-                graph_boost_weight=graph_boost_weight,
-                entity_names=entities,
-                content_type=content_type,
-                temporal_status=temporal_status,
-                disabled_signals=set(disabled_signals) if disabled_signals else None,
-                return_chunks=return_chunks,
-                retrieval_unit=retrieval_unit,
-                source=source,
-                exclude_source=exclude_source,
-            )
-            graph_bundle = bundle
-            results = bundle.results
-            focus_meta = {
-                "pivot_suggested": bundle.pivot_suggested,
-                "pivot_distance": bundle.pivot_distance,
-                "pivot_threshold": bundle.pivot_threshold,
-                "pivot_reason": bundle.pivot_reason,
-                "used_reranker": bundle.used_reranker,
-                "fallback_reason": bundle.fallback_reason,
-                "keyword_matches": bundle.keyword_matches,
-                "disabled_signals": sorted(bundle.disabled_signals) if bundle.disabled_signals else [],
-            }
-            pattern_signals = bundle.pattern_signals
-        else:
-            reranker = get_reranker_service()
-            results = await search_memories(
-                query=query,
-                session=session,
-                embedding_service=embedding_service,
-                tenant_id=tenant,
-                scope=scope,
-                owner_id=owner_id,
-                weight_threshold=effective_weight_threshold,
-                max_results=max_results,
-                current_only=current_only,
-                authorized_scopes=authorized,
-                campaign_ids=campaign_ids,
-                project_ids=project_ids,
-                role_names=role_names,
-                entity_names=entities,
-                content_type=content_type,
-                temporal_status=temporal_status,
-                disabled_signals=set(disabled_signals) if disabled_signals else None,
-                reranker=reranker,
-                return_chunks=return_chunks,
-                retrieval_unit=retrieval_unit,
-                source=source,
-                exclude_source=exclude_source,
-            )
-
-            # Pattern detection on the non-focus path: embed the query
-            # and check for within-user clusters.  Best-effort; failures
-            # are silently ignored.
-            if owner_id:
-                try:
-                    query_emb = await embedding_service.embed(query)
-                    pattern_signals = await detect_patterns(
-                        query_emb,
-                        session,
-                        owner_id=owner_id,
-                        tenant_id=tenant,
-                    )
-                except Exception:
-                    pass  # best-effort
-
-        # Count all matching memories under the same filter set so the agent
-        # can tell whether more matches exist beyond this page. Must mirror
-        # every filter passed to search_memories above -- content_type,
-        # source, and exclude_source were dropped here (pre-#552 bug,
-        # surfaced by procedural content_type filtering); has_more/
-        # total_matching were silently wrong for any content_type- or
-        # source-filtered search, not just procedural ones.
-        total_matching = await count_search_matches(
-            session=session,
-            tenant_id=tenant,
-            scope=scope,
-            owner_id=owner_id,
-            current_only=current_only,
-            authorized_scopes=authorized,
-            campaign_ids=campaign_ids,
-            project_ids=project_ids,
-            role_names=role_names,
-            entity_names=entities,
-            content_type=content_type,
-            temporal_status=temporal_status,
-            source=source,
-            exclude_source=exclude_source,
+        options = SearchOptions(
+            query=query, scope=scope, owner_id=owner_id, max_results=max_results,
+            weight_threshold=weight_threshold, current_only=current_only, mode=mode,
+            focus=focus, session_focus_weight=session_focus_weight, domains=domains,
+            domain_boost_weight=domain_boost_weight, graph_depth=graph_depth,
+            graph_relationship_types=graph_relationship_types, graph_boost_weight=graph_boost_weight,
+            entities=entities, return_chunks=return_chunks, retrieval_unit=retrieval_unit,
+            content_type=content_type, source=source, exclude_source=exclude_source,
+            temporal_status=temporal_status, disabled_signals=disabled_signals,
         )
-
-        # Apply post-retrieval domain boost only on the non-focus path.
-        # The focus path handles domains via RRF integration in the
-        # service layer — applying it here too would double-boost.
-        used_focus_path = focus and focus.strip()
-        if domains and results and not used_focus_path:
-            results = _apply_domain_boost(results, domains)
+        grants = SearchGrants(
+            tenant_id=tenant, authorized_scopes=authorized, project_ids=project_ids,
+            campaign_ids=campaign_ids, role_names=role_names,
+        )
+        # Resolved at call time so the module-level names stay patchable.
+        backend = SearchBackend(
+            search=search_memories, search_with_focus=search_memories_with_focus,
+            count=count_search_matches, detect_patterns=detect_patterns,
+        )
+        search_trace = SearchTrace()
+        search_started = time.perf_counter()
+        outcome = await run_search(
+            session, embedding_service, options, grants,
+            reranker=get_reranker_service(), backend=backend, trace=search_trace,
+        )
+        results = outcome.results
+        total_matching = outcome.total_matching
+        pattern_signals: list[PatternSignal] = outcome.pattern_signals
+        graph_bundle = outcome if outcome.focused else None
+        focus_meta: dict[str, Any] | None = None
+        if outcome.focused:
+            focus_meta = {
+                "pivot_suggested": outcome.pivot_suggested,
+                "pivot_distance": outcome.pivot_distance,
+                "pivot_threshold": outcome.pivot_threshold,
+                "pivot_reason": outcome.pivot_reason,
+                "used_reranker": outcome.used_reranker,
+                "fallback_reason": outcome.reranker_fallback_reason,
+                "keyword_matches": outcome.keyword_matches,
+                "disabled_signals": outcome.disabled_signals,
+            }
 
         if not results:
             response: dict[str, Any] = {
@@ -1222,15 +1130,17 @@ async def search_memory(
             if focus_meta is not None:
                 response["pivot_suggested"] = focus_meta["pivot_suggested"]
                 response["pivot_reason"] = focus_meta["pivot_reason"]
+            await record_agent_search_sample(
+                session, tenant_id=tenant, actor_id=claims["sub"],
+                identity_type=claims.get("identity_type", "user"),
+                trace=search_trace, outcome=outcome, returned=0,
+                total_ms=(time.perf_counter() - search_started) * 1000, tokens=0,
+            )
             return response
 
         # mode='index' degrades every full result to stub form. Done before
         # branch handling so nested branches are also stubs in this mode.
-        if mode == "index":
-            results = [
-                ((_to_stub(item) if isinstance(item, MemoryNodeRead) else item), score)
-                for item, score in results
-            ]
+        results = apply_index_mode(results, mode)
 
         # --- Backfill compiled entries (#188) ---
         # The similarity search limits results to max_results by cosine
@@ -1271,19 +1181,7 @@ async def search_memory(
         # set. Default behavior drops them; include_branches=True nests them
         # under the parent in a 'branches' field.
         result_id_set = {str(item.id) for item, _ in results}
-        top_level: list[tuple[MemoryNodeRead | MemoryNodeStub, float]] = []
-        nested_by_parent: dict[
-            str, list[tuple[MemoryNodeRead | MemoryNodeStub, float]]
-        ] = {}
-        for item, score in results:
-            parent_id = getattr(item, "parent_id", None)
-            if parent_id is not None and str(parent_id) in result_id_set:
-                if include_branches:
-                    nested_by_parent.setdefault(str(parent_id), []).append((item, score))
-                # else: drop the branch; the parent's has_rationale/has_children
-                # flags tell the agent it can drill in via read_memory.
-            else:
-                top_level.append((item, score))
+        top_level, nested_by_parent = split_branches(results, include_branches)
 
         # Filter branches from compilation-ordered results so they aren't
         # duplicated as both nested and top-level.
@@ -1463,6 +1361,19 @@ async def search_memory(
                 )
                 formatted.append(entry)
 
+        # What the agent was given, for the usage read model (who used what).
+        served: list[tuple[str, str]] = []
+        for entry in formatted:
+            served.append((entry["id"], entry.get("result_type", "stub")))
+            served.extend((b["id"], b.get("result_type", "stub")) for b in entry.get("branches") or [])
+        await record_served(
+            session, actor_id=claims["sub"], driver_id=claims["sub"], tenant_id=tenant, served=served,
+            query_id=str(uuid_mod.uuid4()),
+        )
+        # Search changes nothing else; commit so the search and served events persist.
+        if isinstance(session, AsyncSession):
+            await session.commit()
+
         response = {
             "results": formatted,
             "total_matching": total_matching,
@@ -1500,6 +1411,13 @@ async def search_memory(
                 }
                 for sig in pattern_signals
             ]
+        await record_agent_search_sample(
+            session, tenant_id=tenant, actor_id=claims["sub"],
+            identity_type=claims.get("identity_type", "user"),
+            trace=search_trace, outcome=outcome, returned=len(formatted),
+            total_ms=(time.perf_counter() - search_started) * 1000,
+            tokens=max_response_tokens - budget if max_response_tokens else 0,
+        )
         return response
 
     except EmbeddingContentTooLargeError as exc:
