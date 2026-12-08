@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from memoryhub.extraction.models import CandidateMemory, ExtractionResult, TraceEvent
 from memoryhub.models import Memory, SearchResult
@@ -117,6 +117,21 @@ class TestRebias:
         result = runner.invoke(app, ["rebias"], input="")
         assert result.exit_code == 0
 
+    def test_hook_payload_records_completed_search(self):
+        mock_client = _mock_client(search=AsyncMock(return_value=EMPTY_SEARCH_RESULT))
+        hook_payload = {"prompt": "is this relevant?", "session_id": "sess-search"}
+        with (
+            patch("memoryhub_cli.main._get_client", return_value=mock_client),
+            patch("memoryhub_cli.main.process_activity_hook") as record_activity,
+        ):
+            result = runner.invoke(app, ["rebias"], input=json.dumps(hook_payload))
+
+        assert result.exit_code == 0
+        record_activity.assert_called_once()
+        event, payload = record_activity.call_args.args
+        assert event == "cli-search"
+        assert payload["session_id"] == "sess-search"
+
     def test_client_error_exits_zero(self):
         with patch("memoryhub_cli.main._get_client", side_effect=SystemExit(1)):
             result = runner.invoke(app, ["rebias", "query"])
@@ -174,7 +189,13 @@ class TestExtract:
         ):
             result = runner.invoke(
                 app,
-                ["extract", "This is a long enough response to pass the minimum length check for extraction."],
+                [
+                    "extract",
+                    (
+                        "This is a long enough response to pass the minimum "
+                        "length check for extraction."
+                    ),
+                ],
             )
 
         assert result.exit_code == 0
@@ -193,6 +214,30 @@ class TestExtract:
             result = runner.invoke(app, ["extract"], input=payload)
 
         assert result.exit_code == 0
+
+    def test_hook_payload_records_successful_extracted_writes(self):
+        payload = {
+            "last_assistant_message": (
+                "The project uses PostgreSQL with pgvector for persistent memory search."
+            ),
+            "session_id": "sess-extract",
+        }
+        ext_result = _extraction_result(written=["mem-1", "mem-2"])
+        mock_client = _mock_client()
+        with (
+            patch("memoryhub_cli.main._get_client", return_value=mock_client),
+            patch("memoryhub.extraction.pipeline.ExtractionPipeline.observe",
+                  new_callable=AsyncMock, return_value=ext_result),
+            patch("memoryhub_cli.main.process_activity_hook") as record_activity,
+        ):
+            result = runner.invoke(app, ["extract"], input=json.dumps(payload))
+
+        assert result.exit_code == 0
+        record_activity.assert_called_once()
+        event, activity_payload = record_activity.call_args.args
+        assert event == "cli-write"
+        assert activity_payload["session_id"] == "sess-extract"
+        assert activity_payload["count"] == 2
 
     def test_plain_text_stdin(self):
         ext_result = _extraction_result(written=["mem-1"])
@@ -229,7 +274,10 @@ class TestExtract:
             result = runner.invoke(
                 app,
                 ["extract", "--output", "json",
-                 "Long enough response text to pass the twenty character minimum threshold for processing."],
+                 (
+                     "Long enough response text to pass the twenty character "
+                     "minimum threshold for processing."
+                 )],
             )
 
         assert result.exit_code == 0
@@ -250,7 +298,13 @@ class TestExtract:
         with patch("memoryhub_cli.main._get_client", side_effect=SystemExit(1)):
             result = runner.invoke(
                 app,
-                ["extract", "Long enough response to pass the minimum length check for extraction pipeline."],
+                [
+                    "extract",
+                    (
+                        "Long enough response to pass the minimum length "
+                        "check for extraction pipeline."
+                    ),
+                ],
             )
 
         assert result.exit_code == 0
@@ -264,7 +318,13 @@ class TestExtract:
         ):
             result = runner.invoke(
                 app,
-                ["extract", "Long enough response to pass the minimum length check for extraction pipeline."],
+                [
+                    "extract",
+                    (
+                        "Long enough response to pass the minimum length "
+                        "check for extraction pipeline."
+                    ),
+                ],
             )
 
         assert result.exit_code == 0
@@ -280,7 +340,10 @@ class TestExtract:
             runner.invoke(
                 app,
                 ["extract", "--session-id", "sess-123",
-                 "Long enough response to pass the twenty character minimum threshold for processing."],
+                 (
+                     "Long enough response to pass the twenty character "
+                     "minimum threshold for processing."
+                 )],
             )
 
         event = mock_observe.call_args[0][0]
@@ -292,11 +355,32 @@ class TestExtract:
         assert "quiet" in result.output
 
 
-# ── merge_settings_hooks turn-level entries ──────────────────────────────────
+# ── activity hook settings and existing turn-level hooks ─────────────────────
 
 
-class TestMergeSettingsHooksTurnLevel:
-    def test_creates_user_prompt_submit_entry(self, tmp_path):
+class TestMergeSettingsHooksActivity:
+    def test_activity_hook_command_emits_context_for_the_host(self, tmp_path):
+        payload = {
+            "session_id": "session-activity-hook",
+            "cwd": str(tmp_path / "project"),
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "do not store this prompt",
+        }
+        result = runner.invoke(
+            app,
+            ["activity-hook", "--event", "user-prompt-submit"],
+            input=json.dumps(payload),
+            env={"MEMORYHUB_ACTIVITY_DB": str(tmp_path / "activity.sqlite3")},
+        )
+
+        assert result.exit_code == 0
+        output = json.loads(result.output)
+        context = output["hookSpecificOutput"]["additionalContext"]
+        assert output["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+        assert "0 successful new saves" in context
+        assert "0 successful searches" in context
+
+    def test_user_prompt_submit_keeps_rebias_and_adds_activity_hook(self, tmp_path):
         from memoryhub_cli.project_config import merge_settings_hooks
 
         settings_path = merge_settings_hooks(tmp_path)
@@ -304,23 +388,29 @@ class TestMergeSettingsHooksTurnLevel:
 
         assert "UserPromptSubmit" in data["hooks"]
         entries = data["hooks"]["UserPromptSubmit"]
-        assert len(entries) == 1
-        assert "rebias-memories.sh" in entries[0]["hooks"][0]["command"]
-        assert entries[0]["hooks"][0]["timeout"] == 3
+        commands = [
+            hook["command"]
+            for entry in entries
+            for hook in entry["hooks"]
+        ]
+        assert any("rebias-memories.sh" in command for command in commands)
+        activity = next(command for command in commands if "activity-hook.sh" in command)
+        assert activity.rstrip().endswith("user-prompt-submit")
+        hook = next(
+            hook
+            for entry in entries
+            for hook in entry["hooks"]
+            if "activity-hook.sh" in hook["command"]
+        )
+        assert hook["timeout"] == 2
+        stop_commands = [
+            hook["command"]
+            for entry in data["hooks"]["Stop"]
+            for hook in entry["hooks"]
+        ]
+        assert any("extract-memories.sh" in command for command in stop_commands)
 
-    def test_creates_stop_entry(self, tmp_path):
-        from memoryhub_cli.project_config import merge_settings_hooks
-
-        settings_path = merge_settings_hooks(tmp_path)
-        data = json.loads(settings_path.read_text())
-
-        assert "Stop" in data["hooks"]
-        entries = data["hooks"]["Stop"]
-        assert len(entries) == 1
-        assert "extract-memories.sh" in entries[0]["hooks"][0]["command"]
-        assert entries[0]["hooks"][0]["timeout"] == 5
-
-    def test_turn_level_hooks_idempotent(self, tmp_path):
+    def test_activity_hooks_are_idempotent(self, tmp_path):
         from memoryhub_cli.project_config import merge_settings_hooks
 
         merge_settings_hooks(tmp_path)
@@ -331,6 +421,56 @@ class TestMergeSettingsHooksTurnLevel:
 
         assert first == second
 
+    def test_preserves_existing_memoryhub_and_custom_hooks(self, tmp_path):
+        from memoryhub_cli.project_config import merge_settings_hooks
+
+        settings_dir = tmp_path / ".claude"
+        settings_dir.mkdir(parents=True)
+        settings_path = settings_dir / "settings.json"
+        settings_path.write_text(json.dumps({
+            "hooks": {
+                "UserPromptSubmit": [{
+                    "matcher": "",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/rebias-memories.sh",
+                    }, {
+                        "type": "command",
+                        "command": "user-custom-hook.sh",
+                    }],
+                }],
+                "Stop": [{
+                    "matcher": "lint",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "lint.sh",
+                    }, {
+                        "type": "command",
+                        "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/extract-memories.sh",
+                    }],
+                }],
+            },
+        }))
+
+        merge_settings_hooks(tmp_path)
+        data = json.loads(settings_path.read_text())
+        prompt_commands = [
+            hook["command"]
+            for entry in data["hooks"]["UserPromptSubmit"]
+            for hook in entry["hooks"]
+        ]
+        assert "user-custom-hook.sh" in prompt_commands
+        assert any("rebias-memories.sh" in command for command in prompt_commands)
+        assert any("activity-hook.sh" in command for command in prompt_commands)
+
+        stop_commands = [
+            hook["command"]
+            for entry in data["hooks"].get("Stop", [])
+            for hook in entry["hooks"]
+        ]
+        assert "lint.sh" in stop_commands
+        assert any("extract-memories.sh" in command for command in stop_commands)
+
     def test_preserves_existing_stop_hooks(self, tmp_path):
         from memoryhub_cli.project_config import merge_settings_hooks
 
@@ -338,7 +478,10 @@ class TestMergeSettingsHooksTurnLevel:
         settings_dir.mkdir(parents=True)
         (settings_dir / "settings.json").write_text(json.dumps({
             "hooks": {
-                "Stop": [{"matcher": "lint", "hooks": [{"type": "command", "command": "lint.sh"}]}],
+                "Stop": [{
+                    "matcher": "lint",
+                    "hooks": [{"type": "command", "command": "lint.sh"}],
+                }],
             },
         }))
 
@@ -349,4 +492,4 @@ class TestMergeSettingsHooksTurnLevel:
         assert len(stop_entries) == 2
         commands = [e["hooks"][0]["command"] for e in stop_entries]
         assert "lint.sh" in commands
-        assert any("extract-memories.sh" in c for c in commands)
+        assert any("extract-memories.sh" in command for command in commands)
