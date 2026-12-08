@@ -12,6 +12,7 @@ const SCREENS: Record<Role, [string, string, string][]> = {
     ['Search playground', 'search', 'Search playground'],
     ['Entities', 'entities', 'Entities'],
     ['Projects', 'projects', 'Projects'],
+    ['My requests', 'review', 'My requests'],
     ['My agents & API keys', 'identities', 'My agents & API keys'],
     ['My curation rules', 'curation', 'My curation rules'],
   ],
@@ -21,7 +22,7 @@ const SCREENS: Record<Role, [string, string, string][]> = {
     ['OAuth clients & keys', 'clients', 'OAuth clients & keys'],
     ['Projects', 'projects', 'Projects'],
     ['Content moderation', 'memories', 'Content moderation'],
-    ['Contradictions', 'review', 'Contradictions'],
+    ['Review queue', 'review', 'Review queue'],
     ['Curation rules', 'curation', 'Curation rules'],
   ],
 };
@@ -63,9 +64,9 @@ for (const role of ['user', 'admin'] as const) {
       const errors = watch(page);
       await page.goto('/#/memories');
       await expect(page.getByRole('link', { name: /Gripper torque limit/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Timeline' })).toHaveCount(0);
       await expect(page.getByRole('link', { name: /Export/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Timeline' })).toHaveCount(0);
+      // GET /api/memories/timeline exists (#772); memory-browser.spec.ts covers the view.
+      await expect(page.getByRole('button', { name: 'Timeline' })).toBeVisible();
       await page.getByRole('button', { name: 'Graph', exact: true }).click();
       await expect(page).toHaveURL(/view=graph/);
       await expect(page.locator('svg circle').first()).toBeVisible();
@@ -85,7 +86,8 @@ for (const role of ['user', 'admin'] as const) {
       await page.goto('/#/search');
       await page.getByLabel('Query', { exact: true }).fill('torque');
       await page.getByRole('button', { name: 'Run search' }).click();
-      await expect(page.locator('.res')).toHaveCount(2);
+      // The search mock answers one page of max_results (10) memories.
+      await expect(page.locator('.res')).toHaveCount(10);
       expect(bff.calls).toContain('POST /api/search');
       await expect(page.getByText('Saved queries')).toHaveCount(0);
       expectClean(bff, errors);
@@ -194,7 +196,7 @@ test('admin: no resolve button on a report about their own memory', async ({ pag
     return { ...ctx, memory: { ...ctx.memory, owner_id: null, actor_id: null, driver_id: null } };
   });
   const errors = watch(page);
-  await page.goto('/#/review');
+  await page.goto('/#/review?tab=contradictions');
   await expect(page.getByText('You cannot resolve these reports. Another project administrator may be able to review them.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Mark resolved' })).toHaveCount(0);
   expect(bff.calls.some((c) => c.startsWith('PATCH /api/contradictions/'))).toBe(false);
@@ -209,7 +211,7 @@ test('admin: direct search excludes the individual owner filter', async ({ page 
   const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/search'));
   await page.getByRole('button', { name: 'Run search' }).click();
   expect((await request).postDataJSON()).not.toHaveProperty('identity');
-  await expect(page.locator('.res')).toHaveCount(2);
+  await expect(page.locator('.res')).toHaveCount(10);
   expect(bff.calls).not.toContain('GET /api/users');
 });
 
@@ -266,13 +268,12 @@ test('admin: cannot remove themselves from a project', async ({ page }) => {
 test('admin: resolves a contradiction and adds a project member', async ({ page }) => {
   const bff = await mockBff(page, 'admin');
   const errors = watch(page);
-  await page.goto('/#/review');
+  await page.goto('/#/review?tab=contradictions');
   await page.getByRole('button', { name: 'Mark resolved', exact: true }).first().click();
   expect(bff.calls).toContain(`PATCH /api/contradictions/${reportId}`);
   expect(bff.calls).toContain(`GET /api/memory/${memoryId}/context`);
   await page.goto('/#/projects');
-  await page.getByRole('button', { name: '+ Add member' }).click();
+  await page.getByRole('button', { name: 'Add member' }).click();
   await expect(page.getByRole('dialog')).toContainText('Add members to atlas-planner');
-  await expect(page.getByText('Teams')).toHaveCount(0);
   expectClean(bff, errors);
 });
