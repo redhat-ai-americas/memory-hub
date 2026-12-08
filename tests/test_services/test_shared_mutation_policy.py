@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from memoryhub_core.models.curation import CuratorRule
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate
 from memoryhub_core.queries.mutations import RelationshipBoundaryError
+from memoryhub_core.services.curation.hits import stage_rule_hits
 from memoryhub_core.services.exceptions import CurationBlockedError, MemoryAccessDeniedError
 from memoryhub_core.services.memory import (
     create_memory,
@@ -18,6 +20,20 @@ from memoryhub_core.services.memory import (
     stage_memory_delete,
     update_memory,
 )
+
+
+def test_curation_hit_without_principal_uses_core_actor():
+    session = Mock()
+    stage_rule_hits(
+        session, rules=["protected-content", "protected-content"],
+        actor_id=None, driver_id=None, owner_id="alice", scope="user",
+        tenant_id="tenant-a", decision="denied",
+    )
+    session.add.assert_called_once()
+    event = session.add.call_args.args[0]
+    assert (event.actor_id, event.driver_id, event.owner_id) == (
+        "core-service", "core-service", "alice",
+    )
 
 
 async def seed(session, embedding, content="Allowed content", *, parent=None, owner="alice"):
@@ -30,8 +46,12 @@ async def seed(session, embedding, content="Allowed content", *, parent=None, ow
 
 
 @pytest.mark.parametrize("action", ["block", "quarantine", "reject_with_pointer"])
-async def test_core_update_vetoes_content_without_retiring_current_version(async_session, embedding_service, action):
+async def test_core_update_vetoes_content_without_retiring_current_version(
+    async_session, embedding_service, action, monkeypatch,
+):
     db = async_session
+    audit = AsyncMock()
+    monkeypatch.setattr("memoryhub_core.services.memory.record_denied_rule_hits", audit)
     memory_id = await seed(db, embedding_service)
     db.add(CuratorRule(
         id=uuid.uuid4(), tenant_id="tenant-a", name="protected-content", layer="organizational",
@@ -41,6 +61,8 @@ async def test_core_update_vetoes_content_without_retiring_current_version(async
     await db.commit()
     with pytest.raises(CurationBlockedError):
         await update_memory(memory_id, MemoryNodeUpdate(content="FORBIDDEN_CONTENT"), db, embedding_service)
+    audit.assert_awaited_once()
+    assert "protected-content" in audit.await_args.kwargs["rules"]
     await db.rollback()
     rows = (await db.execute(select(MemoryNode))).scalars().all()
     assert len(rows) == 1 and rows[0].id == memory_id and rows[0].is_current
