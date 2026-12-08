@@ -216,7 +216,7 @@ async def test_agent_only_project_grant_cannot_use_existing_human_memory_routes(
 async def test_grants_are_loaded_from_tenant_bound_owner_and_membership_rows():
     db = AsyncMock()
     db.execute = AsyncMock(side_effect=[
-        result(items=["agent-a"]), result(items=[("project-a", "admin", "alice")]),
+        result(items=["agent-a"]), result(items=[("project-a", "admin", "alice", None)]),
         result(items=[("reviewer", "alice")]),
         result(items=[(uuid.UUID(int=1), "project-a")]),
     ])
@@ -375,6 +375,7 @@ async def test_cross_tenant_client_creation_and_scope_escalation_denied():
 @pytest.mark.asyncio
 async def test_admin_cannot_rotate_privileged_mcp_client_into_dashboard_access():
     app.dependency_overrides[get_access] = lambda: access(role="admin")
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
     privileged = {
         "client_id": "technical", "tenant_id": "tenant-a", "identity_type": "service",
         "default_scopes": ["memory:admin"],
