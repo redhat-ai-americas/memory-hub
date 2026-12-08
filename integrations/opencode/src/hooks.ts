@@ -4,6 +4,8 @@ import type { Logger } from "./logger.js";
 
 const AUTO_RECALL_TIMEOUT_MS = 15_000;
 const MIN_QUERY_LENGTH = 5;
+/** Cap on cached pending blocks so a long-lived process cannot grow without bound. */
+const MAX_PENDING_SESSIONS = 64;
 
 /** Host-required part identity fields carried onto injected parts. */
 const PART_IDENTITY_FIELDS = ["id", "sessionID", "messageID"] as const;
@@ -34,6 +36,17 @@ export interface LoosePart {
 export interface LooseMessage {
   info?: { role?: string; [key: string]: unknown };
   parts: LoosePart[];
+}
+
+/** Read the host session id off message parts, as carried on every opencode part. */
+export function sessionIdFromParts(parts: LoosePart[] | undefined): string | undefined {
+  for (const part of parts ?? []) {
+    const value = part.sessionID;
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 export function extractTextFromParts(parts: LoosePart[]): string {
@@ -75,7 +88,10 @@ export function formatMemoriesXml(results: SearchResultItem[]): string {
 
 export interface RecallEngine {
   /** Wire to the `chat.message` hook: searches MemoryHub for the new user message. */
-  onChatMessage(output: { parts: LoosePart[] }): Promise<void>;
+  onChatMessage(
+    output: { parts: LoosePart[] },
+    fallbackSessionId?: string,
+  ): Promise<void>;
   /**
    * Wire to `experimental.chat.messages.transform`: injects the pending
    * memory block into the latest user message. Idempotent — re-injection is
@@ -84,8 +100,12 @@ export interface RecallEngine {
    * transform output is per-request, not persisted to the session).
    */
   onMessagesTransform(output: { messages: LooseMessage[] }): void;
+  /** Drop the pending block for one session (session.idle / session.deleted). */
+  onSessionIdle(sessionId: string): void;
+  /** Drop every pending block (plugin dispose). */
+  clearAll(): void;
   /** Test/introspection helper. */
-  pendingBlock(): string | null;
+  pendingBlock(sessionId: string): string | null;
 }
 
 export function createRecallEngine(
@@ -94,14 +114,48 @@ export function createRecallEngine(
   logger: Logger,
   withSession: <T>(fn: () => Promise<T>) => Promise<T>,
 ): RecallEngine {
-  let pending: string | null = null;
+  const pending = new Map<string, string>();
 
-  async function onChatMessage(output: { parts: LoosePart[] }): Promise<void> {
+  function setPending(sessionId: string, block: string | null): void {
+    if (block === null) {
+      pending.delete(sessionId);
+      return;
+    }
+    // Delete before re-inserting so the entry moves to the newest position
+    // (insertion order = eviction order: oldest evicted first under cap).
+    if (pending.has(sessionId)) {
+      pending.delete(sessionId);
+    }
+    pending.set(sessionId, block);
+    while (pending.size > MAX_PENDING_SESSIONS) {
+      const oldest = pending.keys().next().value;
+      if (oldest === undefined) break;
+      pending.delete(oldest);
+    }
+  }
+
+  function resolveSessionId(
+    parts: LoosePart[] | undefined,
+    fallbackSessionId?: string,
+  ): string | undefined {
+    return sessionIdFromParts(parts) ?? (fallbackSessionId || undefined);
+  }
+
+  async function onChatMessage(
+    output: { parts: LoosePart[] },
+    fallbackSessionId?: string,
+  ): Promise<void> {
     if (!config.autoRecall.enabled) return;
+
+    const sessionId = resolveSessionId(output.parts, fallbackSessionId);
+    if (!sessionId) {
+      logger.warn("auto-recall skipped: message parts have no sessionID");
+      return;
+    }
 
     const userText = extractTextFromParts(output.parts ?? []);
     if (userText.length < MIN_QUERY_LENGTH) {
-      pending = null;
+      setPending(sessionId, null);
       return;
     }
 
@@ -139,9 +193,9 @@ export function createRecallEngine(
       });
 
       const results = await Promise.race([searchPromise, timeoutPromise]);
-      pending = results.length > 0 ? formatMemoriesXml(results) : null;
+      setPending(sessionId, results.length > 0 ? formatMemoriesXml(results) : null);
     } catch (e) {
-      pending = null;
+      setPending(sessionId, null);
       logger.warn(
         `auto-recall failed: ${e instanceof Error ? e.message : "unknown error"}`,
       );
@@ -151,8 +205,6 @@ export function createRecallEngine(
   }
 
   function onMessagesTransform(output: { messages: LooseMessage[] }): void {
-    if (!pending) return;
-
     const messages = output.messages ?? [];
     let target: LooseMessage | undefined;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -162,6 +214,12 @@ export function createRecallEngine(
       }
     }
     if (!target || target.parts.length === 0) return;
+
+    const sessionId = sessionIdFromParts(target.parts);
+    if (!sessionId) return;
+
+    const block = pending.get(sessionId);
+    if (!block) return;
 
     if (
       target.parts.some(
@@ -175,17 +233,27 @@ export function createRecallEngine(
     // from a sibling (preferring a text part) so no type-specific fields of
     // an image/file part leak onto it.
     const ref = target.parts.find((p) => p.type === "text") ?? target.parts[0];
-    const injected: LoosePart = { type: "text", text: pending, synthetic: true };
+    const injected: LoosePart = { type: "text", text: block, synthetic: true };
     for (const field of PART_IDENTITY_FIELDS) {
       if (ref[field] !== undefined) injected[field] = ref[field];
     }
     target.parts.unshift(injected);
   }
 
+  function onSessionIdle(sessionId: string): void {
+    if (sessionId) pending.delete(sessionId);
+  }
+
+  function clearAll(): void {
+    pending.clear();
+  }
+
   return {
     onChatMessage,
     onMessagesTransform,
-    pendingBlock: () => pending,
+    onSessionIdle,
+    clearAll,
+    pendingBlock: (sessionId: string) => pending.get(sessionId) ?? null,
   };
 }
 
