@@ -1,23 +1,12 @@
-# Stage 1: Build the frontend
-FROM registry.access.redhat.com/ubi9/nodejs-20:latest AS frontend-build
-
+FROM registry.access.redhat.com/ubi9/nodejs-20:latest AS build
 WORKDIR /opt/app-root/src
-
-COPY frontend/package.json ./
-COPY frontend/package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
-
-COPY frontend/src ./src
-COPY frontend/index.html ./index.html
-COPY frontend/tsconfig.json ./tsconfig.json
-COPY frontend/tsconfig.node.json ./tsconfig.node.json
-COPY frontend/vite.config.ts ./vite.config.ts
-
+COPY --chown=1001:0 frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY --chown=1001:0 frontend/src ./src
+COPY --chown=1001:0 frontend/index.html frontend/tsconfig.json frontend/tsconfig.node.json frontend/vite.config.ts ./
 RUN npm run build
 
-# Stage 2: Python runtime serving backend + built frontend
-FROM registry.access.redhat.com/ubi9/python-311:latest
-
+FROM registry.access.redhat.com/ubi9/nodejs-20:latest
 WORKDIR /opt/app-root/src
 
 # Install Python dependencies

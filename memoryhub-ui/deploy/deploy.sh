@@ -16,7 +16,7 @@
 #   6. Verify the running pod is on the selected digest (fail if not)
 #   7. Print the route URL
 set -euo pipefail
-
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAMESPACE="${MEMORYHUB_UI_NAMESPACE:-memoryhub-ui}"
 DEPLOYMENT="memoryhub-ui"
 IMAGESTREAM="memoryhub-ui"
