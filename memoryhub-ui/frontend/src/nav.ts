@@ -11,7 +11,7 @@ const LAYOUT: Record<'user' | 'admin', { group?: string; paths: string[] }[]> = 
   user: [
     { paths: ['/overview'] },
     { group: 'My memory', paths: ['/memories', '/search', '/knowledge', '/hygiene', '/entities'] },
-    { group: 'Work', paths: ['/audit', '/review', '/projects'] },
+    { group: 'Work', paths: ['/audit', '/review', '/projects', '/quality'] },
     { group: 'Agents', paths: ['/identities', '/curation'] },
     { group: 'Account', paths: ['/preferences'] },
   ],
