@@ -1,6 +1,7 @@
 import React, { useState } from "react";
+import { accountsApi } from "@/api/accounts";
 import { overviewApi } from "@/api/overview";
-import { contradictionsApi } from "@/api/contradictions";
+import { teamsApi } from "@/api/projects";
 import { memoriesApi } from "@/api/memories";
 import { ACTIVITY_RANGES, ActivityChart } from "@/components/charts";
 import { PageHeader, useApp } from "@/components/Shell";
@@ -49,11 +50,8 @@ const TenantOverview: React.FC = () => {
     60000,
   );
   const reviews = useApi(() => overviewApi.reviewCounts(), [epoch], 60000);
-  const contradictions = useApi(
-    () => contradictionsApi.contradictionStats(),
-    [epoch],
-    60000,
-  );
+  const accounts = useApi(() => accountsApi.accounts(), [epoch], 60000);
+  const teams = useApi(() => teamsApi.list(false), [epoch], 60000);
   const health = useApi(() => overviewApi.componentHealth(), [epoch], 30000);
   const quota = useApi(() => overviewApi.quotaUsage(), [epoch], 60000);
   const context = useApi(() => overviewApi.contextAssembly(), [epoch], 60000);
@@ -158,20 +156,20 @@ const TenantOverview: React.FC = () => {
                 href={buildHash("/identities")}
               />
               <Tile
-                title="Searches · 24 h"
-                value={data ? fmtInt(data.searches.last_24h) : "—"}
-                detail="Visible service and own operations"
-                href={buildHash("/audit", { op: "memory.search" })}
-              />
-              <Tile
-                title="Open contradictions"
+                title="Users"
                 value={
-                  contradictions.data
-                    ? fmtInt(contradictions.data.unresolved)
+                  accounts.data
+                    ? fmtInt(accounts.data.items.filter((account) => account.role === "user").length)
                     : "—"
                 }
-                detail="Reports awaiting review"
-                href={buildHash("/review", { tab: "contradictions" })}
+                detail="Accounts assigned the User role"
+                href={buildHash("/accounts")}
+              />
+              <Tile
+                title="Teams"
+                value={teams.data ? fmtInt(teams.data.total) : "—"}
+                detail="Visible teams"
+                href={buildHash("/projects", { kind: "teams" })}
               />
             </div>
             <div className="tenant-overview-grid">
