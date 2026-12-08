@@ -73,6 +73,9 @@ class ReviewRequest(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The reviewer who took the request, while it is open (037_review_queue).
+    assigned_to: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(_in("kind", REQUEST_KINDS), name="ck_review_requests_kind"),
@@ -92,6 +95,7 @@ class ReviewRequest(Base):
         Index("ix_review_requests_requester", "tenant_id", "requested_by", "created_at"),
         Index("ix_review_requests_queue", "tenant_id", "state", "kind", "created_at"),
         Index("ix_review_requests_memory", "memory_id"),
+        Index("ix_review_requests_assignee", "tenant_id", "assigned_to", postgresql_where=text("state = 'open'")),
     )
 
     def __repr__(self) -> str:
