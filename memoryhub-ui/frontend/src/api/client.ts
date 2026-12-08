@@ -26,8 +26,9 @@ export const api = {
   ...graphApi,
   ...searchApi,
   ...entitiesApi,
-  ...projectsApi,
   ...identitiesApi,
   ...curationApi,
   ...contradictionsApi,
+  /** Project names for filters on other pages; Projects & teams use `projectsApi` directly. */
+  projects: (mine = false) => projectsApi.list(mine),
 };
