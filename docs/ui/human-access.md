@@ -13,7 +13,7 @@ The MemoryHub dashboard has two human roles:
 | Role  | Sees and does |
 |-------|---------------|
 | User  | Their own personal memories, plus the shared memories their projects and teams can read. |
-| Admin | Tenant-wide metadata for project, campaign, role and organizational memories; content and actions require the configured scope and object grants. Manages users, clients and agents. **No personal (user-scope) data of anyone**, not even IDs, owners, timestamps or counts. Enterprise memories are unavailable to Admins in this release. See "Admin privacy" below. |
+| Admin | Tenant-wide metadata for project, campaign, role and organizational memories; content and actions require the configured scope and object grants. Manages users, clients and agents. **No personal-memory data** of anyone: memory IDs, content, owners, timestamps or counts. The Agents & identities directory has a narrow identity-metadata exception described below. Enterprise memories are unavailable to Admins in this release. |
 
 ## Where roles come from
 
@@ -161,7 +161,7 @@ patterns) are likewise visible only to their owner.
 Admins also get no **individual activity** in shared scopes: combined
 values can identify a person and show when and how much they work. That means:
 
-- no memory counts or last-active times per person in the Users roster;
+- no memory counts or per-person last-active times in the Users roster;
 - no "writers" facet in browse;
 - no author in the overview's recent-activity feed;
 - no per-person filters: `actor`, `owner_id`, search `identity`, and
@@ -170,8 +170,15 @@ values can identify a person and show when and how much they work. That means:
 Project and tenant totals stay. Memory projections, context, search,
 exports, contradiction reports and rule history redact writer identities
 for Admins. The frontend also hides owner filters and per-person memory
-navigation. Identity names remain in the access-management roster without
-memory counts or last-active times. `tests/test_admin_privacy_pg.py`
+navigation. The separate Agents & identities directory may show only the
+identity-table metadata required by #726: identity status, a single last-call
+timestamp, and who an agent acts for. It returns no event details, activity
+counts, personal keys or memory data; its detail endpoint uses the same narrow
+projection. The People roster itself still has no last-active field. An Admin
+can assign a user agent only to a person present in the tenant's known-people
+set; an unknown SSO username cannot be preassigned. The owner binding takes
+effect for that person on their next request.
+`tests/test_admin_privacy_pg.py`
 checks all of this end to end on Postgres. CI runs it with
 `MEMORYHUB_REQUIRE_PG=1`, so a missing database fails the job instead of
 skipping the test.

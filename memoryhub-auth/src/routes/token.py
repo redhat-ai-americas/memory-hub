@@ -42,6 +42,8 @@ async def _authenticate_client(
     if not bcrypt.checkpw(client_secret.encode(), client.client_secret_hash.encode()):
         raise OAuthError(401, "invalid_client", "Invalid client secret")
 
+    # Saved with the token the handler commits; a failed grant commits nothing.
+    client.last_used_at = datetime.now(UTC)
     return client
 
 
@@ -56,6 +58,7 @@ async def _lookup_client(client_id: str, session: AsyncSession) -> OAuthClient:
     client = result.scalar_one_or_none()
     if client is None:
         raise OAuthError(401, "invalid_client", "Unknown or inactive client")
+    client.last_used_at = datetime.now(UTC)
     return client
 
 
