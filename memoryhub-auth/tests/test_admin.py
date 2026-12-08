@@ -312,6 +312,7 @@ class TestCreateClientApiKey:
         assert data["api_key"].startswith("mh-dev-"), (
             f"API key should start with 'mh-dev-', got: {data['api_key']}"
         )
+        assert data["api_key_expires_at"]
 
     async def test_api_key_not_in_get(self, client, sample_client):
         resp = await client.get(
