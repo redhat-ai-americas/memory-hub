@@ -8,7 +8,6 @@ from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_WRITER_ROLES, Project, ProjectMembership
-from memoryhub_core.models.team import Team, TeamProject
 
 
 async def project_by_name(db: AsyncSession, name: str, tenant: str | None = None, *, lock=False):
@@ -91,21 +90,6 @@ async def has_memories(db: AsyncSession, tenant: str, name: str) -> bool:
         MemoryNode.tenant_id == tenant, MemoryNode.scope == "project", MemoryNode.scope_id == name,
     ).limit(1)
     return (await db.execute(stmt)).first() is not None
-
-
-async def project_teams(db: AsyncSession, tenant: str, names: list[str]):
-    if not names:
-        return {}
-    rows = (await db.execute(
-        select(TeamProject.project_id, Team)
-        .join(Team, Team.id == TeamProject.team_id)
-        .where(Team.tenant_id == tenant, TeamProject.project_id.in_(names))
-        .order_by(Team.name)
-    )).all()
-    teams = {name: [] for name in names}
-    for name, team in rows:
-        teams[name].append(team)
-    return teams
 
 
 async def own_project_stats(db: AsyncSession, access: Access, names: list[str]):

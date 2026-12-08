@@ -195,13 +195,12 @@ async def _project_rows(db: AsyncSession, access: AccessDep, projects: list[Proj
     names = [p.name for p in projects]
     summaries = await project_queries.project_summaries(db, access, projects)
     own = await project_queries.own_project_stats(db, access, names)
-    teams = await project_queries.project_teams(db, access.principal.tenant_id, names)
     owners = await project_queries.project_owners(db, access.principal.tenant_id, names)
-    return [_project_row(access, p, summaries[p.name], own[p.name], teams[p.name], owners[p.name])
+    return [_project_row(access, p, summaries[p.name], own[p.name], owners[p.name])
             for p in projects]
 
 
-def _project_row(access: AccessDep, project: Project, summary, own, teams, owners) -> dict:
+def _project_row(access: AccessDep, project: Project, summary, own, owners) -> dict:
     member_count, memory_info, campaigns, my_role = summary
     own_writes, open_contradictions = own
     quota = project.memory_quota
@@ -224,7 +223,6 @@ def _project_row(access: AccessDep, project: Project, summary, own, teams, owner
         "archived_by": project.archived_by,
         "memory_quota": quota,
         "memory_policy": project.memory_policy or {},
-        "teams": [{"id": str(t.id), "name": t.name} for t in teams],
         "can_write": access.can_write_project(project.name) and not project.archived,
         "can_join": (my_role is None and not project.invite_only and not project.archived),
         "stats": {

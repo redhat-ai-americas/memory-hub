@@ -397,8 +397,8 @@ async def test_project_lists_share_counts_and_query_count_does_not_grow_with_pro
     try:
         http = await env["http"].get("/api/projects")
         assert http.status_code == 200, http.text
-        # Projects, members, memory counts, campaigns, owner roles, own stats, teams.
-        assert len(statements) == 7
+        # Projects, members, memory counts, campaigns, owner roles and own stats.
+        assert len(statements) == 6
         statements.clear()
         async with env["sessions"]() as db:
             core = await list_projects_for_tenant(db, TENANT, "alice", include_all_open=True)

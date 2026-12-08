@@ -39,7 +39,6 @@ from memoryhub_core.exceptions import (
     ProjectReadOnlyError,
     ProjectRoleError,
     ProjectStateError,
-    TeamNotFoundError,
 )
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.project import (
@@ -49,10 +48,8 @@ from memoryhub_core.models.project import (
     Project,
     ProjectMembership,
 )
-from memoryhub_core.models.team import TeamProject
 from memoryhub_core.queries import campaigns as campaign_queries
 from memoryhub_core.queries import projects as project_queries
-from memoryhub_core.queries import teams as team_queries
 from memoryhub_core.services.audit import stage_event
 
 UNSET: Any = object()
@@ -91,7 +88,7 @@ async def _is_owner(db: AsyncSession, actor: ActorContext, name: str) -> bool:
 
 
 def _read_access(actor: ActorContext, name: str) -> Access:
-    """Campaign and team links are dashboard actions; they need the person's read policy."""
+    """Campaign enrollment is a dashboard action; it needs the person's read policy."""
     if actor.access is None:
         raise ProjectAccessDeniedError(name)
     return actor.access
@@ -300,13 +297,12 @@ async def delete_project(db: AsyncSession, actor: ActorContext, name: str, *, co
         raise ProjectNotEmptyError(name)
     members = sum(counts.values())
     enrolled = (await db.execute(delete(CampaignMembership).where(CampaignMembership.project_id == name))).rowcount
-    teams = (await db.execute(delete(TeamProject).where(TeamProject.project_id == name))).rowcount
     await db.execute(delete(ProjectMembership).where(ProjectMembership.project_id == name))
     archived_by = project.archived_by
     await db.delete(project)
     await db.flush()
     _audit(db, actor, "project.deleted", name, archived_by=archived_by, members=members,
-           campaigns=enrolled, teams=teams)
+           campaigns=enrolled)
 
 
 async def enroll_campaign(db: AsyncSession, actor: ActorContext, name: str, campaign_id: uuid.UUID) -> bool:
@@ -405,27 +401,3 @@ async def update_campaign(
     if before != after:
         _campaign_audit(db, actor, "campaign.updated", campaign, before=before, after=after)
     return campaign
-
-
-async def link_team(db: AsyncSession, actor: ActorContext, name: str, team_id: uuid.UUID) -> bool:
-    """Record that a team works on a project; this grants no project access."""
-    await _manager(db, actor, name)
-    if await team_queries.team_row(db, _read_access(actor, name), team_id, lock=True) is None:
-        raise TeamNotFoundError(str(team_id))
-    try:
-        async with db.begin_nested():
-            db.add(TeamProject(team_id=team_id, project_id=name, linked_by=actor.actor_id))
-    except IntegrityError:
-        return False
-    _audit(db, actor, "project.team_linked", name, team_id=str(team_id))
-    return True
-
-
-async def unlink_team(db: AsyncSession, actor: ActorContext, name: str, team_id: uuid.UUID) -> None:
-    await _manager(db, actor, name)
-    link = await team_queries.team_project_link(db, team_id, name, lock=True)
-    if link is None:
-        raise TeamNotFoundError(str(team_id))
-    await db.delete(link)
-    await db.flush()
-    _audit(db, actor, "project.team_unlinked", name, team_id=str(team_id))

@@ -1,17 +1,16 @@
-"""Projects, roles, archive state, campaigns and teams against PostgreSQL.
+"""Project roles, archive state and campaigns against PostgreSQL.
 
 Grants are loaded from the database on every request, as in production, so
 role and archive changes are seen by the next request and by the live
 recheck inside each mutation.
 
     podman compose -f tests/integration/compose.yaml up -d
-    cd memoryhub-ui/backend && pytest tests/test_projects_teams_pg.py
+    cd memoryhub-ui/backend && pytest tests/test_project_governance_pg.py
 """
 
 from __future__ import annotations
 
 import asyncio
-import uuid
 from unittest.mock import patch
 
 import pytest
@@ -23,7 +22,6 @@ from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.project import Project, ProjectMembership
 from memoryhub_core.models.schemas import MemoryNodeCreate
-from memoryhub_core.models.team import Team, TeamProject
 from memoryhub_core.queries.identities import load_human_grants
 from memoryhub_core.services import project_governance
 from memoryhub_core.services.embeddings import MockEmbeddingService
@@ -39,8 +37,8 @@ from src.human_adapters import get_embedding_service
 from src.main import app
 from tests.test_admin_privacy_pg import database  # noqa: F401
 
-TENANT = "tenant-teams"
-OTHER = "tenant-teams-other"
+TENANT = "tenant-project-governance"
+OTHER = "tenant-project-governance-other"
 PROJECTS = ("orbit-p", "lantern-p", "closed-p", "foreign-p")
 ADMINS = {"owner1", "manager1", "manager2"}
 USERS = {"carol", "vera", "dana", "erin"}
@@ -56,9 +54,8 @@ async def pt(database):  # noqa: F811
     async with database.begin() as conn:
         for table in ("audit_log", "contradiction_reports", "memory_relationships", "memory_nodes"):
             await conn.execute(text(f"delete from {table} where tenant_id in (:t, :o)"), {"t": TENANT, "o": OTHER})
-        await conn.execute(text("delete from teams where tenant_id in (:t, :o)"), {"t": TENANT, "o": OTHER})
         await conn.execute(text("delete from campaigns where tenant_id in (:t, :o)"), {"t": TENANT, "o": OTHER})
-        for table in ("campaign_memberships", "team_projects", "project_memberships"):
+        for table in ("campaign_memberships", "project_memberships"):
             await conn.execute(text(f"delete from {table} where project_id = any(:p)"), {"p": list(PROJECTS)})
         await conn.execute(text("delete from projects where name = any(:p)"), {"p": list(PROJECTS)})
     sessions = async_sessionmaker(database, expire_on_commit=False)
@@ -241,10 +238,6 @@ async def test_delete_requires_confirmation_archive_owner_and_an_empty_project(p
     assert (await http.post("/api/projects/orbit-p/delete", json={"confirm": "orbit-p"})).status_code == 409
     async with pt["sessions"]() as db:
         await db.execute(text("delete from memory_nodes where id = :i"), {"i": note.id})
-        team = Team(tenant_id=TENANT, name="orbiters", created_by="owner1")
-        db.add(team)
-        await db.flush()
-        db.add(TeamProject(team_id=team.id, project_id="orbit-p", linked_by="owner1"))
         db.add(CampaignMembership(campaign_id=pt["campaigns"]["active"], project_id="orbit-p", enrolled_by="owner1"))
         await db.commit()
     assert (await http.post("/api/projects/orbit-p/delete", json={"confirm": "orbit-p"})).status_code == 204
@@ -252,7 +245,7 @@ async def test_delete_requires_confirmation_archive_owner_and_an_empty_project(p
     assert await pt["scalar"](select(ProjectMembership).where(ProjectMembership.project_id == "orbit-p")) == []
     [event] = await pt["events"]("project.deleted")
     assert event.event_metadata == {"project_id": "orbit-p", "via": "dashboard", "archived_by": "owner1",
-                                    "members": 4, "campaigns": 1, "teams": 1}
+                                    "members": 4, "campaigns": 1}
     # A manager may delete an archived project that has no owner.
     pt["act_as"]("manager2")
     await http.post("/api/projects/lantern-p/archive")
@@ -345,57 +338,12 @@ async def test_campaign_enrollment_is_managed_per_project(pt):
     assert (await http.delete(f"/api/projects/orbit-p/campaigns/{campaigns['active']}")).status_code == 409
 
 
-async def test_teams_show_only_own_or_joinable_and_keep_a_lead(pt):
-    http = pt["http"]
-    pt["act_as"]("carol")
-    assert (await http.post("/api/teams", json={"name": "nope"})).status_code == 403
-    pt["act_as"]("manager1")
-    open_team = (await http.post("/api/teams", json={"name": "navigators"})).json()["id"]
-    private = (await http.post("/api/teams", json={"name": "skunkworks", "invite_only": True})).json()["id"]
-    assert (await http.post("/api/teams", json={"name": "navigators"})).status_code == 409
-    assert (await http.post("/api/projects/closed-p/teams", json={"team_id": open_team})).status_code == 200
-    assert (await http.post("/api/projects/orbit-p/teams", json={"team_id": open_team})).status_code == 200
-
-    pt["act_as"]("carol")
-    teams = {t["name"]: t for t in (await http.get("/api/teams")).json()["items"]}
-    assert set(teams) == {"navigators"}
-    # The invite-only project name stays hidden from someone outside it.
-    assert teams["navigators"]["projects"] == ["orbit-p"]
-    assert (await http.get(f"/api/teams/{private}")).status_code == 404
-    assert (await http.post(f"/api/teams/{private}/join")).status_code == 404
-    assert (await http.post(f"/api/teams/{open_team}/join")).status_code == 200
-    assert (await http.post(f"/api/teams/{open_team}/members", json={"user_id": "dana"})).status_code == 403
-    assert (await http.get("/api/teams", params={"mine": True})).json()["total"] == 1
-
-    pt["act_as"]("manager1")
-    assert (await http.post(f"/api/teams/{private}/members", json={"user_id": "vera"})).status_code == 200
-    assert (await http.post(f"/api/teams/{private}/members", json={"user_id": "ghost"})).status_code == 422
-    assert (await http.delete(f"/api/teams/{private}/members/manager1")).status_code == 403
-    assert (await http.patch(f"/api/teams/{private}/members/vera", json={"role": "lead"})).status_code == 200
-    assert (await http.delete(f"/api/teams/{private}/members/manager1")).status_code == 204
-    pt["act_as"]("vera")
-    detail = (await http.get(f"/api/teams/{private}")).json()
-    assert [(m["user_id"], m["role"]) for m in detail["members_list"]] == [("vera", "lead")]
-    assert (await http.post(f"/api/teams/{private}/delete", json={"confirm": "wrong"})).status_code == 422
-    assert (await http.post(f"/api/teams/{private}/delete", json={"confirm": "skunkworks"})).status_code == 204
-    assert {e.event_type for e in await pt["scalar"](
-        select(AuditLog).where(AuditLog.tenant_id == TENANT, AuditLog.scope == "team")
-    )} >= {"team.created", "team.member_added", "team.member_role_changed", "team.member_left", "team.deleted"}
-    assert await pt["scalar"](select(Team).where(Team.id == uuid.UUID(private))) == []
-
-
-async def test_other_tenant_projects_and_teams_stay_invisible(pt):
+async def test_other_tenant_projects_stay_invisible(pt):
     http = pt["http"]
     pt["act_as"]("owner1")
     assert (await http.patch("/api/projects/foreign-p", json={"description": "x"})).status_code == 404
     assert (await http.post("/api/projects/foreign-p/archive")).status_code == 404
     assert "foreign-p" not in {p["name"] for p in (await http.get("/api/projects")).json()["items"]}
-    async with pt["sessions"]() as db:
-        team = Team(tenant_id=OTHER, name="elsewhere", created_by="owner1")
-        db.add(team)
-        await db.commit()
-    assert (await http.get(f"/api/teams/{team.id}")).status_code == 404
-    assert (await http.post("/api/projects/orbit-p/teams", json={"team_id": str(team.id)})).status_code == 404
 
 
 async def test_mcp_agents_use_the_same_project_rules(pt):

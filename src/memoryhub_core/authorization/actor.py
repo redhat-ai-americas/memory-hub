@@ -33,7 +33,7 @@ class ActorContext:
     administers: bool
     # Recorded in the audit row: "dashboard" or "mcp".
     via: str
-    # Read policy for dashboard-only lookups (team visibility); None for agents.
+    # Read policy for dashboard-only lookups; None for agents.
     access: Access | None = None
 
     @classmethod

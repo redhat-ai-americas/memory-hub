@@ -213,18 +213,6 @@ class LastOwnerError(Exception):
         super().__init__(f"Cannot remove the last owner from project '{project_id}'")
 
 
-class TeamNotFoundError(Exception):
-    """Raised when a team does not exist in the caller's tenant."""
-
-
-class TeamAlreadyExistsError(Exception):
-    """Raised when a team name is already used in the tenant."""
-
-
-class TeamMembershipError(Exception):
-    """Raised for a team join, leave or role change that is not allowed."""
-
-
 class EmbeddingServiceError(Exception):
     """Base class for embedding service failures."""
 

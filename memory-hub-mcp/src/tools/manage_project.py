@@ -140,7 +140,7 @@ async def manage_project(
 ) -> dict[str, Any]:
     """Manage projects: list, create, describe, add/remove members.
 
-    Projects organize memories by team or topic. Use action='list' to discover
+    Projects organize related memories. Use action='list' to discover
     projects, 'create' to start a new one, 'describe' to see details and
     members, and 'add_member'/'remove_member' to manage membership.
 
