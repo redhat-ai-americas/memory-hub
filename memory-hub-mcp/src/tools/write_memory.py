@@ -440,11 +440,13 @@ async def write_memory(
     scope_id_value: str | None = None
     was_auto_enrolled = False
     if scope == "project":
-        if not project_id:
+        if not project_id or not str(project_id).strip():
             raise ToolError(
                 "project_id is required when scope is 'project'. "
-                "Set it to your project identifier from your agent configuration."
+                "Set it to your project identifier from your agent configuration, "
+                "or write with scope='user' if this memory is personal."
             )
+        project_id = str(project_id).strip()
         scope_id_value = project_id
         if PROJECT_ISOLATION_ENABLED:
             # Reject callers without project-write permission before doing a
@@ -760,6 +762,10 @@ async def write_memory(
                 "project_id": project_id,
                 "message": f"Auto-enrolled in project '{project_id}'.",
             }
+        result["applied"] = {
+            "scope": scope,
+            "project_id": project_id if scope in {"project", "campaign"} else None,
+        }
         return result
 
     except ToolError:

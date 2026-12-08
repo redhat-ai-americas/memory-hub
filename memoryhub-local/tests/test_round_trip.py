@@ -31,6 +31,7 @@ async def test_round_trip():
     # 2. write
     write_result = await memory(action="write", content="Parmesan is my favorite cheese")
     mem_id = write_result["memory"]["id"]
+    assert write_result["applied"] == {"scope": "user", "project_id": None}
     print("2. write:", mem_id[:12], "- scope:", write_result["memory"]["scope"])
 
     # 3. search

@@ -443,3 +443,22 @@ async def test_write_memory_response_includes_procedural_content_type():
         )
 
     assert result["memory"]["content_type"] == "procedural"
+
+@pytest.mark.asyncio
+async def test_write_memory_requires_project_id_for_project_scope():
+    """A project-scoped write without project_id is an error, not a user fallback."""
+    auth_mod._current_session = {
+        "user_id": "wjackson",
+        "scopes": ["user"],
+        "identity_type": "user",
+    }
+    try:
+        with pytest.raises(ToolError) as exc_info:
+            await write_memory(content="team fact", scope="project")
+        assert "project_id is required" in str(exc_info.value)
+        assert "scope='user'" in str(exc_info.value)
+
+        with pytest.raises(ToolError, match="project_id is required"):
+            await write_memory(content="team fact", scope="project", project_id="   ")
+    finally:
+        auth_mod._current_session = None

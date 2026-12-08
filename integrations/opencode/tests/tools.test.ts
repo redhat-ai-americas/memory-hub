@@ -191,6 +191,79 @@ describe("createTools", () => {
       const [, params] = vi.mocked(client.callMemory).mock.calls[0];
       expect((params.options as Record<string, unknown>).weight).toBe(0);
     });
+
+    it("rejects a project-scoped write without project context", async () => {
+      const { client, tools } = makeTools(undefined, {
+        defaults: { scope: "project", projectId: undefined, domains: [] },
+      });
+      const result = await tools.memoryhub_write.execute(
+        { content: "team fact" },
+        ctx,
+      );
+      expect(client.callMemory).not.toHaveBeenCalled();
+      expect(result.title).toBe("Error");
+      expect(result.output).toContain("project_id is required");
+    });
+
+    it("rejects a blank project_id when scope is project", async () => {
+      const { client, tools } = makeTools();
+      const result = await tools.memoryhub_write.execute(
+        { content: "team fact", scope: "project", project_id: "   " },
+        ctx,
+      );
+      expect(client.callMemory).not.toHaveBeenCalled();
+      expect(result.title).toBe("Error");
+      expect(result.output).toContain("project_id is required");
+    });
+
+    it("forwards an explicit project_id over the config default", async () => {
+      const { client, tools } = makeTools(undefined, {
+        defaults: { scope: "user", projectId: "proj-default", domains: [] },
+      });
+      await tools.memoryhub_write.execute(
+        { content: "team fact", scope: "project", project_id: "proj-explicit" },
+        ctx,
+      );
+      expect(client.callMemory).toHaveBeenCalledWith(
+        "write",
+        expect.objectContaining({
+          scope: "project",
+          project_id: "proj-explicit",
+        }),
+      );
+    });
+
+    it("keeps an explicit user-scope write and reports the applied scope", async () => {
+      const { client, tools } = makeTools(undefined, {
+        defaults: { scope: "project", projectId: "proj-1", domains: [] },
+      });
+      const result = await tools.memoryhub_write.execute(
+        { content: "personal fact", scope: "user" },
+        ctx,
+      );
+      expect(client.callMemory).toHaveBeenCalledWith(
+        "write",
+        expect.objectContaining({
+          content: "personal fact",
+          scope: "user",
+          project_id: "proj-1",
+        }),
+      );
+      const payload = JSON.parse(result.output);
+      expect(payload.applied).toEqual({ scope: "user", project_id: "proj-1" });
+    });
+
+    it("reports applied user scope for a default write", async () => {
+      const { tools } = makeTools({
+        callMemory: vi.fn().mockResolvedValue({ memory: { id: "m1" } }),
+      });
+      const result = await tools.memoryhub_write.execute(
+        { content: "personal fact" },
+        ctx,
+      );
+      const payload = JSON.parse(result.output);
+      expect(payload.applied).toEqual({ scope: "user", project_id: null });
+    });
   });
 
   describe("memoryhub_update", () => {

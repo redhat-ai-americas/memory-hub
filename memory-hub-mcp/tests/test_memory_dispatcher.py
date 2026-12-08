@@ -326,6 +326,59 @@ class TestDispatchRouting:
         assert kw["domains"] == ["test"]
 
     @pytest.mark.asyncio
+    @patch("src.tools.write_memory.write_memory", new_callable=AsyncMock)
+    async def test_write_defaults_omitted_scope_to_user(self, mock_write):
+        mock_write.return_value = {
+            "memory": {"id": "new", "scope": "user"},
+            "applied": {"scope": "user", "project_id": None},
+        }
+        await memory(action="write", content="personal note")
+        kw = mock_write.call_args[1]
+        assert kw["scope"] == "user"
+        assert kw["content"] == "personal note"
+
+    @pytest.mark.asyncio
+    @patch("src.tools.write_memory.write_memory", new_callable=AsyncMock)
+    async def test_write_project_scope_requires_project_id(self, mock_write):
+        with pytest.raises(ToolError, match="project_id is required when scope is 'project'"):
+            await memory(action="write", content="team fact", scope="project")
+        mock_write.assert_not_called()
+
+        with pytest.raises(ToolError, match="project_id is required when scope is 'project'"):
+            await memory(
+                action="write", content="team fact", scope="project", project_id="   ",
+            )
+        mock_write.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("src.tools.write_memory.write_memory", new_callable=AsyncMock)
+    async def test_write_project_scope_forwards_project_id(self, mock_write):
+        mock_write.return_value = {
+            "memory": {"id": "new", "scope": "project"},
+            "applied": {"scope": "project", "project_id": "proj-1"},
+        }
+        result = await memory(
+            action="write", content="team fact", scope="project", project_id="proj-1",
+        )
+        kw = mock_write.call_args[1]
+        assert kw["scope"] == "project"
+        assert kw["project_id"] == "proj-1"
+        assert result["applied"]["scope"] == "project"
+        assert result["applied"]["project_id"] == "proj-1"
+
+    @pytest.mark.asyncio
+    @patch("src.tools.write_memory.write_memory", new_callable=AsyncMock)
+    async def test_write_explicit_user_scope_is_preserved(self, mock_write):
+        mock_write.return_value = {
+            "memory": {"id": "new", "scope": "user"},
+            "applied": {"scope": "user", "project_id": None},
+        }
+        result = await memory(action="write", content="personal note", scope="user")
+        kw = mock_write.call_args[1]
+        assert kw["scope"] == "user"
+        assert result["applied"]["scope"] == "user"
+
+    @pytest.mark.asyncio
     @patch("src.tools.manage_graph.manage_graph", new_callable=AsyncMock)
     async def test_relate_dispatches(self, mock_graph):
         mock_graph.return_value = {"id": "rel-1"}
