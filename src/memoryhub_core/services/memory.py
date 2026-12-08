@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Integer, and_, func, or_, select, update
-from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.config import AppSettings
@@ -32,6 +31,8 @@ from memoryhub_core.queries import contradictions as contradiction_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
+from memoryhub_core.queries.search import keyword_rows
+from memoryhub_core.services.curation.hits import record_denied_rule_hits, stage_rule_hits
 from memoryhub_core.services.curation.pipeline import run_curation_pipeline
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.exceptions import (
@@ -50,6 +51,8 @@ from memoryhub_core.services.rerank import (
     RerankerService,
     batched_rerank,
 )
+from memoryhub_core.services.user_prefs import enforce_memory_quota
+from memoryhub_core.services.search_trace import SearchTrace
 from memoryhub_core.storage.chunker import semantic_chunk
 from memoryhub_core.storage.s3 import S3StorageAdapter
 
@@ -80,6 +83,9 @@ async def create_memory(
     skip_curation: bool = False,
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
+    commit: bool = True,
+    before_commit: Callable[[AsyncSession, MemoryNode], None] | None = None,
+    commit_seed: bool = True,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -93,6 +99,12 @@ async def create_memory(
 
     Set ``skip_curation=True`` to bypass the pipeline entirely (used for
     downstream writes from merge operations).
+
+    Set ``commit=False`` to write the node (and its chunks) in the caller's
+    transaction: the service flushes instead of committing, and entity
+    extraction, which reads the committed row, is left to the caller. A
+    review decision uses this to publish a memory and mark the request
+    decided in one commit.
 
     Set ``force=True`` to bypass similarity gate checks (near-duplicate and
     exact-duplicate). Tier 1 regex checks (secrets, PII) are still enforced.
@@ -114,6 +126,12 @@ async def create_memory(
     Storage is independent: content exceeding ``s3_threshold_bytes`` goes to
     S3 (if configured), otherwise stays inline in PostgreSQL.
     """
+    # Enforce capacity at the shared Core mutation boundary so HTTP and MCP
+    # cannot drift into different tenant/project quota behavior.
+    if data.parent_id is None:
+        await enforce_memory_quota(
+            session, tenant_id=tenant_id, scope=data.scope, scope_id=data.scope_id,
+        )
     app_settings = AppSettings()
     content_bytes = len(data.content.encode("utf-8"))
     embedding_max_chars = embedding_service.max_tokens * 4
@@ -140,8 +158,14 @@ async def create_memory(
             session=session,
             tenant_id=tenant_id,
             force=force,
+            commit_seed=commit_seed,
         )
         if curation_result["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation_result.get("matched_rules", []),
+                actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+                owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+            )
             return None, curation_result
     else:
         curation_result = {
@@ -174,7 +198,8 @@ async def create_memory(
     # Mark extraction pending before commit so the status is visible immediately
     node_metadata = data.metadata
     if (
-        app_settings.entity_extraction_enabled
+        commit
+        and app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         node_metadata = dict(node_metadata or {})
@@ -215,8 +240,18 @@ async def create_memory(
 
         node.relevant_until = classify_temporal(data.content, now)
 
+    stage_rule_hits(
+        session, rules=curation_result.get("matched_rules", []),
+        actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+        owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+    )
     session.add(node)
-    await session.commit()
+    if before_commit is not None:
+        before_commit(session, node)
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(node)
 
     # Create semantic chunks for oversized memories so each section is
@@ -241,8 +276,13 @@ async def create_memory(
                 now=now,
                 chunk_target_tokens=data.chunk_target_tokens,
                 chunk_overlap_tokens=data.chunk_overlap_tokens,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                # In the caller's transaction a failed chunk write cannot be
+                # isolated from the node; let the caller's rollback undo both.
+                raise
             logger.warning(
                 "Failed to create chunks for oversized memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -284,6 +324,7 @@ async def _create_chunk_children(
     upstream_trust_level: str = "trusted",
     chunk_target_tokens: int | None = None,
     chunk_overlap_tokens: int | None = None,
+    commit: bool = True,
 ) -> bool:
     """Create semantic chunk children for an oversized memory.
 
@@ -334,7 +375,10 @@ async def _create_chunk_children(
             updated_at=now,
         )
         session.add(chunk_node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return True
 
 
@@ -482,6 +526,8 @@ async def update_memory(
     s3_adapter: S3StorageAdapter | None = None,
     actor_id: str | None = None,
     driver_id: str | None = None,
+    *,
+    commit: bool = True,
 ) -> MemoryNodeRead:
     """Create a new version of a memory node.
 
@@ -501,6 +547,9 @@ async def update_memory(
     the full content is also uploaded to MinIO; otherwise it remains inline.
     Old chunk children are retired (not deep-copied) since they reflect
     the previous content.
+
+    With ``commit=False`` the version and chunks remain in the caller's
+    transaction. A chunk error then propagates for rollback.
     """
     stmt = select(MemoryNode).where(MemoryNode.id == memory_id)
     result = await session.execute(stmt)
@@ -538,7 +587,21 @@ async def update_memory(
             commit_seed=False,
         )
         if curation["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation.get("matched_rules", []),
+                actor_id=actor_id or old_node.actor_id,
+                driver_id=driver_id or actor_id or old_node.actor_id,
+                owner_id=old_node.owner_id, scope=old_node.scope,
+                tenant_id=old_node.tenant_id,
+            )
             raise CurationBlockedError(curation.get("reason"))
+        stage_rule_hits(
+            session, rules=curation.get("matched_rules", []),
+            actor_id=actor_id or old_node.actor_id,
+            driver_id=driver_id or actor_id or old_node.actor_id,
+            owner_id=old_node.owner_id, scope=old_node.scope,
+            tenant_id=old_node.tenant_id,
+        )
     new_content = data.content if content_changed else old_node.content
     new_weight = data.weight if data.weight is not None else old_node.weight
     new_metadata = data.metadata if data.metadata is not None else old_node.metadata_
@@ -560,7 +623,7 @@ async def update_memory(
         use_s3 = old_node.storage_type == "s3" and s3_adapter is not None
         embed_text = new_content
 
-    embedding = await embedding_service.embed(embed_text)
+    embedding = await embedding_service.embed(embed_text) if content_changed else old_node.embedding
     stub = generate_stub(
         content=new_content,
         scope=old_node.scope,
@@ -702,7 +765,10 @@ async def update_memory(
         child.is_current = False
         child.expires_at = now + timedelta(days=app_settings.version_retention_days)
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
 
     # Create fresh semantic chunks if the new content is oversized.
     # Uses the same _create_chunk_children helper as create_memory.
@@ -721,8 +787,11 @@ async def update_memory(
                 embedding_service=embedding_service,
                 session=session,
                 now=now,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                raise
             logger.warning(
                 "Failed to create chunks for updated memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -1186,6 +1255,7 @@ async def search_memories(
     retrieval_unit: str | None = None,
     source: str | None = None,
     exclude_source: str | None = None,
+    trace: SearchTrace | None = None,
 ) -> list[tuple[MemoryNodeRead | MemoryNodeStub, float]]:
     """Search memories using pgvector cosine similarity with optional keyword recall.
 
@@ -1262,6 +1332,9 @@ async def search_memories(
     else:
         candidate_nodes = list(result.scalars().all())
         total = len(candidate_nodes) if candidate_nodes else 1
+        if trace is not None:
+            trace.path, trace.pool = "weight_order", len(candidate_nodes)
+            trace.record_order([(n, 1.0 - (i / total)) for i, n in enumerate(candidate_nodes)], max_results)
         results: list[tuple[MemoryNodeRead | MemoryNodeStub, float]] = []
         node_ids = [n.id for n in candidate_nodes]
         branch_flags = await _bulk_branch_flags(node_ids, session)
@@ -1301,18 +1374,7 @@ async def search_memories(
     rank_keyword: dict[uuid.UUID, int] = {}
     if use_keyword:
         try:
-            tsquery = func.plainto_tsquery("english", query)
-            keyword_stmt = (
-                select(
-                    MemoryNode,
-                    func.ts_rank(MemoryNode.search_vector, tsquery).label("kw_rank"),
-                )
-                .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
-                .order_by(sa_text("kw_rank DESC"))
-                .limit(k_recall)
-            )
-            kw_result = await session.execute(keyword_stmt)
-            kw_rows = kw_result.all()
+            kw_rows = await keyword_rows(session, query, filters, k_recall)
 
             existing_ids = {node.id for node in candidate_nodes}
             for rank_idx, row in enumerate(kw_rows, start=1):
@@ -1326,6 +1388,7 @@ async def search_memories(
             use_keyword = False
 
     # Cross-encoder rerank stage (optional, independent of focus).
+    reranked = False
     if (
         reranker is not None
         and getattr(reranker, "is_configured", True)
@@ -1341,6 +1404,7 @@ async def search_memories(
                 rank_cosine[node.id] = new_rank
             for idx in range(len(rerank_pool), len(candidate_nodes)):
                 rank_cosine[candidate_nodes[idx].id] = idx + 1
+            reranked = True
             logger.info("search_memories: reranker applied to %d candidates", len(rerank_pool))
         except Exception as exc:
             logger.warning("search_memories reranker fallback: %s", exc)
@@ -1360,6 +1424,12 @@ async def search_memories(
         )
         scored.append((node, score_q + score_k))
     scored.sort(key=lambda pair: pair[1], reverse=True)
+    if trace is not None:
+        trace.path, trace.k_recall, trace.pool, trace.rrf_k = "plain", k_recall, len(candidate_nodes), RRF_K
+        trace.keyword_hits, trace.reranked = len(rank_keyword), reranked
+        trace.weights = {"query": weight_q, "keyword": weight_k}
+        signals = {"query": rank_cosine, **({"keyword": rank_keyword} if use_keyword else {})}
+        trace.record_ranks(candidate_nodes, signals, miss_rank)
 
     unit = retrieval_unit or ("chunks" if return_chunks else None)
     if unit == "facts":
@@ -1378,6 +1448,8 @@ async def search_memories(
     else:
         scored = await _expand_chunks_to_parents(scored, session)
 
+    if trace is not None:
+        trace.record_order(scored, max_results)
     top_nodes = scored[:max_results]
 
     node_ids = [n.id for n, _ in top_nodes]
@@ -1584,6 +1656,7 @@ async def search_memories_with_focus(
     retrieval_unit: str | None = None,
     source: str | None = None,
     exclude_source: str | None = None,
+    trace: SearchTrace | None = None,
 ) -> FocusedSearchResult:
     """Two-vector retrieval with session focus bias.
 
@@ -1639,6 +1712,7 @@ async def search_memories_with_focus(
             retrieval_unit=retrieval_unit,
             source=source,
             exclude_source=exclude_source,
+            trace=trace,
         )
         return FocusedSearchResult(results=plain)
 
@@ -1850,18 +1924,7 @@ async def search_memories_with_focus(
     rank_keyword: dict[uuid.UUID, int] = {}
     if use_keyword_boost:
         try:
-            tsquery = func.plainto_tsquery("english", query)
-            keyword_stmt = (
-                select(
-                    MemoryNode,
-                    func.ts_rank(MemoryNode.search_vector, tsquery).label("kw_rank"),
-                )
-                .where(*filters, MemoryNode.search_vector.op("@@")(tsquery))
-                .order_by(sa_text("kw_rank DESC"))
-                .limit(k_recall)
-            )
-            kw_result = await session.execute(keyword_stmt)
-            kw_rows = kw_result.all()
+            kw_rows = await keyword_rows(session, query, filters, k_recall)
 
             existing_ids = {node.id for node in candidate_nodes}
             for rank_idx, row in enumerate(kw_rows, start=1):
@@ -1914,6 +1977,15 @@ async def search_memories_with_focus(
         )
         blended_scores.append((node, score_q + score_f + score_d + score_g + score_k))
     blended_scores.sort(key=lambda pair: pair[1], reverse=True)
+    if trace is not None:
+        trace.path, trace.k_recall, trace.pool, trace.rrf_k = "focus", k_recall, len(candidate_nodes), RRF_K
+        trace.keyword_hits, trace.reranked = len(rank_keyword), used_reranker
+        trace.graph_neighbors = graph_neighbors_added
+        trace.weights = {"query": weight_q, "focus": weight_f, "domain": weight_d, "graph": weight_g,
+                         "keyword": weight_k}
+        signals = {"query": rank_query, "focus": rank_focus, "domain": rank_domain, "graph": rank_graph,
+                   "keyword": rank_keyword}
+        trace.record_ranks(candidate_nodes, {k: v for k, v in signals.items() if trace.weights[k]}, k_recall + 1)
 
     unit = retrieval_unit or ("chunks" if return_chunks else None)
     if unit == "facts":
@@ -1932,6 +2004,8 @@ async def search_memories_with_focus(
     else:
         blended_scores = await _expand_chunks_to_parents(blended_scores, session)
 
+    if trace is not None:
+        trace.record_order(blended_scores, max_results)
     top_nodes = [node for node, _ in blended_scores[:max_results]]
     if not top_nodes:
         return FocusedSearchResult(
@@ -2095,6 +2169,9 @@ async def get_memory_history(
             stub=n.stub,
             content=n.content,
             expires_at=n.expires_at,
+            weight=n.weight,
+            actor_id=n.actor_id,
+            driver_id=n.driver_id,
         )
         for n in chain_nodes
     ]
