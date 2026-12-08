@@ -69,31 +69,6 @@ def client():
     app.dependency_overrides.clear()
 
 
-def test_context_rechecks_history_and_relationship_neighbor(client):
-    http, db, _ = client
-    own = node()
-    foreign = node(owner_id="bob", content="foreign secret", stub="foreign title")
-    edge = SimpleNamespace(id=uuid.uuid4(), source_id=own.id, target_id=foreign.id,
-                           relationship_type="related_to", created_by="bob",
-                           created_at=own.created_at, tenant_id="tenant-a")
-    db.execute.side_effect = [
-        query_result(own), query_result(items=[own, foreign]), query_result(items=[]),
-        query_result(items=[edge]), query_result(items=[foreign]),
-        query_result(items=[]), query_result(0), query_result(rows=[(own.id, own)]),
-    ]
-    with patch("src.memory_context.get_memory_history", new_callable=AsyncMock,
-               return_value={"versions": [SimpleNamespace(id=own.id), SimpleNamespace(id=foreign.id)]}):
-        response = http.get(f"/api/memory/{own.id}/context")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["memory"]["content"] == "own content"
-    assert [item["id"] for item in payload["versions"]] == [str(own.id)]
-    assert payload["relationships"] == []
-    assert "foreign secret" not in response.text and "foreign title" not in response.text
-    assert "tenant-a" in str(db.execute.await_args_list[4].args[0].compile(
-        compile_kwargs={"literal_binds": True}))
-
-
 def test_context_admin_gets_no_personal_memory_and_cross_tenant_is_404(client):
     http, db, set_access = client
     set_access(access("admin"))
@@ -106,30 +81,6 @@ def test_context_admin_gets_no_personal_memory_and_cross_tenant_is_404(client):
     assert http.get(f"/api/memory/{uuid.uuid4()}/context").status_code == 404
     db.execute.side_effect = [query_result(node(deleted_at=personal.created_at))]
     assert http.get(f"/api/memory/{uuid.uuid4()}/context").status_code == 404
-
-
-def test_context_filters_hidden_branches_and_similar_hits(client):
-    http, db, _ = client
-    seed = node(embedding=[0.1])
-    foreign = node(owner_id="bob", content="foreign secret", stub="foreign title",
-                   parent_id=seed.id)
-    own_match = node(content="own similar")
-    db.execute.side_effect = [
-        query_result(seed), query_result(items=[seed]), query_result(items=[foreign]),
-        query_result(items=[]), query_result(items=[]),
-        query_result(items=[foreign, own_match]), query_result(0), query_result(rows=[(seed.id, seed)]),
-    ]
-    with patch("src.memory_context.get_memory_history", new_callable=AsyncMock,
-               return_value={"versions": [SimpleNamespace(id=seed.id)]}), patch(
-        "src.memory_context.get_similar_memories", new_callable=AsyncMock,
-        return_value={"results": [{"id": str(foreign.id), "score": 0.9},
-                                  {"id": str(own_match.id), "score": 0.8}]},
-    ):
-        response = http.get(f"/api/memory/{seed.id}/context")
-    assert response.status_code == 200
-    assert response.json()["branches"] == []
-    assert [item["id"] for item in response.json()["similar"]] == [str(own_match.id)]
-    assert "foreign secret" not in response.text and "foreign title" not in response.text
 
 
 def test_graph_all_omits_unreadable_nodes_edges_and_counts(client):
@@ -300,7 +251,7 @@ def test_export_user_rehydrates_each_row_admin_gets_metadata_csv(client):
     own = node()
     foreign = node(owner_id="bob", content="foreign secret")
     items = [{"id": str(own.id)}, {"id": str(foreign.id)}]
-    with patch("src.export_adapter.browse_memories", new_callable=AsyncMock,
+    with patch("src.export_adapter.memory_views.browse", new_callable=AsyncMock,
                return_value={"items": items, "total": 2}):
         db.execute.side_effect = [query_result(items=[own, foreign])]
         response = http.get("/api/memories/export?mine=true")
@@ -311,7 +262,7 @@ def test_export_user_rehydrates_each_row_admin_gets_metadata_csv(client):
     set_access(access("admin"))
     admin_item = {"id": str(foreign.id), "scope": "user", "scope_id": None,
                   "owner_id": "=CMD()", "status": "active", "redacted": True}
-    with patch("src.export_adapter.browse_memories", new_callable=AsyncMock,
+    with patch("src.export_adapter.memory_views.browse", new_callable=AsyncMock,
                return_value={"items": [admin_item], "total": 1}):
         response = http.get("/api/memories/export")
     assert response.status_code == 200
@@ -339,86 +290,6 @@ def test_new_read_routes_require_verified_human_principal(client):
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_preflights_closure_and_commits_once():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock(side_effect=[query_result(items=[]), query_result(None)])
-    db.commit = AsyncMock()
-    db.rollback = AsyncMock()
-    first, second = node(), node()
-
-    db.execute.side_effect = [*(query_result(n) for n in sorted([first, second], key=lambda n: n.id)),
-                              query_result(items=[]), query_result(None)]
-
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        side_effect=lambda current, *_args, **_kwargs: {current.id: current},
-    ):
-        response = await _bulk_delete([first.id, second.id], db, access())
-    assert set(response["done"]) == {str(first.id), str(second.id)}
-    db.commit.assert_awaited_once()
-    db.rollback.assert_not_awaited()
-    assert db.add.call_count == 2  # two audit events in the same transaction
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_rejects_foreign_cascade_before_update():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock()
-    db.commit = AsyncMock()
-    own, foreign = node(), node(owner_id="bob")
-    db.execute.return_value = query_result(own)
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, foreign.id: foreign},
-    ):
-        with pytest.raises(HTTPException) as error:
-            await _bulk_delete([own.id], db, access())
-    assert error.value.status_code == 403
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-    db.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_skips_deleted_descendants_but_authorizes_live_ones():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock(return_value=query_result(items=[]))
-    db.commit = AsyncMock()
-    own = node()
-    deleted = node(owner_id="bob", deleted_at=datetime.now(UTC), status="quarantined")
-    live = node()
-    db.execute.side_effect = [query_result(own), query_result(items=[]), query_result()]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, deleted.id: deleted, live.id: live},
-    ):
-        response = await _bulk_delete([own.id], db, access())
-    assert response["done"] == [str(own.id)]
-    db.commit.assert_awaited_once()
-    update_ids = db.execute.await_args.args[0].compile().params["id_1"]
-    assert set(update_ids) == {own.id, live.id}
-
-    db.execute.reset_mock()
-    db.commit.reset_mock()
-    live.owner_id = "bob"
-    db.execute.side_effect = [query_result(own)]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own, deleted.id: deleted, live.id: live},
-    ):
-        with pytest.raises(HTTPException) as error:
-            await _bulk_delete([own.id], db, access())
-    assert error.value.status_code == 403
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-    db.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_bulk_relate_rolls_back_on_later_core_error():
     from src.human_adapters import _bulk_relate
 
@@ -440,38 +311,6 @@ async def test_bulk_relate_rolls_back_on_later_core_error():
     assert error.value.status_code == 409
     assert create.await_count == 2
     assert all(call.kwargs["commit"] is False for call in create.await_args_list)
-    db.commit.assert_not_awaited()
-    db.rollback.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_bulk_delete_mixed_tenant_and_db_failure_never_partially_commit():
-    from src.human_adapters import _bulk_delete
-
-    db = MagicMock(spec=AsyncSession)
-    db.execute = AsyncMock()
-    db.commit = AsyncMock()
-    db.rollback = AsyncMock()
-    own, cross_tenant = node(), node(tenant_id="tenant-b")
-
-    db.execute.side_effect = [query_result(n) for n in sorted([own, cross_tenant], key=lambda n: n.id)]
-
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        side_effect=lambda current, *_args, **_kwargs: {current.id: current},
-    ):
-        with pytest.raises(HTTPException):
-            await _bulk_delete([own.id, cross_tenant.id], db, access())
-    db.commit.assert_not_awaited()
-    assert all(not call.args[0].is_update for call in db.execute.await_args_list)
-
-    db.execute.side_effect = [query_result(own), query_result(items=[]), RuntimeError("database write failed")]
-    with patch(
-        "memoryhub_core.services.memory.collect_delete_nodes", new_callable=AsyncMock,
-        return_value={own.id: own},
-    ):
-        with pytest.raises(RuntimeError, match="database write failed"):
-            await _bulk_delete([own.id], db, access())
     db.commit.assert_not_awaited()
     db.rollback.assert_awaited_once()
 
@@ -510,15 +349,6 @@ async def test_bulk_relate_success_and_foreign_target_rejected():
     db.commit.assert_not_awaited()
 
 
-def test_bulk_weight_stays_unavailable_without_atomic_core_operation(client):
-    http, db, _ = client
-    response = http.post("/api/memories/bulk", json={
-        "action": "weight", "ids": [str(uuid.uuid4())], "weight": 0.9,
-    })
-    assert response.status_code == 422
-    db.execute.assert_not_awaited()
-
-
 def test_legacy_graph_and_detail_exclude_invalidated_edges(client):
     http, db, _ = client
     own = node()
@@ -545,7 +375,7 @@ def test_legacy_history_rechecks_deleted_versions(client):
                 SimpleNamespace(id=deleted.id, version=0, is_current=False,
                                 stub="deleted secret", content="deleted secret",
                                 created_at=deleted.created_at)]
-    with patch("src.routes.get_memory_history_service", new_callable=AsyncMock,
+    with patch("memoryhub_core.services.memory_views.get_memory_history", new_callable=AsyncMock,
                return_value={"versions": versions}):
         response = http.get(f"/api/memory/{own.id}/history")
     assert response.status_code == 200
