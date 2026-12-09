@@ -18,6 +18,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.config import AppSettings
+from memoryhub_core.exceptions import ProjectQuotaExceededError
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.schemas import (
@@ -29,6 +30,7 @@ from memoryhub_core.models.schemas import (
 )
 from memoryhub_core.models.utils import generate_stub
 from memoryhub_core.queries import contradictions as contradiction_queries
+from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
@@ -215,6 +217,10 @@ async def create_memory(
 
         node.relevant_until = classify_temporal(data.content, now)
 
+    scope = data.scope.value if hasattr(data.scope, "value") else data.scope
+    if scope == "project" and data.scope_id:
+        await project_queries.assert_project_memory_capacity(session, tenant_id, data.scope_id)
+
     session.add(node)
     await session.commit()
     await session.refresh(node)
@@ -242,6 +248,9 @@ async def create_memory(
                 chunk_target_tokens=data.chunk_target_tokens,
                 chunk_overlap_tokens=data.chunk_overlap_tokens,
             )
+        except ProjectQuotaExceededError:
+            await session.rollback()
+            logger.info("Project memory quota prevented chunk children for %s", memory_id)
         except Exception:
             logger.warning(
                 "Failed to create chunks for oversized memory %s; "
@@ -300,6 +309,10 @@ async def _create_chunk_children(
         return False
 
     chunk_embeddings = await embedding_service.embed_batch(chunks)
+    if scope == "project" and scope_id:
+        await project_queries.assert_project_memory_capacity(
+            session, tenant_id, scope_id, additional=len(chunks),
+        )
     for i, (chunk_text, chunk_emb) in enumerate(
         zip(chunks, chunk_embeddings, strict=True)
     ):
@@ -369,6 +382,10 @@ async def create_fact_children(
 
     fact_texts = [f["content"] for f in facts]
     fact_embeddings = await embedding_service.embed_batch(fact_texts)
+    if scope == "project" and scope_id:
+        await project_queries.assert_project_memory_capacity(
+            session, tenant_id, scope_id, additional=len(facts),
+        )
 
     for i, (fact, fact_emb) in enumerate(
         zip(facts, fact_embeddings, strict=True)

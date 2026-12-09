@@ -24,7 +24,7 @@ from src.core.authz import (
 )
 from src.tools._audit_helpers import record_audit_event
 from src.tools._deps import get_db_session, get_s3_adapter, release_db_session, resolve_driver_id
-from src.tools._object_access import memory_object_access
+from src.tools._object_access import memory_object_access, project_write_allowed
 from src.tools._push_helpers import broadcast_after_write
 
 from memoryhub_core.queries.mutations import RelationshipBoundaryError
@@ -37,7 +37,6 @@ from memoryhub_core.services.exceptions import (
 from memoryhub_core.services.memory import collect_delete_nodes
 from memoryhub_core.services.memory import delete_memory as svc_delete_memory
 from memoryhub_core.services.memory import read_memory as _read_memory
-from memoryhub_core.services.project import get_projects_for_user
 from memoryhub_core.services.push_broadcast import build_uri_only_notification
 from memoryhub_core.services.role import get_roles_for_user
 
@@ -149,11 +148,6 @@ async def delete_memory(
                 )
             campaign_ids = await get_campaigns_for_project(session, project_id, tenant)
 
-        # Resolve project membership for project-scoped memories.
-        project_ids: set[str] | None = None
-        if existing.scope == "project":
-            project_ids = await get_projects_for_user(session, claims["sub"])
-
         # Resolve role assignments for role-scoped memories.
         role_names: set[str] | None = None
         if existing.scope == "role":
@@ -161,14 +155,19 @@ async def delete_memory(
                 session, claims["sub"], tenant, claims=claims,
             )
 
-        is_owner = authorize_write(
-            claims, existing.scope, existing.owner_id, existing.tenant_id,
-            campaign_ids=campaign_ids,
-            project_ids=project_ids,
-            role_names=role_names,
-            scope_id=existing.scope_id,
-        )
         is_admin = "memory:admin" in claims.get("scopes", [])
+        if existing.scope == "project":
+            _can_read, is_owner = await memory_object_access(session, claims, existing, project_id)
+            # memory:admin remains an override for active project writers, but
+            # it cannot bypass a viewer grant or an archived project.
+            is_admin = is_admin and await project_write_allowed(session, claims, existing.scope_id)
+        else:
+            is_owner = authorize_write(
+                claims, existing.scope, existing.owner_id, existing.tenant_id,
+                campaign_ids=campaign_ids,
+                role_names=role_names,
+                scope_id=existing.scope_id,
+            )
         if not (is_owner or is_admin):
             await record_audit_event(
                 event_type="memory.delete",
@@ -194,7 +193,11 @@ async def delete_memory(
                 continue
             if member.tenant_id != tenant:
                 raise ToolError("Not authorized to delete a cross-tenant memory.")
-            if is_admin:
+            if is_admin and member.scope != "project":
+                continue
+            if is_admin and member.scope == "project":
+                if not await project_write_allowed(session, claims, member.scope_id):
+                    raise ToolError("Not authorized to delete memories from this project.")
                 continue
             _can_read, can_write = await memory_object_access(
                 session, claims, member, project_id,

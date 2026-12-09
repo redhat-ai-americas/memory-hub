@@ -599,6 +599,7 @@ async def _dispatch_checkpoint(opts, ctx):
     from src.tools._deps import get_db_session, get_embedding_service, release_db_session
 
     from memoryhub_core.services.checkpoint import read_checkpoint, upsert_checkpoint
+    from memoryhub_core.exceptions import ProjectQuotaExceededError
     from memoryhub_core.services.project import get_projects_for_user_in_tenant
     from memoryhub_core.services.role import get_roles_for_user
 
@@ -632,22 +633,30 @@ async def _dispatch_checkpoint(opts, ctx):
             scope=scope, scope_id=scope_id, owner_id=owner_id, tenant_id=tenant_id,
         )
         if state is not None:
+            if scope == "project":
+                from src.tools._object_access import project_write_allowed
+
+                if not await project_write_allowed(session, claims, scope_id):
+                    raise ToolError(f"Project '{scope_id}' is archived or read-only for this identity.")
             if not authorize_write(
                 claims, scope, owner_id, tenant_id,
                 scope_id=scope_id, project_ids=project_ids, role_names=role_names,
             ):
                 raise ToolError("Not authorized to write a checkpoint in this scope.")
             embedding_service = get_embedding_service()
-            memory, created = await upsert_checkpoint(
-                workflow_name=workflow_name,
-                state=state,
-                session=session,
-                embedding_service=embedding_service,
-                tenant_id=tenant_id,
-                owner_id=owner_id,
-                scope=scope,
-                scope_id=scope_id,
-            )
+            try:
+                memory, created = await upsert_checkpoint(
+                    workflow_name=workflow_name,
+                    state=state,
+                    session=session,
+                    embedding_service=embedding_service,
+                    tenant_id=tenant_id,
+                    owner_id=owner_id,
+                    scope=scope,
+                    scope_id=scope_id,
+                )
+            except ProjectQuotaExceededError as exc:
+                raise ToolError(str(exc)) from None
             return {
                 "workflow_name": workflow_name,
                 "state": memory.metadata,
@@ -681,7 +690,9 @@ async def _dispatch_promote(memory_id, project_id, opts, ctx):
 
     from src.core.authz import get_claims_from_context, get_tenant_filter
     from src.tools._deps import get_db_session, get_embedding_service, release_db_session
+    from src.tools._object_access import project_write_allowed
 
+    from memoryhub_core.exceptions import ProjectQuotaExceededError
     from memoryhub_core.services.promotion import promote_memory
 
     _require("promote", "memory_id", memory_id)
@@ -695,15 +706,22 @@ async def _dispatch_promote(memory_id, project_id, opts, ctx):
 
     session, gen = await get_db_session()
     try:
+        target_scope = opts["target_scope"]
+        target_scope_id = opts.get("target_scope_id")
+        if target_scope == "project":
+            if not target_scope_id:
+                raise ToolError("target_scope_id is required when promoting to project scope.")
+            if not await project_write_allowed(session, claims, target_scope_id):
+                raise ToolError(f"Project '{target_scope_id}' is archived or read-only for this identity.")
         embedding_service = get_embedding_service()
         promoted = await promote_memory(
             memory_id=uuid_module.UUID(memory_id),
-            target_scope=opts["target_scope"],
+            target_scope=target_scope,
             session=session,
             embedding_service=embedding_service,
             tenant_id=tenant_id,
             promoted_by=promoted_by,
-            target_scope_id=opts.get("target_scope_id"),
+            target_scope_id=target_scope_id,
             project_id=project_id,
         )
         return {
@@ -722,6 +740,8 @@ async def _dispatch_promote(memory_id, project_id, opts, ctx):
                 f"to {promoted.scope} scope"
             ),
         }
+    except ProjectQuotaExceededError as exc:
+        raise ToolError(str(exc)) from None
     finally:
         await release_db_session(gen)
 
@@ -735,6 +755,7 @@ async def _dispatch_graduate(memory_id, project_id, opts, ctx):
     from src.tools._object_access import memory_object_access
 
     from memoryhub_core.services.exceptions import MemoryNotFoundError
+    from memoryhub_core.exceptions import ProjectQuotaExceededError
     from memoryhub_core.services.graduation import graduate_memory
     from memoryhub_core.services.memory import read_memory as read_memory_service
 
@@ -777,6 +798,8 @@ async def _dispatch_graduate(memory_id, project_id, opts, ctx):
             },
             "message": "Memory graduated from experiential to knowledge",
         }
+    except ProjectQuotaExceededError as exc:
+        raise ToolError(str(exc)) from None
     finally:
         await release_db_session(gen)
 
