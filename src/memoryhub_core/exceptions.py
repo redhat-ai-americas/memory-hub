@@ -197,6 +197,15 @@ class ProjectNotEmptyError(Exception):
         super().__init__(f"Project '{project_id}' still holds memories")
 
 
+class ProjectQuotaExceededError(Exception):
+    """Raised when adding current memories would exceed a project's quota."""
+
+    def __init__(self, project_id: str, quota: int) -> None:
+        self.project_id = project_id
+        self.quota = quota
+        super().__init__(f"Project '{project_id}' has reached its memory quota ({quota})")
+
+
 class ProjectStateError(Exception):
     """Raised when a project lifecycle step does not match its current state."""
 

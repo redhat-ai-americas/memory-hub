@@ -4,6 +4,7 @@ from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
+from memoryhub_core.exceptions import ProjectQuotaExceededError
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode
@@ -53,6 +54,35 @@ async def membership_row(db: AsyncSession, name: str, user_id: str, *, lock=Fals
     if lock:
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def project_write_state(db: AsyncSession, tenant: str, name: str, user_id: str, *, lock=False):
+    """Return (archived, membership role) under the project row lock when requested."""
+    project = await project_by_name(db, name, tenant, lock=lock)
+    if project is None:
+        return None
+    membership = await membership_row(db, name, user_id, lock=lock)
+    return project.archived, membership.role if membership is not None else None
+
+
+async def assert_project_memory_capacity(
+    db: AsyncSession, tenant: str, name: str, *, additional: int = 1,
+) -> None:
+    """Serialize project-memory inserts and enforce the configured current-row quota."""
+    project = await project_by_name(db, name, tenant, lock=True)
+    if project is None or project.memory_quota is None:
+        return
+    current = (await db.execute(
+        select(func.count(MemoryNode.id)).where(
+            MemoryNode.tenant_id == tenant,
+            MemoryNode.scope == "project",
+            MemoryNode.scope_id == name,
+            MemoryNode.deleted_at.is_(None),
+            MemoryNode.is_current.is_(True),
+        )
+    )).scalar_one()
+    if current + additional > project.memory_quota:
+        raise ProjectQuotaExceededError(name, project.memory_quota)
 
 
 async def role_counts(db: AsyncSession, name: str) -> dict[str, int]:
@@ -114,7 +144,7 @@ async def own_project_stats(db: AsyncSession, access: Access, names: list[str]):
         select(
             MemoryNode.scope_id,
             func.count(distinct(MemoryNode.id)).filter(mine),
-            func.count(distinct(ContradictionReport.id)),
+            func.count(distinct(ContradictionReport.id)).filter(mine),
         )
         .outerjoin(ContradictionReport, and_(
             ContradictionReport.memory_id == MemoryNode.id, ContradictionReport.resolved.is_(False),

@@ -37,6 +37,7 @@ from memoryhub_core.services.exceptions import (
     MemoryNotCurrentError,
     MemoryNotFoundError,
     ProjectAlreadyExistsError,
+    ProjectQuotaExceededError,
 )
 from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import (
@@ -387,9 +388,12 @@ async def create_memory(body: MemoryCreateBody, db: DbDep, access: AccessDep, em
     )
     _record_human_audit(db, access, "memory.write", body.scope, owner,
                         metadata={"scope_id": scope_id})
-    created, curation = await core_create_memory(
-        data, db, embedding, tenant_id=access.principal.tenant_id,
-    )
+    try:
+        created, curation = await core_create_memory(
+            data, db, embedding, tenant_id=access.principal.tenant_id,
+        )
+    except ProjectQuotaExceededError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     if created is None:
         raise HTTPException(status_code=409, detail="Curation blocked write")
     return {"id": str(created.id)}
@@ -431,7 +435,10 @@ async def add_branch(memory_id: uuid.UUID, body: BranchBody, db: DbDep, access: 
     )
     _record_human_audit(db, access, "memory.write", parent.scope, parent.owner_id,
                         metadata={"parent_id": str(parent.id), "branch_type": body.branch_type})
-    created, curation = await core_create_memory(data, db, embedding, tenant_id=access.principal.tenant_id)
+    try:
+        created, curation = await core_create_memory(data, db, embedding, tenant_id=access.principal.tenant_id)
+    except ProjectQuotaExceededError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     if created is None:
         raise HTTPException(status_code=409, detail="Curation blocked write")
     return {"id": str(created.id)}

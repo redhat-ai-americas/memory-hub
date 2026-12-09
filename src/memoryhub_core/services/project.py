@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from memoryhub_core.exceptions import ProjectReadOnlyError
 from memoryhub_core.models.project import Project, ProjectMembership
 from memoryhub_core.queries.projects import (
+    membership_row,
     project_by_name,
     project_member_stats,
     project_memory_stats,
@@ -116,18 +117,17 @@ async def ensure_project_membership(
         ProjectReadOnlyError: If the project is archived or the membership
             is a viewer grant; this function backs project writes.
     """
-    project = await get_project(session, project_id)
+    project = await project_by_name(session, project_id, tenant_id, lock=True)
+    if project is None and await project_by_name(session, project_id) is not None:
+        raise ProjectNotFoundError(project_id)
     if project is not None and project.archived:
         raise ProjectReadOnlyError(project_id, "archived")
 
     # Fast path: user is already a member.
-    project_ids = await get_projects_for_user(session, user_id)
+    project_ids = await get_projects_for_user_in_tenant(session, user_id, tenant_id)
     if project_id in project_ids:
-        role = (await session.execute(
-            select(ProjectMembership.role).where(
-                ProjectMembership.project_id == project_id, ProjectMembership.user_id == user_id,
-            )
-        )).scalar_one_or_none()
+        membership = await membership_row(session, project_id, user_id, lock=True)
+        role = membership.role if membership is not None else None
         if role == "viewer":
             raise ProjectReadOnlyError(project_id, "viewer")
         return project_ids, False
@@ -149,7 +149,11 @@ async def ensure_project_membership(
         except IntegrityError:
             # Concurrent creation — project was created by another session.
             await session.rollback()
-            project = await get_project(session, project_id)
+            project = await project_by_name(session, project_id, tenant_id, lock=True)
+            if project is None:
+                raise ProjectNotFoundError(project_id) from None
+            if project.archived:
+                raise ProjectReadOnlyError(project_id, "archived") from None
             if project is not None and project.invite_only:
                 raise ProjectInviteOnlyError(project_id) from None
 
@@ -166,13 +170,23 @@ async def ensure_project_membership(
     except IntegrityError:
         # Concurrent enrollment — membership was created by another session.
         await session.rollback()
+        project = await project_by_name(session, project_id, tenant_id, lock=True)
+        if project is None:
+            raise ProjectNotFoundError(project_id) from None
+        if project.archived:
+            raise ProjectReadOnlyError(project_id, "archived") from None
+        membership = await membership_row(session, project_id, user_id, lock=True)
+        if membership is None:
+            raise
+        if membership.role == "viewer":
+            raise ProjectReadOnlyError(project_id, "viewer") from None
 
     logger.info(
         "Auto-enrolled user %r in project %r", user_id, project_id,
     )
 
     # Re-query to get the authoritative membership set.
-    project_ids = await get_projects_for_user(session, user_id)
+    project_ids = await get_projects_for_user_in_tenant(session, user_id, tenant_id)
     return project_ids, True
 
 

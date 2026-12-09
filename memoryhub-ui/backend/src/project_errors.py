@@ -16,6 +16,7 @@ from memoryhub_core.exceptions import (
     ProjectInviteOnlyError,
     ProjectNotEmptyError,
     ProjectNotFoundError,
+    ProjectQuotaExceededError,
     ProjectReadOnlyError,
     ProjectRoleError,
     ProjectStateError,
@@ -36,6 +37,8 @@ def project_errors() -> Iterator[None]:
         raise HTTPException(status_code=404, detail="Project membership not found") from None
     except ProjectAccessDeniedError:
         raise HTTPException(status_code=403, detail="Project management forbidden") from None
+    except ProjectQuotaExceededError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except ProjectInviteOnlyError:
         raise HTTPException(status_code=403, detail="Project requires an invitation") from None
     except ProjectReadOnlyError as exc:
