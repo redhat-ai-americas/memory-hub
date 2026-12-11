@@ -29,6 +29,13 @@ pip install -e ".[dev]"
 pytest tests/ -q
 ```
 
+The integration helper runs ephemeral PostgreSQL/pgvector, Valkey, and MinIO services, then starts the auth service and MCP server locally for the cross-service test. Install the root dev and MCP dependencies once, then run the helper (Podman Compose is required for the local service containers):
+
+```bash
+pip install -r memory-hub-mcp/requirements.txt
+make test-integration
+```
+
 ### MCP server (`memory-hub-mcp/`)
 
 ```bash

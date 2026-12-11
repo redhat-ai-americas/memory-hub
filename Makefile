@@ -35,7 +35,7 @@ help:
 	@echo "  make local-logs     - Show local stack logs"
 	@echo "  make local-auth-up  - Start the optional local auth service"
 	@echo "  make test           - Run all tests (core + MCP server)"
-	@echo "  make test-integration - Run integration tests against real PostgreSQL"
+	@echo "  make test-integration - Run integration tests against PostgreSQL/pgvector + Valkey + MinIO"
 	@echo "  make test-auth      - Run auth service tests"
 	@echo ""
 	@echo "Backward compatibility:"

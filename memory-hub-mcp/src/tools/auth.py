@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_TENANT_ID = os.environ.get("MEMORYHUB_DEFAULT_TENANT", "default")
@@ -214,8 +216,22 @@ def _mcp_session_key(ctx: Any | None = None) -> str | None:
 
 
 def get_mcp_session_id(ctx: Any | None = None) -> str | None:
-    """Return the active MCP transport session ID, if one is established."""
-    return _mcp_session_key(ctx)
+    """Return a reusable MCP session ID, if this protocol has one.
+
+    The 2026-07-28 HTTP protocol creates a new connection for every request.
+    FastMCP still exposes a request-local ``Context.session_id`` in that mode,
+    but it changes on every tool call and cannot hold API-key session state.
+    """
+    active_context = ctx if ctx is not None else _get_active_context()
+    if active_context is None:
+        return None
+
+    request_context = getattr(active_context, "request_context", None)
+    protocol_version = getattr(request_context, "protocol_version", None)
+    if protocol_version in MODERN_PROTOCOL_VERSIONS:
+        return None
+
+    return _mcp_session_key(active_context)
 
 
 def _register_session_cleanup(ctx: Any | None, mcp_session_id: str) -> None:

@@ -42,6 +42,18 @@ dev = [
     "fakeredis>=2.39",
     "memoryhub-local>=0.1.0",
     "pytest-timeout",
+    # fastmcp is needed by test_auth_to_memory.py (cross-service integration
+    # test). Pin to the same version the MCP server uses so the client's HTTP
+    # session handling matches the server's protocol expectations. The server
+    # version is pinned in memory-hub-mcp/requirements.txt.
+    "fastmcp==3.4.2",
+    # Runtime dependencies for the auth service used by the cross-service
+    # integration test. The service itself still has its own requirements file.
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "PyJWT>=2.9",
+    "cryptography>=44.0",
+    "python-multipart>=0.0.6",
 ]
 
 [tool.setuptools.packages.find]
@@ -63,7 +75,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
-    "integration: tests requiring real PostgreSQL + pgvector (deselect with '-m not integration')",
+    "integration: tests requiring PostgreSQL + pgvector, Valkey, and MinIO (deselect with '-m not integration')",
     "deployed: tests requiring a live OpenShift cluster with port-forwarding (deselect with '-m not deployed')",
     "perf: benchmark suite that talks to deployed embedding/reranker services (opt-in via '-m perf')",
 ]
