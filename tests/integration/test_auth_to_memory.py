@@ -57,7 +57,10 @@ async def test_auth_issued_api_key_writes_memory_to_postgres(
             api_key = response.json()["api_key"]
             assert api_key.startswith("mh-dev-")
 
-        async with Client(mcp_url) as mcp_client:
+        # API-key registration is stored against a stateful MCP connection.
+        # FastMCP's default auto mode selects the modern per-request protocol,
+        # which has no reusable session ID for this legacy auth flow.
+        async with Client(mcp_url, mode="legacy") as mcp_client:
             registration = _tool_data(
                 await mcp_client.call_tool("register_session", {"api_key": api_key})
             )

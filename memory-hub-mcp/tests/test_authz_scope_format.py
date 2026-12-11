@@ -5,12 +5,13 @@ not be run through _normalize_session_scopes.  ConfigMap users have tier
 names (e.g. "user", "project") that need expansion.
 """
 
-from unittest.mock import patch
 from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import patch
 
-import pytest
-
-from src.core.authz import _normalize_session_scopes, get_claims_from_context
+from mcp_types.version import LATEST_HANDSHAKE_VERSION, MODERN_PROTOCOL_VERSIONS
+from src.core.authz import get_claims_from_context
+from src.tools.auth import get_mcp_session_id
 
 
 def _patch_no_jwt():
@@ -112,3 +113,25 @@ def test_empty_scopes_not_treated_as_oauth():
 
     # Empty input -> empty output from _normalize_session_scopes
     assert claims["scopes"] == []
+
+
+def test_mcp_session_id_is_rejected_for_modern_per_request_protocol():
+    """A request-local context ID must not be treated as a reusable API-key session."""
+    ctx = SimpleNamespace(
+        session_id="request-local-id",
+        request_context=SimpleNamespace(
+            protocol_version=next(iter(MODERN_PROTOCOL_VERSIONS)),
+        ),
+    )
+
+    assert get_mcp_session_id(ctx) is None
+
+
+def test_mcp_session_id_is_kept_for_handshake_protocol():
+    """Handshake-era Streamable HTTP has a stable session ID across tool calls."""
+    ctx = SimpleNamespace(
+        session_id="stable-session-id",
+        request_context=SimpleNamespace(protocol_version=LATEST_HANDSHAKE_VERSION),
+    )
+
+    assert get_mcp_session_id(ctx) == "stable-session-id"

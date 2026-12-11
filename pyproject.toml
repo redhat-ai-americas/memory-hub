@@ -43,9 +43,10 @@ dev = [
     "memoryhub-local>=0.1.0",
     "pytest-timeout",
     # fastmcp is needed by test_auth_to_memory.py (cross-service integration
-    # test). The MCP server also installs it via memory-hub-mcp/requirements.txt,
-    # but listing it here ensures `pip install -e '.[dev]'` alone is sufficient.
-    "fastmcp>=2.0",
+    # test). Pin to the same version the MCP server uses so the client's HTTP
+    # session handling matches the server's protocol expectations. The server
+    # version is pinned in memory-hub-mcp/requirements.txt.
+    "fastmcp==3.4.2",
     # Runtime dependencies for the auth service used by the cross-service
     # integration test. The service itself still has its own requirements file.
     "fastapi>=0.115",
