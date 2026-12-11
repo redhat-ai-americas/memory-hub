@@ -1,29 +1,42 @@
-"""Integration test fixtures connecting to real PostgreSQL + pgvector + Valkey.
+"""Integration test fixtures connecting to PostgreSQL + pgvector, Valkey, and MinIO.
 
-All integration tests require the compose stack to be running:
-
-podman compose -f tests/integration/compose.yaml up -d
-
-Or use the helper script which handles lifecycle automatically:
+Use the helper script, which generates ephemeral service credentials and starts
+and stops the local stack:
 
     ./scripts/run-integration-tests.sh
 
+The helper also applies the auth schema and starts the auth and MCP HTTP
+services locally for cross-service coverage. It can use externally managed
+PostgreSQL, Valkey, and S3 services when configured. The fixture truncates
+application tables and flushes the selected Valkey database.
+The S3 fixture creates and removes a dedicated bucket. External DB and Valkey
+endpoints must be isolated for integration tests. Migration round-trip coverage
+also needs MEMORYHUB_MIGRATION_DB_ADMIN_URL using a PostgreSQL superuser; it
+creates a uniquely named database and installs pgvector there before dropping it.
+
 Connection defaults match the compose file; override with env vars:
     MEMORYHUB_DB_HOST, MEMORYHUB_DB_PORT, MEMORYHUB_DB_USER,
-    MEMORYHUB_DB_PASSWORD, MEMORYHUB_DB_NAME, MEMORYHUB_VALKEY_URL
+    MEMORYHUB_DB_PASSWORD, MEMORYHUB_DB_NAME,
+    MEMORYHUB_MIGRATION_DB_ADMIN_URL, MEMORYHUB_VALKEY_URL
+    MEMORYHUB_S3_ENDPOINT, MEMORYHUB_S3_ACCESS_KEY, MEMORYHUB_S3_SECRET_KEY,
+    MEMORYHUB_S3_SECURE
 """
 
+import asyncio
 import os
 import subprocess
 import sys
+import uuid
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from memoryhub_core.config import DatabaseSettings
+from memoryhub_core.config import DatabaseSettings, MinIOSettings
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.valkey_client import ValkeyClient, ValkeySettings, set_valkey_client
+from memoryhub_core.storage.s3 import S3StorageAdapter
+
 
 def pytest_collection_modifyitems(config, items):
     """Auto-mark every test collected under tests/integration/ as 'integration'."""
@@ -61,7 +74,7 @@ def _run_alembic_upgrade() -> None:
     env.setdefault("MEMORYHUB_DB_HOST", "localhost")
     env.setdefault("MEMORYHUB_DB_PORT", "15433")
     env.setdefault("MEMORYHUB_DB_USER", "memoryhub")
-    env.setdefault("MEMORYHUB_DB_PASSWORD", "memoryhub-test")
+    env.setdefault("MEMORYHUB_DB_PASSWORD", "")
     env.setdefault("MEMORYHUB_DB_NAME", "memoryhub")
 
     result = subprocess.run(
@@ -78,12 +91,26 @@ def _run_alembic_upgrade() -> None:
         )
 
 
-# Tables to truncate between tests, in dependency order (children before parents).
+# Application tables to clear between tests. CASCADE handles foreign-key
+# dependencies; alembic_version is intentionally retained between tests.
 _TRUNCATE_TABLES = [
-    "memory_relationships",
-    "curator_rules",
-    "memory_nodes",
     "audit_log",
+    "campaign_memberships",
+    "campaigns",
+    "contradiction_reports",
+    "conversation_extraction_failures",
+    "conversation_extractions",
+    "conversation_messages",
+    "conversation_threads",
+    "curator_rules",
+    "memory_relationships",
+    "memory_nodes",
+    "memoryhub_ui_agent_owners",
+    "project_memberships",
+    "projects",
+    "purge_log",
+    "reconciliation_decisions",
+    "role_assignments",
 ]
 
 
@@ -105,16 +132,20 @@ async def async_session(_db_schema) -> AsyncSession:
 
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-    async with session_factory() as session:
-        try:
-            yield session
-        finally:
-            # Truncate all tables in a single statement to keep tests isolated.
-            table_list = ", ".join(_TRUNCATE_TABLES)
-            await session.execute(text(f"TRUNCATE TABLE {table_list} RESTART IDENTITY CASCADE"))
-            await session.commit()
-
-    await engine.dispose()
+    try:
+        async with session_factory() as session:
+            try:
+                yield session
+            finally:
+                # Truncate all tables in a single statement to keep tests
+                # isolated, even when the test raises or leaves a failed
+                # transaction behind.
+                await session.rollback()
+                table_list = ", ".join(_TRUNCATE_TABLES)
+                await session.execute(text(f"TRUNCATE TABLE {table_list} RESTART IDENTITY CASCADE"))
+                await session.commit()
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -130,7 +161,7 @@ def _build_valkey_url() -> str:
 
 @pytest.fixture
 async def valkey_client():
-    """Real Valkey client connected to the compose instance.
+    """Real Valkey client connected to the configured Valkey service.
 
     Flushes the database after each test so the next test starts clean.
     Registers itself as the module-level default so service code that
@@ -150,3 +181,50 @@ async def valkey_client():
         await raw.flushdb()
         await client.close()
         set_valkey_client(None)
+
+
+@pytest.fixture
+async def minio_adapter():
+    """S3 adapter using a fresh bucket that is removed after the test."""
+    base_settings = MinIOSettings()
+    bucket = f"memoryhub-it-{uuid.uuid4().hex}"
+    settings = MinIOSettings(
+        endpoint=base_settings.endpoint,
+        access_key=base_settings.access_key,
+        secret_key=base_settings.secret_key,
+        secure=base_settings.secure,
+        bucket=bucket,
+    )
+    adapter = S3StorageAdapter(settings)
+    try:
+        yield adapter
+    finally:
+        # The bucket name is unique to this fixture. If the first signed S3
+        # request failed, ensure_bucket never marked it verified and no test
+        # object could have been written; avoid repeating that failing request
+        # during teardown and obscuring the original error.
+        if adapter._bucket_verified:
+            exists = await asyncio.to_thread(adapter._client.bucket_exists, bucket)
+        else:
+            exists = False
+        if exists:
+            deletion_error: Exception | None = None
+            try:
+                objects = await asyncio.to_thread(
+                    lambda: list(adapter._client.list_objects(bucket, recursive=True))
+                )
+                await adapter.delete_contents([obj.object_name for obj in objects])
+            except Exception as exc:
+                deletion_error = exc
+
+            try:
+                await asyncio.to_thread(adapter._client.remove_bucket, bucket)
+            except Exception as exc:
+                if deletion_error is None:
+                    raise
+                deletion_error.add_note(
+                    f"Also failed to remove MinIO bucket {bucket!r}: {exc}"
+                )
+
+            if deletion_error is not None:
+                raise deletion_error
