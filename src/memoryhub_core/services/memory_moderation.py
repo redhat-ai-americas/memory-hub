@@ -3,9 +3,9 @@
 The dashboard calls these instead of repeating the checks in a page adapter.
 Each function authorizes every memory under lock before changing any, stages
 its audit rows in the caller's transaction, so an audit failure rolls the
-change back. ``set_quarantine`` leaves the commit to the caller;
-``report_contradiction`` commits through the shared Core service that MCP
-uses. Restore from deletion and hard delete go through a review request
+change back. Both ``set_quarantine`` and ``report_contradiction`` leave the
+commit to the caller; the shared Core report service used by MCP flushes the
+report and audit rows in that transaction. Restore from deletion and hard delete go through a review request
 (``services.requests`` and ``services.review_queue``), which applies
 ``services.lifecycle``.
 """
@@ -79,8 +79,9 @@ async def report_contradiction(
 ) -> int:
     """Record what was observed against a memory the person may change.
 
-    The report and its audit row commit together. Returns the number of
-    unresolved reports on the memory. Raises
+    The report and its audit row are staged in the caller's transaction, which
+    must commit before acknowledging success. Returns the number of unresolved
+    reports on the memory. Raises
     ``MemoryNotFoundError`` for a memory the person may not change.
     """
     node = await memory_queries.get_memory_row(db, memory_id, access.principal.tenant_id, lock=True)

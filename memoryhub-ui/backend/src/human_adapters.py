@@ -493,8 +493,13 @@ async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: Acce
         unresolved = await memory_moderation.report_contradiction(
             db, access, memory_id, observed_behavior=body.observed_behavior, confidence=body.confidence,
         )
+        await db.commit()
     except MemoryNotFoundError:
+        await db.rollback()
         raise HTTPException(status_code=404, detail="Memory not found") from None
+    except Exception:
+        await db.rollback()
+        raise
     return {"unresolved": unresolved}
 
 

@@ -426,6 +426,8 @@ async def test_a_contradiction_is_reported_by_someone_who_may_change_the_memory(
     act_as("carol")
     reported = await http.post(f"/api/memory/{note.id}/contradictions", json=report)
     assert reported.status_code == 201 and reported.json() == {"unresolved": 1}
+    stored_reports = await _rows(views, ContradictionReport, ContradictionReport.memory_id == note.id)
+    assert len(stored_reports) == 1 and stored_reports[0].observed_behavior == "Used 12 Nm"
     event = (await _rows(views, AuditLog, AuditLog.event_type == "memory.contradiction_reported"))[0]
     assert (event.actor_id, event.memory_id) == ("carol", note.id)
     page = (await http.get(f"/api/memory/{note.id}/context")).json()

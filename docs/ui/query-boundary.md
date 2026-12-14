@@ -29,6 +29,11 @@ flowchart LR
 - Core services own shared persistence and transaction-sensitive operations.
   Existing MCP services use the same row, project, entity-mention, child,
   curation-visibility and deletion queries as the human adapters.
+- `memoryhub_core.services.memory_views` owns the dashboard's authorized
+  memory selections, redaction and capabilities. `memory_moderation` owns
+  quarantine and contradiction-report invariants and stages their audit rows.
+  The BFF commits or rolls back the request transaction and maps domain errors
+  to HTTP responses.
 - The BFF proves the session identity, validates HTTP input, maps denials to
   HTTP status codes, stages required audit events, controls the request
   transaction and shapes the response. It does not construct SQL or create
@@ -115,7 +120,7 @@ with other writes. They must not perform a hidden commit in that mode. A
 required audit event is staged in the same transaction as the mutation:
 
 1. the Core operation validates invariants and flushes the mutation;
-2. the transport stages the required audit event;
+2. the Core operation or transport stages the required audit event;
 3. one commit persists both writes;
 4. an audit failure or commit failure rolls back the mutation as well.
 
