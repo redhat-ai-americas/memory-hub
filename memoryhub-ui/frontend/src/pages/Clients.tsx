@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '@/api/client';
-import { PageHeader, useApp } from '@/components/Shell';
+import { PageHeader, Tabs, useApp } from '@/components/Shell';
+import { ClientPolicyPanel, TrustedIssuersPanel } from '@/components/ClientPolicy';
 import { renderWelcomeEmail } from '@/components/welcomeEmail';
 import { copyText, Empty, ErrorState, Icon, Modal, SkTable, useToast } from '@/components/ui';
 import { useApi } from '@/hooks/useApi';
@@ -8,6 +9,7 @@ import type { HashRoute } from '@/hooks/useHashRoute';
 import type { ClientResponse, PublicConfig } from '@/types';
 import { errorMessage, fmtRelative } from '@/utils/format';
 import { ConfirmModal } from './common';
+import { ClientKeysPanel } from './ClientKeysPanel';
 
 /** Use the client policy published by the BFF for the verified principal. */
 const useScopeOptions = () => {
@@ -39,6 +41,7 @@ const REVOKED_TOAST = 'Client deactivated. New OAuth tokens are refused; existin
 const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
   const toast = useToast();
   const { me, role } = useApp();
+  const [tab, setTab] = useState<'clients' | 'keys' | 'policy' | 'issuers'>('clients');
   const focusClient = route.params.get('client');
   const { data, error, loading, reload } = useApi(() => api.clients(), []);
   const [revealed, setRevealed] = useState<Revealed | null>(null);
@@ -88,12 +91,18 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
             : 'The tenant’s OAuth clients. You create service clients that read the scopes you moderate. Secrets and API keys are shown once; nobody can view them later, including you.'
         }
         actions={
-          <button type="button" className="btn bp" disabled={!data || !me?.capabilities.clients.can_create} onClick={() => setCreating(true)}>
+          <button type="button" className="btn bp" style={tab === 'clients' ? undefined : { display: 'none' }} disabled={!data || !me?.capabilities.clients.can_create} onClick={() => setCreating(true)}>
             <Icon.Plus /> {role === 'user' ? 'New OAuth client' : 'New service client'}
           </button>
         }
+        tabs={role === 'admin' ? <Tabs label="OAuth clients" value={tab} onChange={(value) => setTab(value as typeof tab)} tabs={[
+          { value: 'clients', label: 'OAuth clients' },
+          { value: 'keys', label: 'API keys' },
+          { value: 'policy', label: 'Client policy' },
+          { value: 'issuers', label: 'Trusted issuers' },
+        ]} /> : undefined}
       />
-      <div className="body">
+      <div className="body" style={tab === 'clients' ? undefined : { display: 'none' }}>
         {revealed && <RevealCard revealed={revealed} onDismiss={() => setRevealed(null)} />}
         {data && (
           <div className="filters">
@@ -151,9 +160,9 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
                 <thead>
                   <tr>
                     <th>Client</th>
-                    <th>Type</th>
+                    <th>Owner</th>
                     <th>Scopes allowed</th>
-                    <th>Updated</th>
+                    <th>Last used</th>
                     <th>Status</th>
                     <th>
                       <span className="vh">Actions</span>
@@ -165,14 +174,15 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
                     <tr key={c.client_id} className={c.client_id === focusClient ? 'is-sel' : ''}>
                       <td>
                         <b>{c.client_name}</b>
-                        <div className="mono sm muted">{c.client_id}</div>
+                        <div className="mono sm muted">{c.client_id} · {c.identity_type === 'service' ? 'service' : 'user agent'}</div>
                       </td>
-                      <td>{c.identity_type === 'service' ? 'service' : 'user agent'}</td>
+                      <td className="sm">{role === 'user' || c.owned ? 'You' : c.bound ? 'Bound to a person' : c.bound === false ? 'No person owner' : 'Not reported'}</td>
                       <td className="sm" style={{ maxWidth: 260 }}>
                         {c.default_scopes.map((x) => x.replace(/^memory:/, '')).join(' · ') || '—'}
                       </td>
                       <td className="sm" style={{ whiteSpace: 'nowrap' }}>
-                        {fmtRelative(c.updated_at)}
+                        {role === 'admin' && (c.identity_type === 'user' || c.status === null) ? 'Not visible' :
+                          c.last_used_at ? fmtRelative(c.last_used_at) : c.status ? 'Never' : 'Not reported'}
                       </td>
                       <td>
                         <span className={`lbl ${c.active ? 'grn' : 'g'}`}>{c.active ? 'Active' : 'Revoked'}</span>
@@ -226,6 +236,10 @@ const Clients: React.FC<{ route: HashRoute }> = ({ route }) => {
           </div>
         )}
       </div>
+
+      {role === 'admin' && tab === 'keys' && (error && !data ? <div className="body"><ErrorState error={error} onRetry={reload} /></div> : <ClientKeysPanel clients={rows} />)}
+      {role === 'admin' && tab === 'policy' && <ClientPolicyPanel />}
+      {role === 'admin' && tab === 'issuers' && <TrustedIssuersPanel />}
 
       {creating && (
         <CreateClientModal

@@ -24,3 +24,4 @@ export type * from './settings';
 export type * from './knowledge';
 export type * from './operations';
 export type * from './incident';
+export type * from './oauthPolicy';

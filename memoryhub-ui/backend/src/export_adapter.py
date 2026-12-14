@@ -12,11 +12,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from memoryhub_core.queries.memories import memory_rows
+from memoryhub_core.services import memory_views
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import AccessDep
 from src.database import get_db
-from src.human_adapters import _human_can_see_content, browse_memories
+from src.human_adapters import BrowseEmbeddingDep, _filters, _human_can_see_content, browse_query_embedding
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
@@ -32,7 +33,7 @@ def _csv_safe(value: object) -> object:
 
 @router.get("/api/memories/export")
 async def export_memories(
-    db: DbDep, access: AccessDep,
+    db: DbDep, access: AccessDep, embedding_service: BrowseEmbeddingDep,
     tab: Literal["current", "all", "quarantined", "deleted"] = "current",
     q: str | None = None, mode: Literal["semantic", "text", "metadata"] = "semantic",
     scope: list[str] | None = Query(None), actor: list[str] | None = Query(None),
@@ -48,26 +49,23 @@ async def export_memories(
 ):
     if mine and access.principal.role != "user":
         raise HTTPException(status_code=403, detail="Personal export forbidden")
-    first = await browse_memories(
-        db=db, access=access, tab=tab, q=q, mode=mode, scope=scope,
-        actor=actor, project=project, domain=domain,
-        min_weight=min_weight, max_weight=max_weight,
-        created_from=created_from, created_to=created_to,
-        branch_type=branch_type, flag=flag, entity=entity,
-        sort=sort, order=order, page=1, per_page=EXPORT_PAGE_SIZE,
+    filters = _filters(
+        tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+        created_from, created_to, branch_type, flag, entity,
+    )
+    query_embedding = await browse_query_embedding(filters.q, mode, embedding_service)
+    first = await memory_views.browse(
+        db, access, filters, sort=sort, order=order, page=1, per_page=EXPORT_PAGE_SIZE,
+        query_embedding=query_embedding,
     )
 
     async def selected_pages():
         yield first["items"]
         page = 2
         while (page - 1) * EXPORT_PAGE_SIZE < first["total"]:
-            browsed = await browse_memories(
-                db=db, access=access, tab=tab, q=q, mode=mode, scope=scope,
-                actor=actor, project=project, domain=domain,
-                min_weight=min_weight, max_weight=max_weight,
-                created_from=created_from, created_to=created_to,
-                branch_type=branch_type, flag=flag, entity=entity,
-                sort=sort, order=order, page=page, per_page=EXPORT_PAGE_SIZE,
+            browsed = await memory_views.browse(
+                db, access, filters, sort=sort, order=order, page=page,
+                per_page=EXPORT_PAGE_SIZE, query_embedding=query_embedding,
             )
             yield browsed["items"]
             page += 1

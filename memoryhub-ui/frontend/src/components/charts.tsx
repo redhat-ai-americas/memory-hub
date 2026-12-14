@@ -76,23 +76,23 @@ const DAY = 86400;
 const axisLabel = (iso: string, bucket: number, range?: OverviewRange) => {
   const d = new Date(iso);
   // Multi-day windows always use dates on the x-axis. The tooltip still shows
-  // the precise bucket span for shorter windows.
+  // the precise bucket span for shorter windows. Activity buckets are UTC.
   if (range === 'all' || range === '7d' || range === '30d') {
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
-  if (bucket < DAY) return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  if (bucket >= 28 * DAY) return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (bucket < DAY) return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  if (bucket >= 28 * DAY) return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 };
 
 /** Tooltip heading: the bucket's span, e.g. "Oct 20, 14:00 – 15:00". */
 const spanLabel = (iso: string, bucket: number) => {
   const a = new Date(iso);
   const b = new Date(a.getTime() + bucket * 1000);
-  const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
   if (bucket < DAY) return `${day(a)}, ${time(a)} – ${time(b)}`;
-  if (bucket === DAY) return a.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  if (bucket === DAY) return a.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   return `${day(a)} – ${day(new Date(b.getTime() - 1))}`;
 };
 
@@ -129,19 +129,16 @@ export const ActivityChart: React.FC<{
   const L = 52;
   const R = 16;
   const T = 14;
-  const B = range === '30d' ? 54 : 30;
+  const B = range === '30d' ? 40 : 30;
   const base = H - B;
   const n = data.length;
   const x = (i: number) => (n <= 1 ? L + (W - L - R) / 2 : L + (i * (W - L - R)) / (n - 1));
   const y = (v: number) => T + (base - T) * (1 - v / top);
   const ticks = [0, 1, 2, 3, 4].map((k) => step * k);
-  const labelCount = range === '7d' ? Math.min(n, 7) : range === 'all' ? Math.min(n, 8) : Math.min(n, 6);
-  const labelIdx =
-    range === '30d' && n > 1
-      ? Array.from({ length: n }, (_, k) => k)
-      : labelCount <= 1
-        ? [0]
-        : Array.from(new Set(Array.from({ length: labelCount }, (_, k) => Math.round((k * (n - 1)) / (labelCount - 1)))));
+  const labelCount = range === '30d' ? Math.min(n, 7) : range === '7d' ? Math.min(n, 7) : range === 'all' ? Math.min(n, 8) : Math.min(n, 6);
+  const labelIdx = labelCount <= 1
+    ? [0]
+    : Array.from(new Set(Array.from({ length: labelCount }, (_, k) => Math.round((k * (n - 1)) / (labelCount - 1)))));
 
   const toggle = (key: SeriesKey) => {
     if (!hidden[key] && visible.length === 1) return; // keep at least one series on
@@ -213,10 +210,8 @@ export const ActivityChart: React.FC<{
                 <text
                   key={i}
                   x={x(i)}
-                  y={range === '30d' ? H - 10 : H - 8}
-                  textAnchor={range === '30d' ? 'end' : n > 1 && i === 0 ? 'start' : n > 1 && i === n - 1 ? 'end' : 'middle'}
-                  transform={range === '30d' ? `rotate(-45 ${x(i)} ${H - 10})` : undefined}
-                  fontSize={range === '30d' ? 10 : undefined}
+                  y={H - 8}
+                  textAnchor={n > 1 && i === 0 ? 'start' : n > 1 && i === n - 1 ? 'end' : 'middle'}
                 >
                   {axisLabel(data[i].date, bucketSeconds, range)}
                 </text>
