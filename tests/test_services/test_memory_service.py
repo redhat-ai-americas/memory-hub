@@ -2162,8 +2162,8 @@ async def test_update_memory_oversized_no_s3_retires_old_chunks(async_session, e
 # -- delete_memory: two-tier storage --
 
 
-async def test_delete_memory_s3_removes_objects(async_session, embedding_service):
-    """Deleting an S3-backed memory cleans up the S3 objects."""
+async def test_soft_delete_s3_retains_objects_for_restore(async_session, embedding_service):
+    """Soft-deleting an S3-backed memory leaves its content available for restore."""
     s3 = MockS3Adapter()
     data = _make_create_data(content=_make_oversized_content())
     result, _ = await create_memory(data, async_session, embedding_service, s3_adapter=s3)
@@ -2174,8 +2174,8 @@ async def test_delete_memory_s3_removes_objects(async_session, embedding_service
 
     await _svc_delete_memory(result.id, async_session, s3_adapter=s3)
 
-    assert content_ref in s3.deleted, "S3 object should be deleted"
-    assert content_ref not in s3.store, "S3 object should be removed from store"
+    assert content_ref not in s3.deleted, "soft delete must retain the S3 object"
+    assert content_ref in s3.store, "the retained object must remain available for restore"
 
 
 async def test_delete_memory_inline_no_s3_cleanup(async_session, embedding_service):
