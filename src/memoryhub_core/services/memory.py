@@ -81,6 +81,7 @@ async def create_memory(
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
     commit: bool = True,
+    before_commit: Callable[[AsyncSession, MemoryNode], None] | None = None,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -224,6 +225,8 @@ async def create_memory(
         node.relevant_until = classify_temporal(data.content, now)
 
     session.add(node)
+    if before_commit is not None:
+        before_commit(session, node)
     if commit:
         await session.commit()
     else:

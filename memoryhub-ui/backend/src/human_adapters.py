@@ -404,10 +404,13 @@ async def create_memory(body: MemoryCreateBody, db: DbDep, access: AccessDep, em
         content=body.content, scope=body.scope, weight=body.weight, owner_id=owner,
         actor_id=username, driver_id=username, scope_id=scope_id, domains=body.domains,
     )
-    _record_human_audit(db, access, "memory.write", body.scope, owner,
-                        metadata={"scope_id": scope_id})
+    def audit_created_memory(session, node):
+        _record_human_audit(session, access, "memory.write", body.scope, owner, node.id,
+                            metadata={"scope_id": scope_id})
+
     created, curation = await core_create_memory(
         data, db, embedding, tenant_id=access.principal.tenant_id,
+        before_commit=audit_created_memory,
     )
     if created is None:
         raise HTTPException(status_code=409, detail="Curation blocked write")
@@ -448,9 +451,16 @@ async def add_branch(memory_id: uuid.UUID, body: BranchBody, db: DbDep, access: 
         driver_id=access.principal.username, weight=parent.weight,
         parent_id=parent.id, branch_type=body.branch_type,
     )
-    _record_human_audit(db, access, "memory.write", parent.scope, parent.owner_id,
-                        metadata={"parent_id": str(parent.id), "branch_type": body.branch_type})
-    created, curation = await core_create_memory(data, db, embedding, tenant_id=access.principal.tenant_id)
+    def audit_created_branch(session, node):
+        _record_human_audit(
+            session, access, "memory.write", parent.scope, parent.owner_id, node.id,
+            metadata={"parent_id": str(parent.id), "branch_type": body.branch_type},
+        )
+
+    created, curation = await core_create_memory(
+        data, db, embedding, tenant_id=access.principal.tenant_id,
+        before_commit=audit_created_branch,
+    )
     if created is None:
         raise HTTPException(status_code=409, detail="Curation blocked write")
     return {"id": str(created.id)}
