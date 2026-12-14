@@ -32,6 +32,7 @@ from src.tools._object_access import memory_object_access
 from src.tools._push_helpers import broadcast_after_write
 from src.tools.auth import get_current_user
 
+from memoryhub_core.exceptions import ProjectReadOnlyError
 from memoryhub_core.models.schemas import MemoryNodeCreate
 from memoryhub_core.services.campaign import get_campaigns_for_project
 from memoryhub_core.services.exceptions import (
@@ -486,7 +487,7 @@ async def write_memory(
                         existing = set(user.get("project_memberships", []))
                         existing.add(project_id)
                         user["project_memberships"] = sorted(existing)
-            except ProjectInviteOnlyError as exc:
+            except (ProjectInviteOnlyError, ProjectReadOnlyError) as exc:
                 raise ToolError(str(exc)) from exc
             finally:
                 await release_db_session(gen_for_project)

@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from pydantic import Field
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.app import mcp
 from src.core.authz import (
     PROJECT_ISOLATION_ENABLED,
@@ -38,6 +39,7 @@ from src.tools._guidance import run_guidance, search_guidance_response
 
 from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.schemas import MemoryNodeRead, MemoryNodeStub, MemoryScope
+from memoryhub_core.services.audit import record_served
 from memoryhub_core.services.campaign import get_campaigns_for_project
 from memoryhub_core.services.compilation import (
     CompilationEpoch,
@@ -1462,6 +1464,19 @@ async def search_memory(
                     item, child_branches, budget, budget_exhausted, _format,
                 )
                 formatted.append(entry)
+
+        # What the agent was given, for the usage read model (who used what).
+        served: list[tuple[str, str]] = []
+        for entry in formatted:
+            served.append((entry["id"], entry.get("result_type", "stub")))
+            served.extend((b["id"], b.get("result_type", "stub")) for b in entry.get("branches") or [])
+        await record_served(
+            session, actor_id=claims["sub"], driver_id=claims["sub"], tenant_id=tenant, served=served,
+            query_id=str(uuid_mod.uuid4()),
+        )
+        # Search changes nothing else; commit so the search and served events persist.
+        if isinstance(session, AsyncSession):
+            await session.commit()
 
         response = {
             "results": formatted,

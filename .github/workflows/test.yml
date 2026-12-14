@@ -98,6 +98,21 @@ jobs:
     name: Auth Service Tests
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: memoryhub
+          POSTGRES_PASSWORD: memoryhub-test
+          POSTGRES_DB: memoryhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U memoryhub -d memoryhub"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -124,6 +139,8 @@ jobs:
 
       - name: Run tests with pytest
         if: github.event_name != 'pull_request' || steps.auth-changes.outputs.auth == 'true'
+        env:
+          AUTH_TEST_POSTGRES_URL: postgresql+asyncpg://memoryhub:memoryhub-test@localhost:5432/memoryhub
         run: cd memoryhub-auth && pytest tests/ -v
 
   cli-tests:
@@ -196,6 +213,7 @@ jobs:
           filters: |
             ui:
               - 'memoryhub-ui/**'
+              - 'memoryhub-auth/**'
               - 'src/**'
               - 'alembic/**'
               - '.github/workflows/test.yml'
@@ -239,6 +257,27 @@ jobs:
           MEMORYHUB_DB_NAME: memoryhub
           MEMORYHUB_REQUIRE_PG: "1"
         run: cd memoryhub-ui/backend && pytest tests/ -v --tb=short
+
+      - name: Verify Core and auth migrations on one PostgreSQL database
+        if: github.event_name != 'pull_request' || steps.ui-changes.outputs.ui == 'true'
+        env:
+          MEMORYHUB_DB_HOST: localhost
+          MEMORYHUB_DB_PORT: "5432"
+          MEMORYHUB_DB_USER: memoryhub
+          MEMORYHUB_DB_PASSWORD: memoryhub-test
+          MEMORYHUB_DB_NAME: memoryhub
+          AUTH_DB_HOST: localhost
+          AUTH_DB_PORT: "5432"
+          AUTH_DB_USER: memoryhub
+          AUTH_DB_PASSWORD: memoryhub-test
+          AUTH_DB_NAME: memoryhub
+        run: |
+          pip install -e memoryhub-auth
+          alembic upgrade head
+          cd memoryhub-auth
+          alembic upgrade head
+          test "$(alembic heads | wc -l)" -eq 1
+          alembic current
 
       - name: Run shared Core query and service regressions
         if: github.event_name != 'pull_request' || steps.ui-changes.outputs.ui == 'true'
