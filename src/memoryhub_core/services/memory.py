@@ -796,8 +796,8 @@ async def delete_memory(
     deleted nodes, which are filtered from queries). Returns a summary
     dict with the count of deleted versions.
 
-    When ``s3_adapter`` is provided, also removes S3 objects for any
-    versions that used external storage.
+    External S3 objects are retained so a later restore can make the memory
+    available again. ``s3_adapter`` remains accepted for call compatibility.
 
     Raises MemoryNotFoundError if the node doesn't exist, or
     MemoryAlreadyDeletedError if already soft-deleted.
@@ -805,12 +805,8 @@ async def delete_memory(
     plan = await prepare_memory_delete([memory_id], session, tenant_id, expected_ids=expected_ids)
     version_ids = {n.id for n in await _walk_version_chain(plan.roots[0], session)} & plan.nodes.keys()
     child_ids = plan.nodes.keys() - version_ids
-    s3_refs = await stage_memory_delete(plan, session)
+    await stage_memory_delete(plan, session)
     await session.commit()
-
-    # Clean up S3 objects after successful DB commit
-    if s3_adapter is not None and s3_refs:
-        await s3_adapter.delete_contents(s3_refs)
 
     return {
         "deleted_id": str(memory_id),
@@ -872,16 +868,13 @@ async def prepare_memory_delete(
     return MemoryDeletePlan(tenant_id, roots, found, live)
 
 
-async def stage_memory_delete(plan: MemoryDeletePlan, session: AsyncSession) -> list[str]:
+async def stage_memory_delete(plan: MemoryDeletePlan, session: AsyncSession) -> None:
     """Stage the prepared live set without committing the caller's transaction.
 
-    External objects may be removed by the caller only after a successful
-    commit. Historical deletion timestamps are never overwritten.
+    External objects are deliberately retained for restore. Historical
+    deletion timestamps are never overwritten.
     """
-    refs = {node.content_ref for node in plan.nodes.values()
-            if node.storage_type == "s3" and node.content_ref is not None}
     await mark_deleted(session, list(plan.nodes), plan.tenant_id, datetime.now(UTC))
-    return sorted(refs)
 
 
 async def collect_delete_nodes(

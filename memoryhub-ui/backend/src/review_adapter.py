@@ -39,13 +39,14 @@ from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.models.requests import REQUEST_KINDS, ReviewRequest
 from memoryhub_core.queries import review_queue as queue_queries
 from memoryhub_core.services import review_queue
+from memoryhub_core.services.lifecycle import delete_s3_contents
 from memoryhub_core.services.requests import MAX_REASON, create_hard_delete_request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import Access, AccessDep
 from src.database import get_db
-from src.human_adapters import OptionalEmbeddingDep, delete_s3_contents
+from src.human_adapters import OptionalEmbeddingDep
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]

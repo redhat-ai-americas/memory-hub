@@ -72,10 +72,11 @@ error prefix. Adapters do not run a parallel curation pipeline.
 and persistence operations for single HTTP, bulk HTTP and Core/MCP deletion.
 Preflight locks the full closure, checks relationship integrity, and accepts
 the caller's authorization predicate. Already deleted intermediates remain
-in the traversal but are excluded from mutation, authorization of changes,
-counts and S3 cleanup. Staging does not commit; required audit rows and all
-bulk changes commit together. Core's single-delete wrapper retains external
-storage cleanup after commit when an S3 adapter is supplied.
+in the traversal but are excluded from mutation, authorization of changes
+and counts. Soft delete retains S3 objects for restore. Staging does not
+commit; required audit rows and all bulk changes commit together. Hard delete
+uses the shared lifecycle helper to remove S3 objects only after the database
+transaction commits.
 
 Project lists use one Core selection with explicit member/open/all visibility
 and common batched membership and memory aggregates. UI enriches the result

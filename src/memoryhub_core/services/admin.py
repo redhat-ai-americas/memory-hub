@@ -12,7 +12,6 @@ A future phase will persist to the PostgreSQL audit table.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -339,15 +338,11 @@ async def hard_delete_memory(
     if node is None:
         raise MemoryNotFoundError(memory_id)
 
-    # Build audit entry BEFORE delete
+    # Build audit entry from the locked memory before the row is deleted.
     if sanitized_audit:
-        content_hash = hashlib.sha256(
-            node.content.encode("utf-8")
-        ).hexdigest()
         state_before = None
         request_context = {
             "sanitized_audit": True,
-            "content_hash": f"sha256:{content_hash}",
             "reason": reason,
             "incident_reference": incident_reference,
         }
@@ -358,6 +353,17 @@ async def hard_delete_memory(
             "incident_reference": incident_reference,
         }
 
+    # One removal for every path: all versions in both directions and every
+    # descendant, locked first (services.lifecycle). This incident path may
+    # remove personal memories and keeps its own audit records.
+    from memoryhub_core.services.lifecycle import delete_s3_contents, hard_delete
+
+    removed = await hard_delete(
+        session, memory_id=memory_id, tenant_id=tenant_id, actor_id=actor_id, reason=reason,
+        allow_personal=True, audit=False,
+    )
+    if sanitized_audit:
+        request_context["content_hash"] = f"sha256:{removed['content_sha256']}"
     _audit_event(
         operation="hard_delete",
         actor_id=actor_id,
@@ -366,17 +372,8 @@ async def hard_delete_memory(
         state_before=state_before,
         request_context=request_context,
     )
-
-    # One removal for every path: all versions in both directions and every
-    # descendant, locked first (services.lifecycle). This incident path may
-    # remove personal memories and keeps its own audit records.
-    from memoryhub_core.services.lifecycle import hard_delete
-
-    removed = await hard_delete(
-        session, memory_id=memory_id, tenant_id=tenant_id, actor_id=actor_id, reason=reason,
-        allow_personal=True, audit=False,
-    )
     await session.commit()
+    await delete_s3_contents(removed["s3_refs"])
 
     return {
         "memory_id": str(memory_id),

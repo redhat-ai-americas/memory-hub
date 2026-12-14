@@ -15,6 +15,7 @@ members, bob project admin; ``admin`` moderates atlas-p).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from pathlib import Path
 
@@ -23,16 +24,15 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from memoryhub_core.authorization.human import Access, Principal
 from memoryhub_core.exceptions import (
-    LifecycleConflictError,
     MemoryAccessDeniedError,
     MemoryNotFoundError,
     RequestNotFoundError,
     RequestNotOpenError,
-    RequestValidationError,
 )
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
+from memoryhub_core.models.reconciliation import ReconciliationDecision
 from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.queries import review_queue as queue_queries
 from memoryhub_core.services import lifecycle, review_queue
@@ -121,6 +121,43 @@ async def test_restore_brings_back_exactly_what_one_delete_removed(req):
     assert decided_event.event_metadata["restored_from"] == "deleted"
     act_as("alice")
     assert (await http.get(f"/api/memory/{second.id}/context")).status_code == 200
+
+
+async def test_restore_does_not_make_a_branch_from_an_older_root_current(req):
+    first = await req["seed"]("Root version one")
+    old_branch = await req["seed"]("Evidence attached to version one", parent=first.id, branch="evidence")
+    second = await req["new_version"](first.id, "Root version two")
+    current_branch = (await _rows(req, MemoryNode, MemoryNode.parent_id == second.id))[0]
+    async with req["sessions"]() as db:
+        await delete_memory(second.id, db, tenant_id=TENANT)
+
+    request_id = await _restore_request(req, second.id)
+    http, act_as = req["http"], req["act_as"]
+    act_as("admin", "admin")
+    response = await http.post(f"/api/review/{request_id}/decision", json={
+        "decision": "approve", "comment": "Restore the latest version",
+    })
+    assert response.status_code == 200, response.text
+    rows = {row.id: row for row in await _rows(req, MemoryNode, MemoryNode.id.in_([first.id, second.id,
+                                                                                   old_branch.id,
+                                                                                   current_branch.id]))}
+    assert rows[second.id].is_current
+    assert rows[current_branch.id].is_current
+    assert not rows[first.id].is_current
+    assert not rows[old_branch.id].is_current
+
+
+async def test_restore_of_a_branch_selects_its_latest_version(req):
+    parent = await req["seed"]("Root memory")
+    first = await req["seed"]("Evidence version one", parent=parent.id, branch="evidence")
+    second = await req["new_version"](first.id, "Evidence version two")
+    async with req["sessions"]() as db:
+        await delete_memory(second.id, db, tenant_id=TENANT)
+
+    request_id = await _restore_request(req, second.id)
+    await _decide(req, ADMIN, request_id)
+    nodes = {node.id: node for node in await _rows(req, MemoryNode, MemoryNode.id.in_([first.id, second.id]))}
+    assert not nodes[first.id].is_current and nodes[second.id].is_current
 
 
 async def test_hard_delete_removes_the_whole_memory_and_keeps_the_request_history(req):
@@ -247,22 +284,74 @@ async def test_tenant_and_moderation_checks(req):
     assert (await _node(req, note.id)).deleted_at is not None
 
 
-async def test_a_memory_that_cannot_be_restored_turns_into_a_rejectable_request(req):
+async def test_soft_delete_keeps_s3_content_available_for_restore(req):
     note = await req["seed"]("Stored outside the database")
+    ref = f"{TENANT}/{note.id}/{note.id}"
+
+    class Storage:
+        def __init__(self):
+            self.deleted = []
+
+        async def delete_contents(self, refs):
+            self.deleted.extend(refs)
+
+    storage = Storage()
     async with req["sessions"]() as db:
-        await delete_memory(note.id, db, tenant_id=TENANT)
-        await db.execute(update(MemoryNode).where(MemoryNode.id == note.id)
-                         .values(storage_type="s3", content_ref="s3://bucket/gone"))
+        await db.execute(update(MemoryNode).where(MemoryNode.id == note.id).values(
+            storage_type="s3", content_ref=ref,
+        ))
         await db.commit()
     async with req["sessions"]() as db:
-        with pytest.raises(LifecycleConflictError):
-            await lifecycle.restore_deleted(db, memory_id=note.id, tenant_id=TENANT, actor_id="admin", access=ADMIN)
-        await db.rollback()
+        await delete_memory(note.id, db, storage, tenant_id=TENANT)
+    assert storage.deleted == []
+
     request_id = await _restore_request(req, note.id)
-    with pytest.raises(RequestValidationError):
-        await _decide(req, ADMIN, request_id)
-    await _decide(req, ADMIN, request_id, approve=False)
-    assert [r.outcome for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["rejected"]
+    await _decide(req, ADMIN, request_id)
+    restored = await _node(req, note.id)
+    assert restored.deleted_at is None and restored.content_ref == ref and restored.storage_type == "s3"
+
+
+async def test_operator_hard_delete_uses_shared_s3_cleanup_and_hashes_full_content(req, monkeypatch, caplog):
+    note = await req["seed"]("Truncated display prefix")
+    ref = f"{TENANT}/{note.id}/{note.id}"
+    full_content = "Full object content that is longer than the database prefix"
+
+    class Storage:
+        def __init__(self):
+            self.deleted = []
+
+        async def get_content(self, content_ref):
+            assert content_ref == ref
+            return full_content
+
+        async def delete_contents(self, content_refs):
+            assert await _node(req, note.id) is None  # S3 cleanup follows the DB commit.
+            self.deleted.extend(content_refs)
+
+    storage = Storage()
+    monkeypatch.setattr(lifecycle, "get_s3_storage_adapter", lambda: storage)
+    async with req["sessions"]() as db:
+        await db.execute(update(MemoryNode).where(MemoryNode.id == note.id).values(
+            content="Truncated display prefix", storage_type="s3", content_ref=ref,
+        ))
+        db.add(ReconciliationDecision(
+            extraction_run_id="run-hard-delete", candidate_content="sensitive candidate text",
+            candidate_stub="sensitive candidate", action="create", memory_id=note.id,
+            nearest_match_id=note.id, owner_id="alice", tenant_id=TENANT, scope="project", scope_id="atlas-p",
+        ))
+        await db.commit()
+
+    caplog.set_level("INFO", logger="memoryhub.audit")
+    async with req["sessions"]() as db:
+        await hard_delete_memory(db, memory_id=note.id, tenant_id=TENANT, actor_id="ops", reason="Data spill",
+                                 sanitized_audit=True)
+    assert storage.deleted == [ref]
+    assert not await _rows(req, ReconciliationDecision, ReconciliationDecision.extraction_run_id ==
+                           "run-hard-delete")
+    expected = hashlib.sha256(full_content.encode()).hexdigest()
+    audit_records = [record.message for record in caplog.records if record.name == "memoryhub.audit"]
+    assert any(expected in message for message in audit_records)
+    assert all(full_content not in message for message in audit_records)
 
 
 async def test_the_operator_hard_delete_no_longer_leaves_newer_versions_behind(req):
