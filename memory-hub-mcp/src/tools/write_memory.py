@@ -373,6 +373,10 @@ async def write_memory(
     """Create a new memory node or branch in the memory tree.
 
     Records preferences, facts, project context, rationale, and other knowledge.
+    Before creating a root memory, search for a current memory about the same
+    fact or plan. If it exists and the information is changing, call
+    update_memory on that current memory instead; this preserves the logical
+    memory's version history rather than creating a duplicate root.
     For user-scope memories, the write happens immediately. For higher scopes
     (organizational, enterprise), the write is queued for curator review.
 

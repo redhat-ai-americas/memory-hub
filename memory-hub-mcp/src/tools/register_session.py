@@ -58,6 +58,9 @@ _QUICK_START = [
     "Pass project_id='<name>' to search/write operations to scope memories "
     "to a project.",
     "Writing to a project you haven't joined? Auto-enrollment handles it.",
+    "Before creating a memory, search for an existing memory about the same fact or plan. "
+    "When a fact is corrected or changes, call memory(action='update', memory_id=...) "
+    "to create a new version of that memory; use write only for a distinct new fact.",
 ]
 
 

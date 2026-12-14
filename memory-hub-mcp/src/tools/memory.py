@@ -143,9 +143,11 @@ async def memory(
     content: Annotated[
         str | None,
         Field(description=(
-            "Memory text. Required for: write. Optional for: update. Follow "
-            "prompts/extraction-guidelines.md (version 1.0): write durable "
-            "useful content only and never include secrets."
+            "Memory text. Required for: write. Optional for: update. Before creating a "
+            "memory, search for an existing one about the same fact; use update with its "
+            "memory_id when correcting or changing that fact. Follow "
+            "prompts/extraction-guidelines.md (version 1.0): write durable useful "
+            "content only and never include secrets."
         )),
     ] = None,
     scope: Annotated[
