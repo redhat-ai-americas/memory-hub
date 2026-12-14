@@ -30,6 +30,16 @@ def _edge(rel: MemoryRelationship) -> dict:
             "target": str(rel.target_id), "type": rel.relationship_type}
 
 
+def _graph_brief(access: Access, node: MemoryNode) -> dict:
+    """Brief graph node with safe topic tags for the graph category legend."""
+    visible = access.can_see_content(node)
+    return {
+        **memory_brief(access, node),
+        "content_type": node.content_type,
+        "domains": (node.domains or []) if visible else [],
+    }
+
+
 async def _edges(db: AsyncSession, tenant: str, nodes: dict[uuid.UUID, MemoryNode],
                  types: list[str] | None = None) -> list[dict]:
     """Only expose edges after both endpoints have passed node authorization."""
@@ -76,7 +86,7 @@ async def graph_all(
     total, nodes = await graph_queries.graph_page(db, access, query, max_nodes=max_nodes, prefer=prefer)
     edges = await _edges(db, tenant, nodes, types)
     degree = _degree(edges)
-    result_nodes = [{**memory_brief(access, node), "depth": 0, "degree": degree[str(node.id)]}
+    result_nodes = [{**_graph_brief(access, node), "depth": 0, "degree": degree[str(node.id)]}
                     for node in nodes.values()]
     return {"nodes": result_nodes, "edges": edges, "total": total,
             "truncated": total > len(nodes), "left_out": max(total - len(nodes), 0),
@@ -117,14 +127,14 @@ async def graph_neighbourhood(
     related.update({uuid.UUID(edge["source"]): edge["type"] for edge in edges
                     if edge["target"] == str(center.id)})
     return {
-        "focus": {**memory_brief(access, center),
+        "focus": {**_graph_brief(access, center),
                   "content": center.content if _human_can_see_content(access, center) else "",
                   "degree": degree[str(center.id)], "hidden_degree": 0},
-        "nodes": [{**memory_brief(access, node), "depth": depths[node.id]} for node in nodes.values()],
+        "nodes": [{**_graph_brief(access, node), "depth": depths[node.id]} for node in nodes.values()],
         "edges": edges, "hidden_count": 0, "cut_count": cut_count,
         "max_nodes": max_nodes,
-        "provenance": [memory_brief(access, nodes[uid]) for uid, kind in related.items()
+        "provenance": [_graph_brief(access, nodes[uid]) for uid, kind in related.items()
                        if kind in {"derived_from", "supersedes"} and uid in nodes],
-        "conflicts": [memory_brief(access, nodes[uid]) for uid, kind in related.items()
+        "conflicts": [_graph_brief(access, nodes[uid]) for uid, kind in related.items()
                       if kind == "conflicts_with" and uid in nodes],
     }

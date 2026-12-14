@@ -1,6 +1,8 @@
 """Authorized graph selection and traversal over the shared memory filters."""
 
-from sqlalchemy import func, select, union_all
+from dataclasses import replace
+
+from sqlalchemy import and_, func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -11,9 +13,27 @@ from memoryhub_core.queries.filters import MemoryFilters, QueryValidationError, 
 from memoryhub_core.queries.memories import relationships_touching
 
 
+def _graph_conditions(access: Access, query: MemoryFilters) -> list:
+    """Keep a selected project graph connected to the viewer's own memories.
+
+    Project members can read project memories and their own personal memories.
+    Including both authorized sets lets the graph show cross-scope edges while
+    the shared access predicates continue to hide every other person's private
+    nodes.
+    """
+    if access.principal.role != "user" or not query.project:
+        return memory_conditions(access, query)
+
+    project_conditions = memory_conditions(access, replace(query, scope=["project"]))
+    personal_conditions = memory_conditions(
+        access, replace(query, scope=["user"], project=None)
+    )
+    return [or_(and_(*project_conditions), and_(*personal_conditions))]
+
+
 async def graph_page(db: AsyncSession, access: Access, query: MemoryFilters, *, max_nodes=300, prefer="connected"):
     tenant = access.principal.tenant_id
-    where = memory_conditions(access, query)
+    where = _graph_conditions(access, query)
     total = (await db.execute(select(func.count()).select_from(MemoryNode).where(*where))).scalar_one()
     stmt = select(MemoryNode).where(*where)
     if prefer == "connected":
@@ -53,7 +73,7 @@ async def neighbourhood(
     if not 1 <= depth <= 3 or not 1 <= max_nodes <= 1500:
         raise QueryValidationError("Invalid graph traversal limit")
     tenant = access.principal.tenant_id
-    where = memory_conditions(access, query)
+    where = _graph_conditions(access, query)
     center = (await db.execute(select(MemoryNode).where(*where, MemoryNode.id == focus))).scalar_one_or_none()
     if center is None or center.tenant_id != tenant or not access.can_read(center):
         raise MemoryNotFoundError(focus)
