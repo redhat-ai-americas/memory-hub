@@ -520,7 +520,7 @@ READ_CLIENT_SCOPES = frozenset({
     "memory:read:campaign", "memory:read:role", "memory:read:organizational",
     "memory:read:enterprise",
 })
-ASSIGNABLE_CLIENT_SCOPES = READ_CLIENT_SCOPES | {"memory:write:user"}
+ASSIGNABLE_CLIENT_SCOPES = READ_CLIENT_SCOPES | {"memory:write:user", "memory:write:project"}
 
 
 def _client_capabilities(access: AccessDep) -> dict:
@@ -542,8 +542,9 @@ def _client_capabilities(access: AccessDep) -> dict:
 
 
 def _client_scopes_allowed(access: AccessDep, scopes: list[str], identity_type: str) -> None:
-    # Human role alone cannot grant project/organizational/service-wide writes:
-    # the current client model has no per-client project or object grant.
+    # Personal agents may receive project write. The MCP enforces the owner's
+    # live project membership and project role for each write; broader write
+    # scopes remain unavailable through this endpoint.
     if not scopes or len(scopes) != len(set(scopes)) or set(scopes) - ASSIGNABLE_CLIENT_SCOPES:
         raise HTTPException(status_code=403, detail="Client scope forbidden")
     if identity_type == "service" and "memory:write:user" in scopes:
@@ -643,7 +644,8 @@ async def update_client(
         raise HTTPException(status_code=403, detail="Foreign agent scope expansion is forbidden")
     if body.default_scopes is not None:
         _client_scopes_allowed(access, body.default_scopes, client["identity_type"])
-        if access.principal.role == "user" and set(body.default_scopes) - set(client["default_scopes"]):
+        added_scopes = set(body.default_scopes) - set(client["default_scopes"])
+        if access.principal.role == "user" and added_scopes - {"memory:write:project"}:
             raise HTTPException(status_code=403, detail="Users cannot expand client scopes")
     if access.principal.role == "user" and body.active is True:
         raise HTTPException(status_code=403, detail="Users cannot reactivate clients")
