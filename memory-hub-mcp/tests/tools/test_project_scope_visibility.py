@@ -139,6 +139,11 @@ class TestAutoEnrollmentClaimsUpdate:
                     return_value=({"all_doctors"}, True),
                 ),
                 patch(
+                    "src.tools._object_access.project_queries.project_write_state",
+                    new_callable=AsyncMock,
+                    return_value=(False, "owner"),
+                ),
+                patch(
                     "src.tools.write_memory.PROJECT_ISOLATION_ENABLED",
                     True,
                 ),
@@ -238,6 +243,11 @@ class TestAutoEnrollmentClaimsUpdate:
                     "src.tools.write_memory.ensure_project_membership",
                     new_callable=AsyncMock,
                     return_value=({"all_doctors"}, False),
+                ),
+                patch(
+                    "src.tools._object_access.project_queries.project_write_state",
+                    new_callable=AsyncMock,
+                    return_value=(False, "owner"),
                 ),
                 patch(
                     "src.tools.write_memory.PROJECT_ISOLATION_ENABLED",
