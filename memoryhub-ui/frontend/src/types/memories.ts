@@ -130,6 +130,8 @@ export interface NodeBrief {
   id: string;
   stub: string;
   scope: Scope;
+  content_type?: string;
+  domains?: string[];
   scope_id: string | null;
   owner_id: string | null;
   weight: number;
