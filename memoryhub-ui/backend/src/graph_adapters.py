@@ -13,12 +13,12 @@ from memoryhub_core.queries import graph as graph_queries
 from memoryhub_core.queries.filters import MemoryFilters
 from memoryhub_core.queries.memories import relationships_between
 from memoryhub_core.services.exceptions import MemoryNotFoundError
+from memoryhub_core.services.memory_views import memory_brief
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.authorization import AccessDep
 from src.database import get_db
 from src.human_adapters import _human_can_see_content
-from src.memory_context import _brief
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
@@ -76,7 +76,7 @@ async def graph_all(
     total, nodes = await graph_queries.graph_page(db, access, query, max_nodes=max_nodes, prefer=prefer)
     edges = await _edges(db, tenant, nodes, types)
     degree = _degree(edges)
-    result_nodes = [{**_brief(node, access), "depth": 0, "degree": degree[str(node.id)]}
+    result_nodes = [{**memory_brief(access, node), "depth": 0, "degree": degree[str(node.id)]}
                     for node in nodes.values()]
     return {"nodes": result_nodes, "edges": edges, "total": total,
             "truncated": total > len(nodes), "left_out": max(total - len(nodes), 0),
@@ -117,14 +117,14 @@ async def graph_neighbourhood(
     related.update({uuid.UUID(edge["source"]): edge["type"] for edge in edges
                     if edge["target"] == str(center.id)})
     return {
-        "focus": {**_brief(center, access),
+        "focus": {**memory_brief(access, center),
                   "content": center.content if _human_can_see_content(access, center) else "",
                   "degree": degree[str(center.id)], "hidden_degree": 0},
-        "nodes": [{**_brief(node, access), "depth": depths[node.id]} for node in nodes.values()],
+        "nodes": [{**memory_brief(access, node), "depth": depths[node.id]} for node in nodes.values()],
         "edges": edges, "hidden_count": 0, "cut_count": cut_count,
         "max_nodes": max_nodes,
-        "provenance": [_brief(nodes[uid], access) for uid, kind in related.items()
+        "provenance": [memory_brief(access, nodes[uid]) for uid, kind in related.items()
                        if kind in {"derived_from", "supersedes"} and uid in nodes],
-        "conflicts": [_brief(nodes[uid], access) for uid, kind in related.items()
+        "conflicts": [memory_brief(access, nodes[uid]) for uid, kind in related.items()
                       if kind == "conflicts_with" and uid in nodes],
     }
