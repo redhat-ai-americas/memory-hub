@@ -525,7 +525,9 @@ const EditClientModal: React.FC<{ row: ClientResponse; onClose: () => void; onSa
       <div className="f">
         <label>Default scopes</label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {(role === 'user' ? row.default_scopes : [...new Set([...options, ...row.default_scopes])]).map((s) => (
+          {(role === 'user'
+            ? [...new Set([...row.default_scopes, ...(options.includes('memory:write:project') ? ['memory:write:project'] : [])])]
+            : [...new Set([...options, ...row.default_scopes])]).map((s) => (
             <label key={s} className="tg" style={{ background: scopes.includes(s) ? '#e7f1fa' : '#fff' }}>
               <input type="checkbox" disabled={managedScopes} checked={scopes.includes(s)} onChange={() => setScopes(scopes.includes(s) ? scopes.filter((x) => x !== s) : [...scopes, s])} />
               <span className="mono" style={{ fontSize: 12 }}>
@@ -536,7 +538,7 @@ const EditClientModal: React.FC<{ row: ClientResponse; onClose: () => void; onSa
         </div>
       </div>
       {managedScopes && <p className="hint">Some of these scopes are outside what you may assign. You can change the display name.</p>}
-      {role === 'user' && <p className="hint">You can remove scopes from your agent, never add them.</p>}
+      {role === 'user' && <p className="hint">You may grant project-write to your agent. It follows your project access: open projects allow enrollment, invite-only projects require membership, and viewer access cannot write.</p>}
       {err && <div className="alert err-a">{err}</div>}
     </Modal>
   );
