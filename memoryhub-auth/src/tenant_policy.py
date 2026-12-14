@@ -19,7 +19,7 @@ READ_SCOPES = {"memory:read", "memory:read:user", "memory:read:project",
 
 
 def validate_client_scopes(scopes: list[str], identity_type: str) -> None:
-    allowed = (READ_SCOPES | {"memory:write:user"}) if identity_type == "user" else (
+    allowed = (READ_SCOPES | {"memory:write:user", "memory:write:project"}) if identity_type == "user" else (
         READ_SCOPES - {"memory:read", "memory:read:user"}
     )
     if not scopes or len(scopes) != len(set(scopes)) or set(scopes) - allowed:
