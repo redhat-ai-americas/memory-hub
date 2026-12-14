@@ -117,14 +117,15 @@ export const ApiKeys: React.FC<{ identity: IdentityView; onChanged?: () => void 
           onConfirm={async () => {
             await identitiesApi.revokeApiKey(identity.client_id, revoking.id);
             setRevoking(null);
-            toast(`Key “${revoking.label}” revoked.`);
+            toast(`Key “${revoking.label}” revoked and removed.`);
             reload();
             onChanged?.();
           }}
         >
           <p style={{ margin: 0 }}>
-            <b>{revoking.label}</b> (<span className="mono">{revoking.prefix}…</span>) stops working for <b>{identity.client_id}</b>. Its other keys and
-            OAuth credentials keep working. Cached API-key validation may accept it for up to five minutes.
+            <b>{revoking.label}</b> (<span className="mono">{revoking.prefix}…</span>) stops working for <b>{identity.client_id}</b> and is removed from
+            the key list. Its stored hash is deleted; the security audit event remains. Other keys and OAuth credentials keep working. Cached API-key
+            validation may accept it for up to five minutes.
           </p>
         </ConfirmModal>
       )}
