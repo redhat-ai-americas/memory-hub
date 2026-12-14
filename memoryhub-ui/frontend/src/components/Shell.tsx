@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, AUTHORIZATION_CHANGED_EVENT } from '@/api/client';
+import { api, AUTHORIZATION_CHANGED_EVENT, AUTH_REDIRECT_ATTEMPT_KEY } from '@/api/client';
 import { preferencesApi } from '@/api/preferences';
 import type { Me, NotificationsResponse, Role } from '@/types';
 import { buildHash, navigate } from '@/hooks/useHashRoute';
@@ -54,6 +54,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (cancelled) return;
       setMe(viewer);
       setAccessError(false);
+      try { window.sessionStorage.removeItem(AUTH_REDIRECT_ATTEMPT_KEY); } catch { /* storage unavailable */ }
     }).catch(() => {
       if (cancelled) return;
       setMe(null);

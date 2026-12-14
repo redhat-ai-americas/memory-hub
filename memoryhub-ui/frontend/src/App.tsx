@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, AUTH_REQUIRED_EVENT } from '@/api/client';
+import { api, AUTH_REDIRECT_ATTEMPT_KEY, AUTH_REQUIRED_EVENT } from '@/api/client';
 import { AppProvider, Shell, useApp } from '@/components/Shell';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Empty } from '@/components/ui';
@@ -17,6 +17,20 @@ const LEGACY: Record<string, { path: string; params?: Record<string, string> }> 
   '/rules': { path: '/curation' },
   '/users': { path: '/identities' },
   '/graph': { path: '/memories', params: { view: 'graph' } },
+};
+
+const beginSignIn = () => {
+  try {
+    if (window.sessionStorage.getItem(AUTH_REDIRECT_ATTEMPT_KEY) === '1') return false;
+    window.sessionStorage.setItem(AUTH_REDIRECT_ATTEMPT_KEY, '1');
+  } catch {
+    // Continue with the OpenShift redirect when storage is unavailable.
+  }
+  // Clear a stale oauth-proxy cookie before asking OpenShift to authenticate
+  // again. A valid proxy cookie can still carry an access token the BFF no
+  // longer accepts, in which case reloading `/` just repeats the same 401.
+  window.location.replace('/oauth/sign_out?rd=%2F');
+  return true;
 };
 
 /** A screen that exists, but not for this role (or not with Labs off). */
@@ -91,9 +105,9 @@ const Routed: React.FC = () => {
   useEffect(() => {
     api
       .authStatus()
-      .then((s) => setAuthRequired(!s.authenticated))
+      .then((s) => { if (!s.authenticated) setAuthRequired(!beginSignIn()); })
       .catch(() => undefined);
-    const onAuth = () => setAuthRequired(true);
+    const onAuth = () => setAuthRequired(!beginSignIn());
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuth);
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuth);
   }, []);
@@ -113,7 +127,10 @@ const Routed: React.FC = () => {
           <Empty
             title="Your session has ended"
             action={
-              <button type="button" className="btn bp" onClick={() => window.location.replace('/')}>
+              <button type="button" className="btn bp" onClick={() => {
+                try { window.sessionStorage.removeItem(AUTH_REDIRECT_ATTEMPT_KEY); } catch { /* storage unavailable */ }
+                window.location.replace('/oauth/sign_out?rd=%2F');
+              }}>
                 Sign in again
               </button>
             }
