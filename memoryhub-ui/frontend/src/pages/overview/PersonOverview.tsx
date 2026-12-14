@@ -8,7 +8,7 @@ import { ErrorState, Icon, ScopeLabel, SkLines, Standby, useToast } from '@/comp
 import { useApi } from '@/hooks/useApi';
 import { buildHash } from '@/hooks/useHashRoute';
 import type { OverviewRange } from '@/types';
-import { errorMessage, fmtInt, fmtRelative, scopeMeta } from '@/utils/format';
+import { errorMessage, fmtInt, fmtRelative, scopeMeta, truncate } from '@/utils/format';
 import { memoryHref, WriteMemoryModal } from '../common';
 
 const Tile: React.FC<{ label: string; value: string; detail: string; href: string }> = ({ label, value, detail, href }) => (
@@ -107,7 +107,9 @@ const PersonOverview: React.FC = () => {
                 <tbody>{data.recent.map((event) => <tr key={event.id}>
                   <td className="muted">{fmtRelative(event.timestamp)}</td><td>{event.actor_id}</td>
                   <td>{event.event_type.replace(/^memory\./, '')}</td>
-                  <td>{event.memory_id ? <a href={memoryHref(event.memory_id)}>{event.memory_id.slice(0, 8)}…</a> : '—'}</td>
+                  <td>{event.memory_id ? <a href={memoryHref(event.memory_id)} title={event.memory_stub ?? undefined}>
+                    {event.memory_stub ? truncate(event.memory_stub, 56) : `${event.memory_id.slice(0, 8)}…`}
+                  </a> : '—'}</td>
                   <td><ScopeLabel scope={event.scope} /></td><td>{event.decision}</td>
                 </tr>)}</tbody>
               </table></div> : <Standby>No recent activity.</Standby>}

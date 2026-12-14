@@ -23,7 +23,7 @@ export interface OverviewSnapshot {
   my_agents: number | null;
   policy_blocks_7d: number | null;
   actor_activity: { actor: string; kind: 'self' | 'service'; writes: number; searches: number }[];
-  recent: { id: number; timestamp: string; event_type: string; actor_id: string; scope: string; memory_id: string | null; decision: 'allowed' | 'denied' }[];
+  recent: { id: number; timestamp: string; event_type: string; actor_id: string; scope: string; memory_id: string | null; memory_stub?: string | null; decision: 'allowed' | 'denied' }[];
 }
 
 export interface SearchComponentHealth {
