@@ -183,8 +183,7 @@ async def create_memory(
     # Mark extraction pending before commit so the status is visible immediately
     node_metadata = data.metadata
     if (
-        commit
-        and app_settings.entity_extraction_enabled
+        app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         node_metadata = dict(node_metadata or {})
@@ -275,9 +274,11 @@ async def create_memory(
                 exc_info=True,
             )
 
-    # Trigger async entity extraction after the write is committed (#170 Phase 2)
+    # A caller-owned transaction cannot safely schedule extraction until its
+    # outer transaction commits. The review queue schedules it post-commit.
     if (
-        app_settings.entity_extraction_enabled
+        commit
+        and app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         from memoryhub_core.services.extraction_runner import trigger_extraction

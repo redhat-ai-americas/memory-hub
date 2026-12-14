@@ -84,13 +84,17 @@ def _memory(access: Access, node: MemoryNode | None) -> dict | None:
     }
 
 
-def _item(access: Access, request: ReviewRequest, node: MemoryNode | None) -> dict:
+def _item(access: Access, request: ReviewRequest, node: MemoryNode | None = None, *, opened=False) -> dict:
     personal = request.memory_scope == "user" and access.principal.role == "admin"
-    memory = None if personal else _memory(access, node)
+    memory = None if personal or not opened else _memory(access, node)
     if request.kind == "project_access":
         title = f"Join project {request.project_id}"
     elif personal:
         title = "Personal memory promotion request"
+    elif not opened and request.kind in ("promotion", "shared_knowledge"):
+        title = f"Publish memory to {request.target_scope}"
+    elif not opened:
+        title = f"{request.kind.replace('_', ' ').capitalize()} request"
     else:
         title = (memory or {}).get("stub") or "Memory not available"
     return {
@@ -142,14 +146,13 @@ async def review_queue_list(
         total, rows = await queue_queries.queue(db, access, kinds=request_kinds or None, state=state,
                                                 assigned=assigned, project=project, page=page, per_page=per_page,
                                                 memory_status=memory_status)
-    nodes = await queue_queries.request_memories(db, access, rows)
     open_reports = await queue_queries.open_contradictions(db, access)
     contradictions = []
     if (not kind or "contradiction" in kind) and state == "open" and assigned is None and memory_status is None:
         contradictions = [r for r in open_reports if not project or r.__dict__["memory"].scope_id == project]
     counts = {**await queue_queries.open_counts(db, access), "contradiction": len(open_reports)}
     return {
-        "items": [_item(access, r, nodes.get(r.memory_id)) for r in rows],
+        "items": [_item(access, r) for r in rows],
         "contradictions": [_contradiction(r) for r in contradictions],
         "total": total, "page": page, "per_page": per_page, "counts": counts,
         "assigned_to_me": await queue_queries.assigned_to_me_count(db, access),
@@ -169,7 +172,10 @@ async def review_item(request_id: uuid.UUID, db: DbDep, access: AccessDep):
     except Exception:
         await db.rollback()
         raise
-    return {**_item(access, request, node), "history": [_history(e) for e in events]}
+    return {
+        **_item(access, request, node, opened=request.state == "open"),
+        "history": [_history(e) for e in events],
+    }
 
 
 @router.post("/api/review/{request_id}/assign")
@@ -187,8 +193,7 @@ async def review_assign(request_id: uuid.UUID, body: AssignBody, db: DbDep, acce
         await db.rollback()
         raise
     await db.refresh(request)
-    nodes = await queue_queries.request_memories(db, access, [request])
-    return _item(access, request, nodes.get(request.memory_id))
+    return _item(access, request)
 
 
 @router.post("/api/review/{request_id}/decision")
@@ -210,6 +215,7 @@ async def review_decision(request_id: uuid.UUID, body: DecisionBody, db: DbDep, 
     except Exception:
         await db.rollback()
         raise
+    await review_queue.run_post_commit_work(db)
     await db.refresh(request)
     return {"id": str(request.id), "state": request.state, "outcome": request.outcome}
 

@@ -86,6 +86,7 @@ async def _decide(env, access, request_id, *, approve=True, reason="Reviewed", l
         request = await review_queue.decide(db, access, request_id, approve=approve, reason=reason,
                                             embedding_service=MockEmbeddingService(), lifecycle=lifecycle)
         await db.commit()
+        await review_queue.run_post_commit_work(db)
         return request
 
 
@@ -153,6 +154,89 @@ async def test_admin_decides_owner_requested_promotion_without_reading_personal_
     # The requester sees the reviewer's read and decision in their activity (C1 reads owner_id).
     assert {(e.actor_id, e.owner_id) for e in await _rows(
         req, AuditLog, AuditLog.event_type.in_(["request.read", "request.decided"]))} == {("admin", "alice")}
+
+
+async def test_review_list_is_metadata_only_until_open_and_content_closes_after_decision(req):
+    note = await req["seed"]("Sensitive deployment detail")
+    request_id = await _submit(req, ALICE, kind="promotion", memory_id=note.id,
+                               target_scope="organizational")
+    http, act_as = req["http"], req["act_as"]
+    act_as("publisher", "admin")
+
+    listed = (await http.get("/api/review")).json()["items"][0]
+    assert listed["memory"] is None
+    assert listed["title"] == "Publish memory to organizational"
+    assert "Sensitive deployment detail" not in str(listed)
+
+    opened = (await http.get(f"/api/review/{request_id}")).json()
+    assert opened["memory"]["content"] == "Sensitive deployment detail"
+    assert len(await _rows(req, AuditLog, AuditLog.event_type == "request.read")) == 1
+
+    await _decide(req, PUBLISHER, request_id)
+    after_decision = (await http.get(f"/api/review/{request_id}")).json()
+    assert after_decision["memory"] is None
+    assert "Sensitive deployment detail" not in str(after_decision)
+
+
+async def test_project_publication_rechecks_the_reviewers_live_manager_role(req):
+    personal = await req["seed"]("Promote only while the reviewer is a live manager", scope="user",
+                                 owner="alice", actor="alice")
+    request_id = await _submit(req, ALICE, kind="promotion", memory_id=personal.id,
+                               target_scope="project", project="atlas-p")
+    async with req["sessions"]() as db:
+        await db.execute(delete(ProjectMembership).where(
+            ProjectMembership.project_id == "atlas-p", ProjectMembership.user_id == "admin",
+        ))
+        await db.commit()
+
+    with pytest.raises(RequestValidationError, match="no longer publish"):
+        await _decide(req, ADMIN, request_id)
+    assert [r.state for r in await _rows(req, ReviewRequest, ReviewRequest.id == request_id)] == ["open"]
+    assert not await _rows(req, MemoryNode, MemoryNode.content == personal.content,
+                           MemoryNode.scope == "project", MemoryNode.scope_id == "atlas-p")
+
+
+async def test_promotion_extraction_runs_only_after_the_review_transaction_commits(req, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from memoryhub_core.services import memory as memory_service
+
+    settings = SimpleNamespace(
+        entity_extraction_enabled=True,
+        s3_threshold_bytes=102400,
+        s3_prefix_chars=1000,
+    )
+    monkeypatch.setattr(memory_service, "AppSettings", lambda: settings)
+    monkeypatch.setattr(review_queue, "AppSettings", lambda: settings)
+    promoted_ids = []
+
+    async def observe_committed_memory(**kwargs):
+        promoted = await req["fetch"](kwargs["memory_id"])
+        assert promoted.content == kwargs["content"]
+        promoted_ids.append(kwargs["memory_id"])
+
+    trigger = AsyncMock(side_effect=observe_committed_memory)
+    monkeypatch.setattr(review_queue, "trigger_extraction", trigger)
+    monkeypatch.setattr("memoryhub_core.services.extraction_runner.trigger_extraction", trigger)
+
+    personal = await req["seed"]("Publish and then extract", scope="user", owner="alice", actor="alice")
+    request_id = await _submit(req, ALICE, kind="promotion", memory_id=personal.id,
+                               target_scope="organizational")
+    async with req["sessions"]() as db:
+        await review_queue.decide(
+            db, PUBLISHER, request_id, approve=True, reason="Reviewed",
+            embedding_service=MockEmbeddingService(),
+        )
+        trigger.assert_not_awaited()
+        await db.commit()
+        trigger.assert_not_awaited()
+        await review_queue.run_post_commit_work(db)
+
+    trigger.assert_awaited_once()
+    assert len(promoted_ids) == 1
+    event = (await _rows(req, AuditLog, AuditLog.event_type == "request.decided"))[0]
+    assert str(promoted_ids[0]) == event.event_metadata["published_memory_id"]
 
 
 async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see_the_memory(req):

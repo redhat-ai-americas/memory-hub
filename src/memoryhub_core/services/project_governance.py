@@ -82,6 +82,11 @@ async def _manager(db: AsyncSession, actor: ActorContext, name: str, *, archived
     return project
 
 
+async def require_manager(db: AsyncSession, actor: ActorContext, name: str) -> Project:
+    """Lock and verify the actor's live, active project-manager grant."""
+    return await _manager(db, actor, name)
+
+
 async def _is_owner(db: AsyncSession, actor: ActorContext, name: str) -> bool:
     mine = await project_queries.membership_row(db, name, actor.actor_id)
     return actor.administers and mine is not None and mine.role == "owner"

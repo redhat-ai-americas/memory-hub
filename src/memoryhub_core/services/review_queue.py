@@ -41,9 +41,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.authorization.human import Access
+from memoryhub_core.config import AppSettings
 from memoryhub_core.exceptions import (
     DecisionUnavailableError,
     ProjectAccessDeniedError,
+    ProjectNotFoundError,
     ProjectReadOnlyError,
     RequestNotFoundError,
     RequestNotOpenError,
@@ -60,9 +62,19 @@ from memoryhub_core.services import admin as moderation
 from memoryhub_core.services import project_governance
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import EmbeddingService
+from memoryhub_core.services.extraction_runner import trigger_extraction
 from memoryhub_core.services.project import get_projects_for_user
 from memoryhub_core.services.promotion import promote_memory
 from memoryhub_core.services.requests import mark_decided, require_decision_reason
+
+_POST_COMMIT_EXTRACTIONS = "memoryhub_review_queue_post_commit_extractions"
+
+
+async def run_post_commit_work(session: AsyncSession) -> None:
+    """Schedule side work that must wait until the caller commits a decision."""
+    extractions = session.info.pop(_POST_COMMIT_EXTRACTIONS, [])
+    for extraction in extractions:
+        await trigger_extraction(**extraction)
 
 
 class LifecycleService(Protocol):
@@ -128,9 +140,11 @@ async def open_for_review(session: AsyncSession, access: Access, request_id: uui
     request = await queue_queries.reviewable_request(session, access, request_id)
     if request is None:
         raise RequestNotFoundError(request_id)
-    nodes = await queue_queries.request_memories(session, access, [request])
-    _audit(session, request, "request.read", access)
-    await session.flush()
+    nodes = {}
+    if request.state == "open":
+        nodes = await queue_queries.request_memories(session, access, [request])
+        _audit(session, request, "request.read", access)
+        await session.flush()
     history = [] if request.memory_scope == "user" else await queue_queries.history(session, request)
     return request, nodes.get(request.memory_id), history
 
@@ -159,11 +173,15 @@ async def decide(
     if approve:
         details = await _apply(session, access, request, embedding_service=embedding_service,
                                lifecycle=lifecycle if lifecycle is not None else default_lifecycle())
-    return await mark_decided(
+    post_commit_extraction = details.pop("_post_commit_extraction", None)
+    decided = await mark_decided(
         session, request.id, tenant_id=request.tenant_id, decided_by=access.principal.username,
         outcome="approved" if approve else "rejected", reason=reason, details=details,
         authorize=lambda locked: _require_reviewer(access, locked),
     )
+    if post_commit_extraction is not None:
+        session.info.setdefault(_POST_COMMIT_EXTRACTIONS, []).append(post_commit_extraction)
+    return decided
 
 
 async def _apply(session, access: Access, request: ReviewRequest, *, embedding_service, lifecycle) -> dict:
@@ -181,6 +199,15 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
         if request.target_scope == "project" and request.target_scope_id not in await get_projects_for_user(
                 session, request.requested_by):
             raise RequestValidationError("The requester is no longer a member of the target project")
+        if request.target_scope == "project":
+            try:
+                await project_governance.require_manager(
+                    session, ActorContext.for_reviewer(access), request.target_scope_id,
+                )
+            except (ProjectAccessDeniedError, ProjectNotFoundError, ProjectReadOnlyError) as exc:
+                raise RequestValidationError(
+                    f"You can no longer publish to project {request.target_scope_id}"
+                ) from exc
         if embedding_service is None:
             raise DecisionUnavailableError("Publishing a memory needs the embedding service")
         promoted = await promote_memory(
@@ -188,7 +215,16 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
             promoted_by=request.requested_by, owner_id=owner,
             target_scope_id=request.target_scope_id, commit=False,
         )
-        return {"published_memory_id": str(promoted.id)}
+        details = {"published_memory_id": str(promoted.id)}
+        if AppSettings().entity_extraction_enabled and promoted.scope != "entity":
+            details["_post_commit_extraction"] = {
+                "memory_id": promoted.id,
+                "content": promoted.content,
+                "tenant_id": tenant,
+                "owner_id": promoted.owner_id,
+                "embedding_service": embedding_service,
+            }
+        return details
     if request.kind == "project_access":
         if await project_queries.project_by_name(session, request.project_id, tenant) is None:
             raise RequestValidationError(f"Project {request.project_id} no longer exists")
