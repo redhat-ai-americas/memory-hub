@@ -57,7 +57,12 @@ async def update_memory(
     content: Annotated[
         str | None,
         Field(
-            description="New content text. Omit to keep existing content (useful for weight-only updates)."
+            description=(
+                "New content text. Omit to keep existing content (useful for "
+                "weight-only updates). Follow prompts/extraction-guidelines.md "
+                "(version 1.0): write durable useful content only and never "
+                "include secrets."
+            )
         ),
     ] = None,
     weight: Annotated[

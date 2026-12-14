@@ -168,7 +168,13 @@ async def _get_cache_impact(tenant_id: str, owner_id: str) -> dict:
 async def write_memory(
     content: Annotated[
         str,
-        Field(description="The memory text. Should be clear and self-contained."),
+        Field(
+            description=(
+                "The memory text. Should be clear and self-contained. Follow "
+                "prompts/extraction-guidelines.md (version 1.0): write durable "
+                "useful content only and never include secrets."
+            )
+        ),
     ],
     scope: Annotated[
         str,
