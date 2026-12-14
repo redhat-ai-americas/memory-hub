@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -166,3 +166,41 @@ async def mark_deleted(db: AsyncSession, ids, tenant: str, when: datetime):
         )
         .values(deleted_at=when, is_current=False)
     )
+
+
+async def personal_export(db: AsyncSession, access: Access, *, batch: int = 200):
+    """The person's own personal memories, current versions only, in batches.
+
+    "Export my data" is exactly this set: user scope, owned by the person or
+    one of their agents, not deleted, and readable by them. Project, shared
+    and other people's records are never part of it, whoever wrote them.
+    """
+    if access.principal.role != "user":
+        raise PermissionError("Personal export is for people, not platform admins")
+    last = None
+    while True:
+        stmt = (
+            select(MemoryNode)
+            .where(MemoryNode.tenant_id == access.principal.tenant_id, MemoryNode.scope == "user",
+                   MemoryNode.owner_id.in_(access.identities), MemoryNode.is_current.is_(True),
+                   access.live_content_clause())
+            .order_by(MemoryNode.created_at, MemoryNode.id)
+            .limit(batch)
+        )
+        if last is not None:
+            stmt = stmt.where(tuple_(MemoryNode.created_at, MemoryNode.id) > tuple_(*last))
+        rows = (await db.execute(stmt)).scalars().all()
+        if not rows:
+            return
+        yield rows
+        last = (rows[-1].created_at, rows[-1].id)
+
+
+async def personal_count(db: AsyncSession, access: Access) -> int:
+    """How many memories ``personal_export`` would return."""
+    return (await db.execute(
+        select(func.count()).select_from(MemoryNode)
+        .where(MemoryNode.tenant_id == access.principal.tenant_id, MemoryNode.scope == "user",
+               MemoryNode.owner_id.in_(access.identities), MemoryNode.is_current.is_(True),
+               access.live_content_clause())
+    )).scalar_one()

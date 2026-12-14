@@ -99,3 +99,20 @@ class TestValidateApiKey:
             headers=SERVICE_HEADERS,
         )
         assert resp.status_code == 401, resp.text
+
+    async def test_validate_expired_client_key(self, client, db_session):
+        expired_key = "mh-dev-expired12345678"
+        obj = OAuthClient(
+            id=str(uuid.uuid4()), client_id="expired-key-agent", client_secret_hash="unused",
+            client_name="Expired Key Agent", identity_type="service", tenant_id="key-tenant",
+            default_scopes=["memory:read"], active=True,
+            api_key_hash=hashlib.sha256(expired_key.encode()).hexdigest(),
+            api_key_expires_at=datetime.now(UTC), created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        )
+        db_session.add(obj)
+        await db_session.commit()
+
+        resp = await client.post(
+            "/internal/validate-api-key", json={"api_key": expired_key}, headers=SERVICE_HEADERS,
+        )
+        assert resp.status_code == 401, resp.text

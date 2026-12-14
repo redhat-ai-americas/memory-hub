@@ -1,5 +1,19 @@
 import type { BrowseParams } from '@/types';
 
+/** Restore a private saved selection to the browser URL, excluding pagination. */
+export function savedBrowseParams(filters: Omit<BrowseParams, 'page' | 'per_page'>): URLSearchParams {
+  const result = new URLSearchParams();
+  const names: Record<string, string> = {
+    min_weight: 'minw', max_weight: 'maxw', created_from: 'from', created_to: 'to', branch_type: 'branch',
+  };
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === '' || key === 'order') return;
+    const stringValue = Array.isArray(value) ? value.join(',') : String(value);
+    if (stringValue) result.set(names[key] ?? key, stringValue);
+  });
+  return result;
+}
+
 /** GET /api/memories/browse parameters from the Memory browser URL (the graph view reuses scope, writer and weight). */
 export function browseParams(p: URLSearchParams): BrowseParams {
   const list = (key: string) => (p.get(key) || '').split(',').filter(Boolean);
@@ -7,7 +21,6 @@ export function browseParams(p: URLSearchParams): BrowseParams {
   return {
     tab: p.get('tab') || 'current',
     q,
-    // The BFF matches text (or ID / owner with mode=metadata); it has no semantic browse.
     mode: p.get('mode') || 'text',
     scope: list('scope'),
     actor: list('actor'),
@@ -20,8 +33,7 @@ export function browseParams(p: URLSearchParams): BrowseParams {
     branch_type: p.get('branch') || undefined,
     flag: list('flag'),
     entity: p.get('entity') || undefined,
-    // Browse has no relevance ranking in the BFF; old 'relevance' links sort by last update.
-    sort: p.get('sort') && p.get('sort') !== 'relevance' ? p.get('sort')! : 'updated',
+    sort: q && p.get('mode') === 'semantic' ? 'relevance' : p.get('sort') || 'updated',
     order: 'desc',
     page: Number(p.get('page') || 1),
     per_page: Number(p.get('per') || 20),

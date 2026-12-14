@@ -111,6 +111,8 @@ async def test_promotion_request_is_the_requesters_own(req):
     ("dana", {"kind": "promotion", "target_scope": "organizational"}, 404),
     # A reader who may not change the memory cannot promote it.
     ("alice", {"kind": "promotion", "target_scope": "organizational", "memory": "org"}, 403),
+    # A personal memory goes to a project first: Admins review organizational publishing (#667).
+    ("alice", {"kind": "promotion", "target_scope": "organizational", "memory": "personal"}, 422),
 ])
 async def test_invalid_promotions(req, who, body, status):
     project_note = await req["seed"]("Atlas deploys on Fridays")
@@ -137,12 +139,11 @@ async def test_only_the_current_active_version_can_be_promoted(req):
     assert await _rows(req, ReviewRequest, tenant_id=TENANT) == []
 
 
-async def test_a_personal_memory_can_be_proposed_for_the_organization(req):
+async def test_a_personal_memory_must_first_be_shared_with_a_project(req):
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
     made = await _submit(req["http"], kind="shared_knowledge", memory_id=str(personal.id),
                          target_scope="organizational")
-    assert made.status_code == 201, made.text
-    assert (made.json()["from_scope"], made.json()["to_scope"]) == ("user", "organizational")
+    assert made.status_code == 422, made.text
 
 
 async def test_project_access_requests(req):
@@ -169,17 +170,21 @@ async def test_project_access_requests(req):
 
 async def test_restore_requests_are_for_your_own_quarantined_or_deleted_memories(req):
     http, act_as = req["http"], req["act_as"]
-    held = await req["seed"]("Held by policy", scope="user", owner="alice", actor="alice")
+    held = await req["seed"]("Held by policy")
+    personal = await req["seed"]("Personal and held", scope="user", owner="alice", actor="alice")
     gone = await req["seed"]("Removed by mistake")
     live = await req["seed"]("Still live")
     async with req["sessions"]() as db:
-        await db.execute(update(MemoryNode).where(MemoryNode.id == held.id).values(status="quarantined"))
+        await db.execute(update(MemoryNode).where(MemoryNode.id.in_([held.id, personal.id]))
+                         .values(status="quarantined"))
         await db.commit()
         await delete_memory(gone.id, db, tenant_id=TENANT)
     held_req = await _submit(http, kind="restore", memory_id=str(held.id))
     assert held_req.status_code == 201, held_req.text
     assert (held_req.json()["title"], held_req.json()["from_scope"], held_req.json()["to_scope"]) == (
-        held.stub, "quarantined", "user")
+        held.stub, "quarantined", "project")
+    # Moderators review restores and never see personal memories (#667).
+    assert (await _submit(http, kind="restore", memory_id=str(personal.id))).status_code == 422
     gone_req = await _submit(http, kind="restore", memory_id=str(gone.id))
     assert gone_req.status_code == 201 and gone_req.json()["from_scope"] == "deleted"
     assert gone_req.json()["title"] == gone.stub
