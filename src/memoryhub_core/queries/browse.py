@@ -72,7 +72,12 @@ async def browse_page(
         memory
         for memory in memories
         if memory.tenant_id == tenant
-        and (access.can_read(memory) if access.principal.role == "admin" else access.can_see_content(memory))
+        and (
+            access.can_read(memory)
+            if access.principal.role == "admin"
+            else access.can_see_content(memory)
+            or (query.tab == "deleted" and access.can_see_deleted_metadata(memory))
+        )
     ]
     ids = [memory.id for memory in memories]
     branch_counts: dict[uuid.UUID, Counter] = {}
@@ -189,8 +194,11 @@ async def browse_facets(db: AsyncSession, access: Access):
         ("quarantined", (MemoryNode.deleted_at.is_(None), MemoryNode.status == "quarantined")),
         ("deleted", (MemoryNode.deleted_at.is_not(None),)),
     ):
-        if access.principal.role == "user" and name in ("quarantined", "deleted"):
+        if access.principal.role == "user" and name == "quarantined":
             tabs[name] = 0
+        elif access.principal.role == "user" and name == "deleted":
+            stmt = select(func.count()).select_from(MemoryNode).where(access.deleted_metadata_clause())
+            tabs[name] = (await db.execute(stmt)).scalar_one()
         else:
             stmt = select(func.count()).select_from(MemoryNode).where(*base, *condition)
             tabs[name] = (await db.execute(stmt)).scalar_one()

@@ -310,11 +310,50 @@ class Access:
         return identity if self.sees_individual_activity else None
 
     def can_see_content(self, node: MemoryNode) -> bool:
+        if node.tenant_id != self.principal.tenant_id or self.hides_content(node):
+            return False
+        if node.deleted_at is None:
+            return self.can_read(node)
+        return self.can_see_deleted_personal_content(node)
+
+    def can_see_deleted_personal_content(self, node: MemoryNode) -> bool:
+        """A user retains content access to their own soft-deleted personal memories."""
         return (
-            node.tenant_id == self.principal.tenant_id
-            and node.deleted_at is None
-            and self.can_read(node)
-            and not self.hides_content(node)
+            self.principal.role == "user"
+            and node.tenant_id == self.principal.tenant_id
+            and node.scope == "user"
+            and node.deleted_at is not None
+            and (node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities)
+        )
+
+    def deleted_personal_content_clause(self, node=MemoryNode):
+        """SQL policy matching can_see_deleted_personal_content for user queries."""
+        if self.principal.role != "user":
+            return false()
+        return and_(
+            node.tenant_id == self.principal.tenant_id,
+            node.scope == "user",
+            node.deleted_at.is_not(None),
+            or_(node.owner_id.in_(self.identities), node.actor_id.in_(self.identities)),
+        )
+
+    def can_see_deleted_metadata(self, node: MemoryNode) -> bool:
+        """Users may see an authored deleted row, including removed shared memories."""
+        return (
+            self.principal.role == "user"
+            and node.tenant_id == self.principal.tenant_id
+            and node.deleted_at is not None
+            and (node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities)
+        )
+
+    def deleted_metadata_clause(self, node=MemoryNode):
+        """SQL policy for listing a user's own deleted memories as redacted rows."""
+        if self.principal.role != "user":
+            return false()
+        return and_(
+            node.tenant_id == self.principal.tenant_id,
+            node.deleted_at.is_not(None),
+            or_(node.owner_id.in_(self.identities), node.actor_id.in_(self.identities)),
         )
 
     def can_edit_entity(self, node: MemoryNode) -> bool:

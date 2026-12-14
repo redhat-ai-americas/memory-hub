@@ -6,12 +6,13 @@ once, here.
 
 Visibility. Rows are selected with the SQL predicates of
 ``authorization.human.Access`` before paging, counting and grouping, so a
-hidden row is never counted, paged or shown (#667). A person sees the live
-memories they may read. An Admin sees the categories ``Access.clause``
-admits, in every lifecycle state, with content only where
-``Access.can_see_content`` allows it. The author of a removed memory
-(quarantined or deleted, outside personal scope) may open it by ID to ask for
-it back; its content stays hidden.
+hidden row is never counted, paged or shown (#667). A person sees live memories
+they may read and the content of their own deleted personal memories. A deleted
+shared memory they authored remains a redacted row.
+An Admin sees the categories ``Access.clause`` admits, in every lifecycle
+state, with content only where ``Access.can_see_content`` allows it. The
+author of a removed shared memory (quarantined or deleted, outside personal
+scope) may open it by ID to ask for it back; its content stays hidden.
 
 Actions. ``capabilities`` publishes, for one memory, exactly the checks the
 mutations repeat under lock: write, delete, quarantine and release,
@@ -82,7 +83,9 @@ def can_open(access: Access, node: MemoryNode) -> bool:
         return access.can_read(node)
     if access.can_see_content(node):
         return True
-    # The author asks for a removed memory back; moderators decide (services.requests).
+    if access.can_see_deleted_metadata(node):
+        return True
+    # The author asks for a removed shared memory back; moderators decide (services.requests).
     return node.scope != "user" and _removed(node) and _authored(access, node)
 
 
@@ -93,6 +96,7 @@ def _open_clause(access: Access, node=MemoryNode):
     identities = list(access.identities)
     return or_(
         access.live_content_clause(node),
+        access.deleted_metadata_clause(node),
         and_(
             node.tenant_id == access.principal.tenant_id,
             node.scope != "user",

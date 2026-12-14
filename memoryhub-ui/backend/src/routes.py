@@ -408,10 +408,9 @@ async def get_memory(memory_id: str, db: DbDep, settings: SettingsDep, access: A
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Invalid UUID: {memory_id!r}") from None
 
-    node = await memory_queries.get_memory_row(db, parsed_id, tenant_id, live=True, access=access)
-    if node is None:
+    node = await memory_queries.get_memory_row(db, parsed_id, tenant_id)
+    if node is None or not access.can_see_content(node):
         raise HTTPException(status_code=404, detail=f"Memory {memory_id!r} not found")
-    access.require_read(node)
 
     children_count = await memory_queries.visible_child_count(db, parsed_id, tenant_id, access)
     relationships = await memory_queries.visible_relationships(db, parsed_id, tenant_id, access)

@@ -99,12 +99,17 @@ def memory_conditions(access: Access, filters: MemoryFilters) -> list:
         raise QueryValidationError("Invalid weight range")
     if filters.flag and set(filters.flag) - {"contradicted", "has_branches"}:
         raise QueryValidationError("Unsupported flag filter")
-    if access.principal.role == "user" and filters.tab in {"quarantined", "deleted"}:
+    if access.principal.role == "user" and filters.tab == "quarantined":
         raise QueryAccessError("Memory state forbidden")
     if not access.sees_individual_activity and filters.actor:
         raise QueryAccessError("Per-person filters are not available to admins")
     tenant = access.principal.tenant_id
-    where = [*base_conditions(access), *state_conditions(filters.tab)]
+    if access.principal.role == "user" and filters.tab == "deleted":
+        where = [access.deleted_metadata_clause(), *state_conditions(filters.tab)]
+        content_query_clause = access.deleted_personal_content_clause()
+    else:
+        where = [*base_conditions(access), *state_conditions(filters.tab)]
+        content_query_clause = access.live_content_clause()
     if filters.scope:
         where.append(MemoryNode.scope.in_(filters.scope))
     if filters.actor:
@@ -112,7 +117,7 @@ def memory_conditions(access: Access, filters: MemoryFilters) -> list:
     if filters.project:
         where += [MemoryNode.scope == "project", MemoryNode.scope_id == filters.project]
     if filters.domain:
-        where += [access.live_content_clause(), MemoryNode.domains.overlap(filters.domain)]
+        where += [content_query_clause, MemoryNode.domains.overlap(filters.domain)]
     if filters.min_weight is not None:
         where.append(MemoryNode.weight >= filters.min_weight)
     if filters.max_weight is not None:
@@ -153,7 +158,7 @@ def memory_conditions(access: Access, filters: MemoryFilters) -> list:
                 or_(
                     metadata,
                     and_(
-                        access.live_content_clause(),
+                        content_query_clause,
                         or_(MemoryNode.content.ilike(pattern), MemoryNode.stub.ilike(pattern)),
                     ),
                 )
@@ -170,9 +175,14 @@ def browse_conditions(access: Access, filters: MemoryFilters) -> list:
     matching. Its candidates contain only visible content with an embedding.
     """
     if filters.q and filters.mode == "semantic":
+        content_clause = (
+            access.deleted_personal_content_clause()
+            if access.principal.role == "user" and filters.tab == "deleted"
+            else access.live_content_clause()
+        )
         return [
             *memory_conditions(access, replace(filters, q=None)),
-            access.live_content_clause(),
+            content_clause,
             MemoryNode.embedding.is_not(None),
         ]
     return memory_conditions(access, filters)
