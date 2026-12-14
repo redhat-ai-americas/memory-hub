@@ -175,7 +175,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         description={
           isUser
             ? 'The agents that act for you: their status, last use, the last 24 hours of activity and their API keys.'
-            : 'People, user agents and service identities in this tenant, with memory roles and operational status. Personal memories and detailed activity stay private.'
+            : 'User agents and service identities in this tenant, with their memory roles and operational metadata.'
         }
         actions={
           isUser ? (
@@ -201,7 +201,7 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
             label="Agents and roles"
             value={view}
             onChange={(next) => setParam({ view: next === 'roles' ? 'roles' : undefined, id: undefined })}
-            tabs={[{ value: 'identities', label: 'Identities', count: (data?.items.length ?? 0) + (accounts.data?.items.length ?? 0) }, { value: 'roles', label: 'Roles', count: roleDirectory.data?.items.length ?? null }]}
+            tabs={[{ value: 'identities', label: 'Identities', count: data?.items.length ?? null }, { value: 'roles', label: 'Roles', count: roleDirectory.data?.items.length ?? null }]}
           />
         ) : undefined}
       />
@@ -209,14 +209,11 @@ const IdentitiesPage: React.FC<{ route: HashRoute }> = ({ route }) => {
         {!isUser ? (
           <AdminDirectory
             clients={adminItems}
-            accounts={accounts.data?.items ?? []}
             roles={roleDirectory.data?.roles ?? []}
-            subjectRoles={roleDirectory.data?.subject_roles ?? {}}
             serviceApiKeys={data?.service_api_keys ?? null}
             view={view}
             clientError={error}
-            accountError={accounts.error}
-            loading={loading || accounts.loading}
+            loading={loading}
             onRetry={() => { reload(); accounts.reload(); roleDirectory.reload(); }}
             onEditRoles={(kind, id) => setRoleDialog({ kind, id })}
             onChanged={() => { reload(); roleDirectory.reload(); }}

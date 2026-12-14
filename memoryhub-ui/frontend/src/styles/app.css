@@ -956,3 +956,5 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 .id-directory-card-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .id-directory-card-title h2 { margin: 0; }
 .id-directory-summary { margin: 18px 0; }
+
+.id-directory-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

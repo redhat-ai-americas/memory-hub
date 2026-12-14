@@ -2,19 +2,18 @@ import React, { useState } from 'react';
 import { identitiesApi } from '@/api/identities';
 import { Empty, ErrorState, Icon, Modal, SkTable, useToast } from '@/components/ui';
 import { buildHash } from '@/hooks/useHashRoute';
-import type { AdminIdentityDirectoryRow, IdentityDirectoryPerson } from '@/types/identities';
+import type { AdminIdentityDirectoryRow, IdentityType } from '@/types/identities';
 import { errorMessage, fmtRelative } from '@/utils/format';
 import { ConfirmModal } from '../common';
 
 type Role = { name: string; members: number; memories: number };
-type Kind = 'all' | 'person' | 'user' | 'service';
+type Kind = 'all' | IdentityType;
 type Row = {
   key: string;
   name: string;
   sublabel: string;
-  kind: Exclude<Kind, 'all'>;
-  subjectId: string;
-  client: AdminIdentityDirectoryRow | null;
+  kind: IdentityType;
+  client: AdminIdentityDirectoryRow;
   roles: string[];
   status: string;
   lastCall: string | null;
@@ -22,61 +21,40 @@ type Row = {
 };
 
 const statusName = (value: string) => value.replace(/_/g, ' ');
-const statusClass = (value: string) => value === 'active' ? 'id-active'
-  : value === 'new' ? 'id-new'
-    : value === 'stale' || value === 'not_signed_in' ? 'id-stale' : 'id-revoked';
 
 export const AdminDirectory: React.FC<{
   clients: AdminIdentityDirectoryRow[];
-  accounts: IdentityDirectoryPerson[];
   roles: Role[];
-  subjectRoles: Record<string, string[]>;
   serviceApiKeys: number | null;
   view: 'identities' | 'roles';
   clientError: Error | null;
-  accountError: Error | null;
   loading: boolean;
   onRetry: () => void;
   onEditRoles: (kind: 'person' | 'client', subjectId: string) => void;
   onChanged: () => void;
-}> = ({ clients, accounts, roles, subjectRoles, serviceApiKeys, view, clientError, accountError, loading, onRetry, onEditRoles, onChanged }) => {
+}> = ({ clients, roles, serviceApiKeys, view, clientError, loading, onRetry, onEditRoles, onChanged }) => {
   const toast = useToast();
   const [kind, setKind] = useState<Kind>('all');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
-  const [linkPerson, setLinkPerson] = useState<string | null>(null);
-  const [agentId, setAgentId] = useState('');
+  const [linkClient, setLinkClient] = useState<AdminIdentityDirectoryRow | null>(null);
+  const [ownerId, setOwnerId] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [statusChange, setStatusChange] = useState<AdminIdentityDirectoryRow | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const needle = query.trim().toLowerCase();
-  const rows: Row[] = [
-    ...accounts.map((account) => ({
-      key: `person:${account.username}`,
-      name: account.display_name || account.username,
-      sublabel: account.username,
-      kind: 'person' as const,
-      subjectId: account.username,
-      client: null,
-      roles: subjectRoles[account.username] ?? [],
-      status: account.status,
-      lastCall: account.last_call,
-      actsFor: null,
-    })),
-    ...clients.map((client) => ({
-      key: client.client_id,
-      name: client.name || client.client_id,
-      sublabel: client.client_id,
-      kind: client.identity_type,
-      subjectId: client.client_id,
-      client,
-      roles: client.roles ?? [],
-      status: client.status ?? 'unknown',
-      lastCall: client.last_call ?? null,
-      actsFor: client.acts_for ?? (client.identity_type === 'service' ? 'tenant' : null),
-    })),
-  ];
+  const rows: Row[] = clients.map((client) => ({
+    key: client.client_id,
+    name: client.name || client.client_id,
+    sublabel: client.client_id,
+    kind: client.identity_type,
+    client,
+    roles: client.roles ?? [],
+    status: client.status ?? 'unknown',
+    lastCall: client.last_call ?? null,
+    actsFor: client.acts_for ?? (client.identity_type === 'service' ? 'tenant' : null),
+  }));
   const shown = rows.filter((row) =>
     (kind === 'all' || row.kind === kind)
     && (!needle || `${row.name} ${row.sublabel}`.toLowerCase().includes(needle))
@@ -85,7 +63,6 @@ export const AdminDirectory: React.FC<{
   );
   const roleOptions = [...new Set(roles.map((item) => item.name))].sort();
   const availableStatuses = [...new Set(rows.map((row) => row.status))].sort();
-  const unownedUserAgents = clients.filter((client) => client.identity_type === 'user' && !client.acts_for);
 
   const roleCard = (
     <section className="card" aria-label="Memory roles">
@@ -114,7 +91,6 @@ export const AdminDirectory: React.FC<{
 
   const updateIdentityStatus = async (client: AdminIdentityDirectoryRow) => {
     setBusy(true);
-    setActionError(null);
     try {
       const reissuing = client.status === 'revoked';
       await identitiesApi.updateClient(client.client_id, { active: reissuing });
@@ -122,37 +98,38 @@ export const AdminDirectory: React.FC<{
       setStatusChange(null);
       onChanged();
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      toast(errorMessage(cause), 'err');
     } finally {
       setBusy(false);
     }
   };
 
   const linkAgent = async () => {
-    if (!linkPerson || !agentId) return;
+    const username = ownerId.trim();
+    if (!linkClient || !username) return;
     setBusy(true);
-    setActionError(null);
+    setLinkError(null);
     try {
-      await identitiesApi.setIdentityOwner(agentId, linkPerson);
-      toast(`${agentId} is now linked to ${linkPerson}.`);
-      setLinkPerson(null);
-      setAgentId('');
+      await identitiesApi.setIdentityOwner(linkClient.client_id, username);
+      toast(`${linkClient.client_id} is now linked to ${username}.`);
+      setLinkClient(null);
+      setOwnerId('');
       onChanged();
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      setLinkError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
   };
 
   return <>
-    {(clientError || accountError) && <div className="alert" role="note">
+    {clientError && <div className="alert" role="note">
       <Icon.Info size={16} />
-      <span className="sm">{clientError ? 'The auth service did not answer; client identities may be incomplete.' : 'The people directory is unavailable; people may be missing.'} Personal memory is never shown here.</span>
+      <span className="sm">The auth service did not answer; client identities may be incomplete. Personal memory is never shown here.</span>
     </div>}
     <div className="filters id-directory-filters">
       <div className="type-chips" role="group" aria-label="Identity type">
-        {([['all', 'All'], ['person', 'Users'], ['user', 'User agents'], ['service', 'Service agents']] as const).map(([value, label]) => (
+        {([['all', 'All'], ['user', 'User agents'], ['service', 'Service agents']] as const).map(([value, label]) => (
           <button key={value} type="button" className={kind === value ? 'on' : ''} aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>
         ))}
       </div>
@@ -172,34 +149,31 @@ export const AdminDirectory: React.FC<{
       </select>
     </div>
     <section className="card id-directory-table" aria-label="Identities">
-      {loading && !rows.length ? <SkTable rows={6} cols={8} /> : !rows.length && clientError && accountError ?
+      {loading && !rows.length ? <SkTable rows={6} cols={6} /> : !rows.length && clientError ?
         <ErrorState error={clientError} onRetry={onRetry} /> : !shown.length ?
         <Empty title="No identities match">Clear a filter to see more.</Empty> :
         <div className="scroll"><table className="tbl mid">
-          <thead><tr><th>Identity</th><th>Type</th><th>Acts for</th><th>Roles</th><th>Client</th><th>Last call</th><th>Status</th><th aria-label="Actions" /></tr></thead>
-          <tbody>{shown.map((row) => <tr key={row.key} data-identity={row.client?.client_id} data-person={row.kind === 'person' ? row.subjectId : undefined}>
+          <thead><tr><th>Identity</th><th>Type</th><th>Acts for</th><th>Client</th><th>Last call</th><th aria-label="Actions" /></tr></thead>
+          <tbody>{shown.map((row) => <tr key={row.key} data-identity={row.client.client_id}>
             <td><b>{row.name}</b><div className="mono muted sm">{row.sublabel}</div></td>
-            <td><span className={`lbl id-type-${row.kind}`}>{row.kind === 'person' ? 'user' : row.kind === 'user' ? 'user agent' : 'service'}</span></td>
+            <td><span className={`lbl id-type-${row.kind}`}>{row.kind === 'user' ? 'user agent' : 'service'}</span></td>
             <td className="sm">{row.actsFor || '—'}</td>
-            <td>{row.roles.length ? row.roles.map((name) => <span key={name} className="code id-directory-role">{name}</span>) : '—'}</td>
-            <td className="mono sm">{row.client?.client_id ?? '—'}</td>
+            <td className="mono sm">{row.client.client_id}</td>
             <td className="sm">{row.lastCall ? fmtRelative(row.lastCall) : 'Never'}</td>
-            <td><span className={`lbl id-st ${statusClass(row.status)}`}>{statusName(row.status)}</span></td>
-            <td>
-              {row.kind === 'person' ? <button type="button" className="link-btn" onClick={() => {
-                setLinkPerson(row.subjectId);
-                setAgentId('');
-                setActionError(null);
-              }}>Link agent</button> : row.kind === 'service' ? (
+            <td><div className="id-directory-actions">
+              {row.kind === 'service' ? (
                 row.client?.status === 'revoked'
                   ? <button type="button" className="link-btn" onClick={() => setStatusChange(row.client)}>Re-issue</button>
-                  : <button type="button" className="link-btn" onClick={() => onEditRoles('client', row.subjectId)}>Edit roles</button>
+                  : <button type="button" className="link-btn" onClick={() => onEditRoles('client', row.client.client_id)}>Edit roles</button>
               ) : (
-                row.client?.status === 'revoked'
-                  ? <button type="button" className="link-btn" onClick={() => setStatusChange(row.client)}>Re-issue</button>
-                  : <button type="button" className="link-btn" onClick={() => setStatusChange(row.client)}>Revoke</button>
+                <>
+                  {!row.client.acts_for && row.client.status !== 'revoked' && <button type="button" className="link-btn" onClick={() => { setLinkClient(row.client); setOwnerId(''); setLinkError(null); }}>Link owner</button>}
+                  {row.client.status === 'revoked'
+                    ? <button type="button" className="link-btn" onClick={() => setStatusChange(row.client)}>Re-issue</button>
+                    : <button type="button" className="link-btn" onClick={() => setStatusChange(row.client)}>Revoke</button>}
+                </>
               )}
-            </td>
+            </div></td>
           </tr>)}</tbody>
         </table></div>}
     </section>
@@ -218,28 +192,20 @@ export const AdminDirectory: React.FC<{
         <p className="hint">Only tenant service-key totals are shown. Personal keys and key activity stay private.</p>
       </section>
     </div>
-    <div className="alert" role="note"><Icon.Info size={16} /><span className="sm">Admins can see identity status, last call and who an agent acts for. This directory never grants access to personal memories or detailed user activity.</span></div>
-
-    {linkPerson && <Modal title={`Link an agent to ${linkPerson}`} onClose={() => setLinkPerson(null)}>
-      <p className="hint">Only an unowned user agent can be linked here. Ownership gives that person access to the agent's memories and credentials.</p>
-      {unownedUserAgents.length ? <div className="f">
-        <label htmlFor="link-agent-client">User agent</label>
-        <select id="link-agent-client" className="in" value={agentId} onChange={(event) => setAgentId(event.target.value)}>
-          <option value="">Choose an unowned user agent</option>
-          {unownedUserAgents.map((client) => <option key={client.client_id} value={client.client_id}>{client.name || client.client_id} · {client.client_id}</option>)}
-        </select>
-      </div> : <Empty compact title="No unowned user agents">Create or register the agent first, then link it here.</Empty>}
-      {actionError && <p className="sm err" role="alert">{actionError}</p>}
-      <div className="modal-actions">
-        <button type="button" className="btn bp" disabled={busy || !agentId} onClick={() => void linkAgent()}>{busy ? 'Linking…' : 'Link agent'}</button>
-        <button type="button" className="btn bg" onClick={() => setLinkPerson(null)}>Cancel</button>
-      </div>
+    <div className="alert" role="note"><Icon.Info size={16} /><span className="sm">This directory shows agent identities and their operational metadata. User profiles are managed under Users &amp; access.</span></div>
+    {linkClient && <Modal title={`Link ${linkClient.name || linkClient.client_id} to a user`} onClose={() => { setLinkClient(null); setLinkError(null); }} actions={<>
+      <button type="button" className="btn bp" disabled={busy || !ownerId.trim()} onClick={() => void linkAgent()}>{busy ? 'Linking…' : 'Link owner'}</button>
+      <button type="button" className="btn bg" onClick={() => { setLinkClient(null); setLinkError(null); }}>Cancel</button>
+    </>}>
+      <p className="hint">Enter the person's SSO username. User profiles are managed under Users &amp; access.</p>
+      <div className="f"><label htmlFor="link-agent-owner">SSO username</label><input id="link-agent-owner" className="in" value={ownerId} onChange={(event) => setOwnerId(event.target.value)} /></div>
+      {linkError && <p className="sm err" role="alert">{linkError}</p>}
     </Modal>}
     {statusChange && <ConfirmModal
       title={statusChange.status === 'revoked' ? 'Re-issue identity?' : 'Revoke identity?'}
       confirmLabel={statusChange.status === 'revoked' ? 'Re-issue' : 'Revoke'}
       danger={statusChange.status !== 'revoked'}
-      onClose={() => { setStatusChange(null); setActionError(null); }}
+      onClose={() => setStatusChange(null)}
       onConfirm={() => updateIdentityStatus(statusChange)}
     >
       <p>{statusChange.status === 'revoked' ? 'This OAuth identity will become active again.' : 'This OAuth identity will no longer be able to call MemoryHub.'}</p>
