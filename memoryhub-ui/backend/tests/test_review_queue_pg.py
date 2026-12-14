@@ -106,7 +106,7 @@ class FakeLifecycle:
         await session.execute(delete(MemoryNode).where(MemoryNode.id == memory_id, MemoryNode.tenant_id == tenant_id))
 
 
-async def test_admin_decides_owner_requested_promotion_without_reading_personal_memory(req):
+async def test_admin_reviews_owner_requested_promotion_in_open_details_only(req):
     http, act_as = req["http"], req["act_as"]
     personal = await req["seed"]("Prefer metric units", scope="user", owner="alice", actor="alice")
     made = (await http.post("/api/me/requests", json={
@@ -124,8 +124,8 @@ async def test_admin_decides_owner_requested_promotion_without_reading_personal_
     assert queue["counts"]["promotion"] == 1
     opened = (await http.get(f"/api/review/{made['id']}")).json()
     assert opened["history"] == []
-    assert opened["memory"] is None
-    assert str(personal.id) not in str(opened)
+    assert opened["memory"]["id"] == str(personal.id)
+    assert opened["memory"]["content"] == "Prefer metric units"
 
     # A project manager without the platform Admin role cannot decide the request.
     for who, role in (("carol", "user"), ("bob", "user")):
@@ -223,6 +223,9 @@ async def test_promotion_extraction_runs_only_after_the_review_transaction_commi
     personal = await req["seed"]("Publish and then extract", scope="user", owner="alice", actor="alice")
     request_id = await _submit(req, ALICE, kind="promotion", memory_id=personal.id,
                                target_scope="organizational")
+    # The fixture seed commits a normal memory and may extract entities. This
+    # test is about the promoted copy, so start with a clean mock history.
+    trigger.reset_mock()
     async with req["sessions"]() as db:
         await review_queue.decide(
             db, PUBLISHER, request_id, approve=True, reason="Reviewed",
