@@ -668,6 +668,7 @@ const MemberForm: React.FC<{ project: string; current: string[]; onClose: () => 
     <Modal
       title={`Add members to ${project}`}
       onClose={onClose}
+      overflowVisible
       actions={
         <>
           <button type="button" className="btn bp" disabled={!people.length || busy} onClick={add}>

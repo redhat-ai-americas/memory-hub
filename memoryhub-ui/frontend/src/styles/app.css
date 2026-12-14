@@ -329,6 +329,7 @@ pre.small { font-size: 12px; padding: 10px 12px; }
 .menu hr { border: 0; border-top: 1px solid var(--mh-line); margin: 6px 0; }
 .modal-back { position: fixed; inset: 0; background: rgba(21,21,21,.5); z-index: 80; display: grid; place-items: center; padding: 16px; }
 .modal { background: #fff; border-radius: 16px; width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 16px 48px rgba(0,0,0,.3); }
+.modal.overflow-visible { overflow: visible; }
 .modal.wide { width: min(760px, 100%); }
 .modal h2 { font-family: var(--mh-font-display); font-size: 20px; font-weight: 600; margin: 0; }
 .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -631,6 +632,7 @@ button.tag { cursor: pointer; border: 1px solid transparent; font: inherit; font
 .pp-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--mh-line); color: var(--mh-muted); }
 .pp-search .in { border: 0 !important; box-shadow: none !important; outline: none; padding: 4px 0; min-height: 0; }
 .pp-list { list-style: none; margin: 0; padding: 4px 0; max-height: 260px; overflow-y: auto; }
+.modal.overflow-visible .pp-list { max-height: min(260px, max(96px, calc(100vh - 220px))); }
 .pp-head { padding: 8px 14px 4px; font-size: 12px; font-weight: 600; color: var(--mh-muted); text-transform: uppercase; letter-spacing: .03em; }
 .pp-opt { display: flex; align-items: center; gap: 10px; padding: 7px 14px; cursor: pointer; font-size: 14px; }
 .pp-opt.act { background: #f2f8fd; }
