@@ -16,6 +16,8 @@ def create_access_token(
     identity_type: str,
     tenant_id: str,
     scopes: list[str],
+    owner_id: str | None = None,
+    owner_agent_ids: list[str] | None = None,
 ) -> str:
     """Create a signed JWT access token."""
     now = int(time.time())
@@ -29,6 +31,10 @@ def create_access_token(
         "iss": settings.issuer,
         "aud": settings.audience,
     }
+    if owner_id:
+        payload["owner_id"] = owner_id
+    if owner_agent_ids:
+        payload["owner_agent_ids"] = sorted(set(owner_agent_ids))
     return jwt.encode(
         payload,
         get_private_key(),

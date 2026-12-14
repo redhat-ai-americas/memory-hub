@@ -293,6 +293,11 @@ async def register_session(
     if token is not None:
         jwt_claims = token.claims
         user_id = jwt_claims.get("sub", token.client_id)
+        effective_owner_id = (
+            jwt_claims.get("owner_id")
+            if jwt_claims.get("identity_type", "user") == "user"
+            else None
+        ) or user_id
         session_id = str(uuid.uuid4())
         session_ttl_seconds = AppSettings().session_ttl_seconds
         set_session_id(
@@ -303,12 +308,12 @@ async def register_session(
         set_default_driver_id(default_driver_id, ctx=ctx)
         tenant = get_tenant_filter(jwt_claims)
         await _start_push_for_session(session_id, ctx)
-        projects = await _fetch_user_projects(user_id, tenant)
-        persona_synopsis_id = await _fetch_persona_synopsis_id(user_id, tenant)
+        projects = await _fetch_user_projects(effective_owner_id, tenant)
+        persona_synopsis_id = await _fetch_persona_synopsis_id(effective_owner_id, tenant)
 
         # Resolve project memberships from DB for JWT users.
         jwt_user_stub = {
-            "user_id": user_id,
+            "user_id": effective_owner_id,
             "project_memberships": jwt_claims.get("project_memberships", []),
         }
         project_memberships = await _resolve_project_memberships(jwt_user_stub)
@@ -326,6 +331,8 @@ async def register_session(
         return {
             "session_id": session_id,
             "user_id": user_id,
+            "owner_id": effective_owner_id if effective_owner_id != user_id else None,
+            "owner_agent_ids": jwt_claims.get("owner_agent_ids", []),
             "name": jwt_claims.get("name", user_id),
             "scopes": list(jwt_claims.get("scopes", token.scopes)),
             "project_memberships": project_memberships,
@@ -381,7 +388,13 @@ async def register_session(
     # Resolve project memberships: merge ConfigMap bootstrap with DB state.
     # This must happen before set_session() so the session user dict
     # carries project_memberships for get_claims_from_context() to extract.
-    user["project_memberships"] = await _resolve_project_memberships(user)
+    effective_owner_id = (
+        user.get("owner_id")
+        if user.get("identity_type", "user") == "user"
+        else None
+    ) or user["user_id"]
+    membership_identity = {**user, "user_id": effective_owner_id}
+    user["project_memberships"] = await _resolve_project_memberships(membership_identity)
 
     app_settings = AppSettings()
     ttl = app_settings.session_ttl_seconds
@@ -407,8 +420,8 @@ async def register_session(
     tenant = get_tenant_filter(
         {"sub": user["user_id"], "tenant_id": user.get("tenant_id", DEFAULT_TENANT_ID)}
     )
-    projects = await _fetch_user_projects(user["user_id"], tenant)
-    persona_synopsis_id = await _fetch_persona_synopsis_id(user["user_id"], tenant)
+    projects = await _fetch_user_projects(effective_owner_id, tenant)
+    persona_synopsis_id = await _fetch_persona_synopsis_id(effective_owner_id, tenant)
 
     record_event(
         event_type="session.registered",
@@ -424,6 +437,8 @@ async def register_session(
     return {
         "session_id": session_id,
         "user_id": user["user_id"],
+        "owner_id": effective_owner_id if effective_owner_id != user["user_id"] else None,
+        "owner_agent_ids": user.get("owner_agent_ids", []),
         "name": user["name"],
         "scopes": user["scopes"],
         "project_memberships": user["project_memberships"],

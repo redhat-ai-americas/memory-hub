@@ -24,6 +24,7 @@ from src.core.authz import (
     authorize_read,
     build_authorized_scopes,
     get_claims_from_context,
+    personal_owner_id,
     resolve_tenant,
 )
 from src.tools._audit_helpers import record_audit_event
@@ -539,8 +540,9 @@ async def search_memory(
         Field(
             description=(
                 "(Advanced) Filter to a specific owner's memories. "
-                "Omit to default to your user_id. "
-                "Pass empty string to search across all owners."
+                "Omit to search memories in your authorized personal and shared scopes, "
+                "including your bound owner's agent identities when applicable. "
+                "Pass empty string to omit this filter; authorization still applies."
             )
         ),
     ] = None,
@@ -936,7 +938,7 @@ async def search_memory(
     # Resolve caller tenant for SQL-level isolation. Tenant filter
     # is ALWAYS applied, independent of scopes.
     tenant = resolve_tenant(claims, tenant_id)
-    caller_id = claims["sub"]
+    caller_id = personal_owner_id(claims)
     project_ids: set[str] | None = None
 
     # Resolve campaign membership when project_id is provided. The
@@ -978,7 +980,7 @@ async def search_memory(
             session_for_project, gen_for_project = await get_db_session()
             try:
                 project_ids = await get_projects_for_user_in_tenant(
-                    session_for_project, claims["sub"], tenant,
+                    session_for_project, caller_id, tenant,
                 )
             finally:
                 await release_db_session(gen_for_project)
@@ -1001,7 +1003,7 @@ async def search_memory(
         session_for_roles, gen_for_roles = await get_db_session()
         try:
             role_names = await get_roles_for_user(
-                session_for_roles, claims["sub"], tenant, claims=claims,
+                session_for_roles, caller_id, tenant, claims=claims,
             )
         finally:
             await release_db_session(gen_for_roles)
@@ -1009,7 +1011,9 @@ async def search_memory(
     # Resolve owner_id: default to authenticated user when not explicitly set.
     # An empty string signals "no filter" (search all accessible owners).
     if owner_id is None:
-        owner_id = claims["sub"]
+        # Let the scope-specific authorization filter include memories owned
+        # by this person and every currently bound personal agent.
+        owner_id = None if claims.get("owner_agent_ids") else personal_owner_id(claims)
     elif owner_id == "":
         owner_id = None
 
@@ -1041,7 +1045,7 @@ async def search_memory(
             actor_id=claims["sub"],
             driver_id=claims["sub"],
             scope=scope or "all",
-            owner_id=owner_id or claims["sub"],
+            owner_id=owner_id or personal_owner_id(claims),
             memory_id=None,
             decision="allowed",
             tenant_id=tenant,

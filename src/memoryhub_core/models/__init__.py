@@ -57,6 +57,7 @@ from memoryhub_core.models.schemas import (
     StorageType,
     ThreadStatus,
 )
+from memoryhub_core.models.team import Team, TeamMembership, TeamProject
 from memoryhub_core.models.utils import generate_stub
 
 __all__ = [
@@ -115,6 +116,9 @@ __all__ = [
     "RuleTier",
     "RuleTrigger",
     "StorageType",
+    "Team",
+    "TeamMembership",
+    "TeamProject",
     "ThreadStatus",
     "TimestampMixin",
     "generate_stub",

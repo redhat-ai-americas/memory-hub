@@ -21,6 +21,7 @@ from src.core.authz import (
     authorize_write,
     get_claims_from_context,
     get_tenant_filter,
+    personal_owner_id,
 )
 from src.tools._audit_helpers import record_audit_event
 from src.tools._deps import get_db_session, get_s3_adapter, release_db_session, resolve_driver_id
@@ -37,7 +38,7 @@ from memoryhub_core.services.exceptions import (
 from memoryhub_core.services.memory import collect_delete_nodes
 from memoryhub_core.services.memory import delete_memory as svc_delete_memory
 from memoryhub_core.services.memory import read_memory as _read_memory
-from memoryhub_core.services.project import get_projects_for_user
+from memoryhub_core.services.project import get_projects_for_user_in_tenant
 from memoryhub_core.services.push_broadcast import build_uri_only_notification
 from memoryhub_core.services.role import get_roles_for_user
 
@@ -152,7 +153,9 @@ async def delete_memory(
         # Resolve project membership for project-scoped memories.
         project_ids: set[str] | None = None
         if existing.scope == "project":
-            project_ids = await get_projects_for_user(session, claims["sub"])
+            project_ids = await get_projects_for_user_in_tenant(
+                session, personal_owner_id(claims), tenant,
+            )
 
         # Resolve role assignments for role-scoped memories.
         role_names: set[str] | None = None

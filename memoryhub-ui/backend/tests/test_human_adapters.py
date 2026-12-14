@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from memoryhub_core.exceptions import LastAdminError, ProjectAccessDeniedError
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.services.exceptions import CurationBlockedError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -125,16 +126,17 @@ def test_new_routes_require_unambiguous_proxy_principal(client):
 
 def test_project_create_admin_only_and_server_owned(client):
     http, db, set_access = client
-    with patch("src.human_adapters.core_create_project", new_callable=AsyncMock) as create, patch(
-        "src.human_adapters.add_project_member", new_callable=AsyncMock, return_value=True,
-    ):
+    with patch("src.human_adapters.project_governance.create_project", new_callable=AsyncMock) as create:
         assert http.post("/api/projects", json={"name": "p"}).status_code == 403
         set_access(access("admin"))
         response = http.post("/api/projects", json={"name": "new", "members": [{"user_id": "bob", "role": "member"}]})
         assert response.status_code == 201
         assert response.json() == {"name": "new"}
         create.assert_awaited_once()
-        assert create.await_args.args[2:4] == ("tenant-a", "alice")
+        actor, name = create.await_args.args[1:3]
+        assert (actor.actor_id, actor.tenant_id, actor.administers, actor.via, name) == (
+            "alice", "tenant-a", True, "dashboard", "new")
+        assert create.await_args.kwargs["members"] == (("bob", "member"),)
         db.commit.assert_awaited_once()
         assert http.post("/api/projects", json={"name": "x", "tenant_id": "tenant-b"}).status_code == 422
         assert http.post("/api/projects", json={"name": "x", "members": [
@@ -146,8 +148,8 @@ def test_project_list_filters_user_visibility_and_admin_tenant(client):
     http, db, set_access = client
     project = SimpleNamespace(name="p", tenant_id="tenant-a")
     db.execute.side_effect = [result(items=[project])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p", "campaigns": [], "members": 1}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p", "campaigns": [], "members": 1}]), patch(
         "src.human_adapters.project_queries.project_summaries", new_callable=AsyncMock,
         return_value={"p": (1, (0, None), [], None)},
     ):
@@ -170,8 +172,8 @@ def test_project_detail_requires_membership_for_invite_only(client):
     db.execute.side_effect = [result(project), result(items=[])]
     assert http.get("/api/projects/p").status_code == 404
     db.execute.side_effect = [result(project), result(items=[SimpleNamespace(role="member")])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock,
         return_value=[{"user_id": "alice", "role": "member"}],
     ):
@@ -208,8 +210,8 @@ def test_project_focus_history_uses_project_content_grants(client, role, member,
     ]
     focus = MagicMock()
     focus.read_focus_history = AsyncMock(return_value=[{"focus": "search"}, {"focus": "search"}, {"focus": "write"}])
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock, return_value=[],
     ), patch("src.human_adapters._cached_valkey_client", return_value=focus) as valkey:
         response = http.get("/api/projects/p")
@@ -233,8 +235,8 @@ def test_admin_reads_tenant_project_members_without_management_grant(client):
     set_access(access("admin", projects=set(), project_admins=set()))
     project = SimpleNamespace(name="p", tenant_id="tenant-a", invite_only=True)
     db.execute.side_effect = [result(project), result(items=[]), result(items=[])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock,
         return_value=[{"user_id": "bob", "role": "member"}],
     ) as members:
@@ -259,36 +261,36 @@ def test_me_write_capabilities_use_human_memberships_only(client):
 
 
 def test_project_membership_needs_human_project_admin(client):
-    http, db, set_access = client
-    project = SimpleNamespace(name="p", tenant_id="tenant-a")
-    membership = SimpleNamespace(role="admin")
-    db.execute.side_effect = [result(project), result(items=[membership])]
-    with patch("src.human_adapters.add_project_member", new_callable=AsyncMock, return_value=True) as add:
+    http, _db, set_access = client
+    governance = "src.human_adapters.project_governance.add_member"
+    with patch(governance, new_callable=AsyncMock, return_value=True) as add, patch(
+        "src.human_adapters._known_member", new_callable=AsyncMock, return_value=True,
+    ):
         assert http.post("/api/projects/p/members", json={"user_id": "bob"}).status_code == 403
+        add.assert_not_awaited()
         set_access(access("admin"))
-        response = http.post("/api/projects/p/members", json={"user_id": "bob", "role": "member"})
+        response = http.post("/api/projects/p/members", json={"user_id": "bob", "role": "viewer"})
         assert response.status_code == 200
-        assert add.await_args.args[2] == "bob"
+        assert add.await_args.args[2:] == ("p", "bob", "viewer")
         invalid = {"user_id": "bob", "role": "admin", "tenant_id": "tenant-b"}
         assert http.post("/api/projects/p/members", json=invalid).status_code == 422
-    assert "tenant-a" in str(db.execute.await_args_list[0].args[0].compile(compile_kwargs={"literal_binds": True}))
+        # Ownership is granted only through the owner-checked role change.
+        assert http.post("/api/projects/p/members", json={"user_id": "bob", "role": "owner"}).status_code == 422
+        add.side_effect = ProjectAccessDeniedError("p")
+        assert http.post("/api/projects/p/members", json={"user_id": "bob"}).status_code == 403
 
 
 def test_project_self_leave_and_foreign_remove_split(client):
-    http, db, set_access = client
-    project = SimpleNamespace(name="p", tenant_id="tenant-a")
-    membership = SimpleNamespace(role="admin")
-    db.execute.side_effect = [
-        result(project), result(project), result(items=[membership]),
-        result(project), result(items=[membership]), result(project),
-    ]
-    with patch("src.human_adapters.remove_project_member", new_callable=AsyncMock) as remove:
+    http, _db, set_access = client
+    with patch("src.human_adapters.project_governance.remove_member", new_callable=AsyncMock) as remove:
         assert http.delete("/api/projects/p/members/bob").status_code == 403
         assert http.delete("/api/projects/p/members/alice").status_code == 204
         set_access(access("admin"))
         assert http.delete("/api/projects/p/members/bob").status_code == 204
         assert http.delete("/api/projects/p/members/alice").status_code == 403
-        assert [call.args[2] for call in remove.await_args_list] == ["alice", "bob"]
+        assert [call.args[3] for call in remove.await_args_list] == ["alice", "bob"]
+        remove.side_effect = LastAdminError("p")
+        assert http.delete("/api/projects/p/members/bob").status_code == 409
 
 
 def test_memory_create_rejects_spoofing_and_role_inheritance(client):
@@ -428,12 +430,13 @@ def test_report_uses_human_reporter_and_authorized_object(client):
     foreign = node(owner_id="bob")
     db.execute.side_effect = [result(foreign)]
     body = {"observed_behavior": "different", "confidence": 0.8}
-    with patch("src.human_adapters.core_report_contradiction", new_callable=AsyncMock) as report:
+    with patch("memoryhub_core.services.memory_moderation._report_contradiction", new_callable=AsyncMock) as report:
         assert http.post(f"/api/memory/{foreign.id}/contradictions", json=body).status_code == 404
         report.assert_not_awaited()
     own = node()
     db.execute.side_effect = [result(own)]
-    with patch("src.human_adapters.core_report_contradiction", new_callable=AsyncMock, return_value=2) as report:
+    with patch("memoryhub_core.services.memory_moderation._report_contradiction",
+               new_callable=AsyncMock, return_value=2) as report:
         response = http.post(f"/api/memory/{own.id}/contradictions", json=body)
         assert response.status_code == 201 and response.json() == {"unresolved": 2}
         assert report.await_args.args[3] == "alice"
@@ -445,7 +448,7 @@ def test_moderation_bulk_preflights_every_object(client):
     allowed = node(scope="organizational")
     foreign = node(scope="organizational", tenant_id="tenant-b")
     db.execute.side_effect = [result(allowed), result(foreign)]
-    with patch("src.human_adapters.quarantine_memory", new_callable=AsyncMock) as quarantine:
+    with patch("memoryhub_core.services.memory_moderation.quarantine_memory", new_callable=AsyncMock) as quarantine:
         body = {"action": "quarantine", "ids": sorted([str(allowed.id), str(foreign.id)])}
         assert http.post("/api/memories/bulk", json=body).status_code == 404
         quarantine.assert_not_awaited()
@@ -453,7 +456,7 @@ def test_moderation_bulk_preflights_every_object(client):
     second = node(scope="organizational")
     ordered = sorted([allowed, second], key=lambda n: n.id)
     db.execute.side_effect = [result(item) for item in ordered]
-    with patch("src.human_adapters.quarantine_memory", new_callable=AsyncMock) as quarantine:
+    with patch("memoryhub_core.services.memory_moderation.quarantine_memory", new_callable=AsyncMock) as quarantine:
         body = {"action": "quarantine", "ids": [str(allowed.id), str(second.id)], "reason": "policy"}
         response = http.post("/api/memories/bulk", json=body)
         assert response.status_code == 200
@@ -484,7 +487,7 @@ def test_bulk_restore_commits_before_human_audit(client):
         order.append("commit")
 
     db.commit.side_effect = commit
-    with patch("src.human_adapters.restore_memory", new_callable=AsyncMock) as restore, patch(
+    with patch("memoryhub_core.services.memory_moderation.restore_memory", new_callable=AsyncMock) as restore, patch(
         "src.human_adapters.record_moderation_audit", side_effect=lambda *a, **k: order.append("audit"),
     ) as audit:
         response = http.post("/api/memories/bulk", json={"action": "restore", "ids": [str(quarantined.id)]})
@@ -607,7 +610,7 @@ def test_entity_detail_never_reports_hidden_only_sources(client):
     assert http.get(f"/api/entities/{entity.id}").status_code == 404
 
 
-def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(client):
+def test_entity_edit_rechecks_linked_memories_and_passes_changes_to_core(client):
     http, db, _ = client
     entity = node(scope="entity", branch_type="entity:person", metadata_={"aliases": ["Old"]})
     foreign = node(owner_id="bob")
@@ -619,9 +622,13 @@ def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(
     db.execute.side_effect = [result(entity), result(items=[])]
     with patch("src.human_adapters.rename_entity", new_callable=AsyncMock,
                return_value={"entity": {"id": str(entity.id), "content": "New",
-                                        "entity_type": "person", "aliases": ["Entity", "Old"]}}) as rename:
-        assert http.patch(f"/api/entities/{entity.id}", json={"name": "New", "aliases": ["changed"]}).status_code == 422
-        rename.assert_not_awaited()
+                                        "entity_type": "object", "aliases": ["changed"]}}) as rename:
+        response = http.patch(f"/api/entities/{entity.id}", json={
+            "name": "New", "entity_type": "object", "aliases": ["changed"],
+        })
+        assert response.status_code == 200
+        assert rename.await_args.kwargs["new_entity_type"] == "object"
+        assert rename.await_args.kwargs["new_aliases"] == ["changed"]
     db.execute.side_effect = [result(entity), result(items=[])]
     with patch("src.human_adapters.rename_entity", new_callable=AsyncMock,
                return_value={"entity": {"id": str(entity.id), "content": "New",
@@ -630,6 +637,8 @@ def test_entity_rename_rechecks_linked_memories_and_rejects_unsupported_changes(
         assert response.status_code == 200
         assert response.json()["name"] == "New"
         assert rename.await_args.kwargs["owner_id"] == "alice"
+    db.execute.side_effect = [result(entity), result(items=[])]
+    assert http.patch(f"/api/entities/{entity.id}", json={"aliases": ["Old"]}).status_code == 422
 
 
 def test_entity_merge_previews_then_uses_existing_core_operation(client):
@@ -680,13 +689,15 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
     foreign_project = node(scope="project", scope_id="other", owner_id="bob",
                            content="project text", stub="project stub")
     db.execute.side_effect = [
-        result(2), result(items=[personal, foreign_project]), result(rows=[]), result(rows=[]),
+        result(2), result(items=[personal, foreign_project]), result(rows=[]),  # duplicate scores
+        result(rows=[]), result(rows=[]),
+        result(rows=[]),  # open restore and hard-delete requests
         result(1), result(1), result(0), result(0),
         # No "writers" facet query for an admin: per-person counts are individual activity.
         result(rows=[("project", 1)]), result(rows=[]),
         result(rows=[]), result(0), result(0),
     ]
-    response = http.get("/api/memories/browse?q=bob&mode=semantic")
+    response = http.get("/api/memories/browse?q=bob&mode=text")
     assert response.status_code == 200
     body = response.json()
     assert body["search_mode"] == "text"
@@ -695,7 +706,7 @@ def test_browse_admin_excludes_personal_and_redacts_unmoderated_shared_rows(clie
     assert "private" not in response.text
     item = body["items"][0]
     assert item["redacted"] is True and item["content_preview"] == "" and item["stub"] == "Content hidden"
-    assert item["capabilities"] == {"write": False, "moderate": False}
+    assert not any(item["capabilities"].values())
     assert body["facets"]["flags"] == {"contradicted": 0, "has_branches": 0,
                                       "near_duplicate": None}
     sql = str(db.execute.await_args_list[0].args[0].compile(compile_kwargs={"literal_binds": True}))

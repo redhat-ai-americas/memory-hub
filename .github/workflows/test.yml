@@ -196,6 +196,7 @@ jobs:
           filters: |
             ui:
               - 'memoryhub-ui/**'
+              - 'memoryhub-auth/**'
               - 'src/**'
               - 'alembic/**'
               - '.github/workflows/test.yml'

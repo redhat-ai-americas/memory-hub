@@ -183,6 +183,9 @@ async def authenticate_remote(api_key: str) -> dict[str, Any] | None:
             "tenant_id": data.get("tenant_id", DEFAULT_TENANT_ID),
             "scopes": data["scopes"],
         }
+        if data.get("owner_id"):
+            user_dict["owner_id"] = data["owner_id"]
+        user_dict["owner_agent_ids"] = list(data.get("owner_agent_ids") or [])
         _remote_key_cache[key_hash] = (user_dict, time.time() + _CACHE_TTL)
         return user_dict
     except AuthServiceUnavailableError:
