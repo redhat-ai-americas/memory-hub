@@ -82,9 +82,11 @@ async def restore_deleted(
     if any(node.logical_id == root.logical_id and node.deleted_at is None and node.is_current
            for node in closure.values()):
         raise LifecycleConflictError("A live version of this memory exists; restore it from there")
+    # The bulk update below can expire ORM attributes on the loaded rows. Pick
+    # the current root and branch heads while all values are still available.
+    current = _current_restored_nodes(batch, heads)
     await session.execute(update(MemoryNode).where(MemoryNode.tenant_id == tenant_id, MemoryNode.id.in_(batch))
                           .values(deleted_at=None, is_current=False))
-    current = _current_restored_nodes(batch, heads)
     if current:
         await session.execute(update(MemoryNode).where(MemoryNode.tenant_id == tenant_id,
                                                        MemoryNode.id.in_(current)).values(is_current=True))
