@@ -135,6 +135,9 @@ async def env(database):
             "carol": {"human_projects": {"atlas-p"}},
             "admin": {"human_projects": {"atlas-p"}, "human_project_admins": {"atlas-p"},
                       "moderation_scopes": {"project", "organizational"}},
+            "publisher": {"human_projects": {"atlas-p"}, "human_project_admins": {"atlas-p"},
+                          "moderation_scopes": {"project", "organizational"},
+                          "admin_write_scopes": {"organizational"}},
         }[name]
         who["access"] = Access(principal=Principal(name, role, TENANT), **grants)
 

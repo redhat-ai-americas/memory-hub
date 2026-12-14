@@ -225,6 +225,9 @@ async def test_promotion_extraction_runs_only_after_the_review_transaction_commi
     personal = await req["seed"]("Publish and then extract", scope="user", owner="alice", actor="alice")
     request_id = await _submit(req, ALICE, kind="promotion", memory_id=personal.id,
                                target_scope="organizational")
+    # The fixture seed commits a normal memory and may extract entities. This
+    # test is about the promoted copy, so start with a clean mock history.
+    trigger.reset_mock()
     async with req["sessions"]() as db:
         await review_queue.decide(
             db, PUBLISHER, request_id, approve=True, reason="Reviewed",
