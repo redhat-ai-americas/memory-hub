@@ -114,6 +114,12 @@ OpenShift; not published as a package.
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: `memory`, `write_memory`, and
+  `update_memory` content descriptions reference
+  [`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md)
+  (version 1.0) — the canonical contract for what to extract, skip rules,
+  scope, weight bands, and `content_type`. The fact-extraction prompt is
+  aligned with the same guidance.
 - **Actionable tool errors (#655)**: MCP tool failures include structured
   `error` and `next_action` fields, plus readable error text for agents.
 - Contradiction resolution now stages its required audit event in the same
@@ -134,6 +140,13 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: conversation (dreaming) and
+  entity extraction prompts reference
+  [`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md)
+  (version 1.0) and align their extract/skip, safety, non-invention, and
+  `content_type` rules with it. `tests/test_extraction_guidance.py` pins
+  the guidance version, required sections, and every consumer reference so
+  the pathways cannot silently diverge.
 - Requests (`models/requests.py`, `queries/requests.py`, `services/requests.py`,
   migration `034_requests`): submit, withdraw and the locked decided
   transition for promotion, shared-knowledge, project-access and restore
