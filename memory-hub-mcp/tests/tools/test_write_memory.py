@@ -3,9 +3,8 @@
 import inspect
 
 import pytest
-from fastmcp.exceptions import ToolError
-
 import src.tools.auth as auth_mod
+from fastmcp.exceptions import ToolError
 from src.tools.write_memory import write_memory
 
 
@@ -42,7 +41,8 @@ def test_write_memory_default_values():
     sig = inspect.signature(write_memory)
     params = sig.parameters
 
-    assert params["weight"].default == 0.7
+    # None: the default weight of the person the agent acts for (Preferences & privacy).
+    assert params["weight"].default is None
     assert params["parent_id"].default is None
     assert params["branch_type"].default is None
     assert params["metadata"].default is None
@@ -443,3 +443,104 @@ async def test_write_memory_response_includes_procedural_content_type():
         )
 
     assert result["memory"]["content_type"] == "procedural"
+
+
+def _prefs(weight=0.7, topics=(), exclude=("credentials",), scope="user"):
+    from memoryhub_core.services.user_prefs import BUILTIN_TENANT, defaults_for
+
+    prefs = defaults_for(BUILTIN_TENANT)
+    prefs["write"]["default_weight"] = weight
+    prefs["write"]["default_scope"] = scope
+    prefs["behavior"]["custom_exclude"] = list(topics)
+    prefs["behavior"]["exclude"] = list(exclude)
+    return prefs
+
+
+async def _write_as_agent(prefs, *, scope="user", **kwargs):
+    """Call write_memory as alice's agent with her preferences; returns (result or error, create mock, audit mock)."""
+    import datetime as _dt
+    import uuid as _uuid
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from memoryhub_core.models.schemas import MemoryNodeRead, MemoryScope, StorageType
+
+    node = MemoryNodeRead(
+        id=_uuid.uuid4(), parent_id=None, content="x", stub="x", storage_type=StorageType.INLINE,
+        content_ref=None, weight=0.5, scope=MemoryScope.USER, branch_type=None, owner_id="alice-agent",
+        tenant_id="tenant_a", is_current=True, version=1, previous_version_id=None, metadata=None,
+        created_at=_dt.datetime.now(_dt.UTC), updated_at=_dt.datetime.now(_dt.UTC), expires_at=None,
+        has_children=False, has_rationale=False, branch_count=0, content_type="experiential",
+    )
+    curation = {"blocked": False, "reason": None, "detail": None, "similar_count": 0, "nearest_id": None,
+                "nearest_score": None, "flags": []}
+    claims = {"sub": "alice-agent", "identity_type": "service", "tenant_id": "tenant_a",
+              "scopes": ["memory:write:user", "memory:read:user"]}
+    with (
+        patch("src.tools.write_memory.get_claims_from_context", return_value=claims),
+        patch("src.tools.write_memory.get_db_session", return_value=(MagicMock(), AsyncMock())),
+        patch("src.tools.write_memory.release_db_session", new_callable=AsyncMock),
+        patch("src.tools.write_memory.get_embedding_service", return_value=MagicMock(max_tokens=8192)),
+        patch("src.tools.write_memory._person_prefs", new_callable=AsyncMock, return_value=("alice", prefs)),
+        patch("src.tools.write_memory.create_memory", new_callable=AsyncMock,
+              return_value=(node, curation)) as create,
+        patch("src.tools.write_memory.record_audit_event", new_callable=AsyncMock) as audit,
+        patch("src.tools.write_memory.broadcast_after_write", new_callable=AsyncMock),
+    ):
+        try:
+            result = await write_memory(scope=scope, owner_id="alice-agent", content_type="experiential",
+                                        **kwargs)
+        except ToolError as exc:
+            result = exc
+    return result, create, audit
+
+
+@pytest.mark.asyncio
+async def test_omitted_weight_is_the_persons_default_and_an_explicit_one_wins():
+    _, create, _ = await _write_as_agent(_prefs(weight=0.4), content="Prefers metric units")
+    assert create.call_args.args[0].weight == 0.4
+    _, create, _ = await _write_as_agent(_prefs(weight=0.4), content="Prefers metric units", weight=0.9)
+    assert create.call_args.args[0].weight == 0.9
+
+
+@pytest.mark.asyncio
+async def test_omitted_scope_uses_the_persons_default_and_an_explicit_one_wins():
+    from unittest.mock import patch
+
+    from memoryhub_core.models.schemas import MemoryScope
+
+    with (patch("src.tools.write_memory.PROJECT_ISOLATION_ENABLED", False),
+          patch("src.tools.write_memory.authorize_write", return_value=True)):
+        _, create, _ = await _write_as_agent(_prefs(scope="project"), scope=None,
+                                             content="Project decision", project_id="atlas-p")
+        assert create.call_args.args[0].scope == MemoryScope.PROJECT
+        _, create, _ = await _write_as_agent(_prefs(scope="project"), scope="user",
+                                             content="Private note")
+        assert create.call_args.args[0].scope == MemoryScope.USER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content, prefs, reason", [
+    ("Alice's SALARY review is in March", _prefs(topics=["salary"]), "salary"),
+    ("Call me at 555-123-4567", _prefs(exclude=["personal_data"]), "personal data"),
+])
+async def test_never_store_refuses_the_write_and_audits_a_denial(content, prefs, reason):
+    result, create, audit = await _write_as_agent(prefs, content=content)
+    assert isinstance(result, ToolError) and "Preferences & privacy" in str(result)
+    assert "alice" not in str(result) and reason not in str(result)
+    create.assert_not_called()
+    denied = [c.kwargs for c in audit.call_args_list if c.kwargs["decision"] == "denied"]
+    assert denied and denied[0]["metadata"] == {"blocked_by": "user_preferences", "rule": "never_store"}
+    assert not [c for c in audit.call_args_list if c.kwargs["decision"] == "allowed"]
+
+
+@pytest.mark.asyncio
+async def test_credentials_stay_with_the_secrets_curation_rule():
+    """The profile's "credentials" choice does not pre-empt curation's own block and message."""
+    _, create, _ = await _write_as_agent(_prefs(exclude=["credentials"]), content="token = 'abcdefgh12345678'")
+    create.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_topic_matches_whole_words_only():
+    _, create, _ = await _write_as_agent(_prefs(topics=["art"]), content="The start of the cart")
+    create.assert_called_once()

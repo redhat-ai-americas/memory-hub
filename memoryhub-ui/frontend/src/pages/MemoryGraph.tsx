@@ -38,7 +38,7 @@ const edgeStyle = (t: string) => EDGE_STYLE[t] ?? EDGE_STYLE.related_to;
 export type Layout = 'force' | 'tree';
 const LIMITS = [150, 300, 600, 1000, 1500];
 const PREFER_LABEL: Record<GraphPrefer, string> = { connected: 'most connected', recent: 'newest', weight: 'strongest' };
-type ColorBy = 'scope' | 'recency';
+type ColorBy = 'scope' | 'category';
 type GNode = NodeBrief & { depth: number; degree?: number };
 type GEdge = { id: string; source: string; target: string; type: string };
 type Pos = Record<string, { x: number; y: number }>;
@@ -54,6 +54,26 @@ interface Geometry {
 /* Colour                                                              */
 /* ------------------------------------------------------------------ */
 
+const CATEGORY_COLORS: Record<string, string> = {
+  'personal-preferences': '#5e40be',
+  'operations-knowledge': '#009596',
+  'customer-renewal': '#0066cc',
+  travel: '#ca6c0f',
+  experiential: '#0066cc',
+  knowledge: '#009596',
+  behavioral: '#5e40be',
+  procedural: '#ca6c0f',
+};
+const categoryMeta = (value?: string) => {
+  const key = value?.toLowerCase() ?? '';
+  let hash = 0;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const label = key ? key.split(/[-_\s]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ') : 'Unclassified';
+  return { label, color: CATEGORY_COLORS[key] ?? `hsl(${hash % 360} 66% 40%)` };
+};
+const categoryOf = (node: GNode) => node.domains?.[0] || node.content_type || '';
+
+// Shared with the timeline view; graph nodes no longer use recency colours.
 const RECENCY_STOPS: [number, [number, number, number]][] = [
   [0, [253, 227, 200]],
   [0.4, [248, 178, 106]],
@@ -228,7 +248,10 @@ const MemoryGraph: React.FC<{
   const focusId = p.get('focus') || undefined;
   const depth = Number(p.get('depth') || 2);
   const layout: Layout = p.get('layout') === 'tree' ? 'tree' : 'force';
-  const colorBy: ColorBy = (p.get('color') as ColorBy) || 'scope';
+  const colorBy: ColorBy = p.get('color') === 'category' ? 'category' : 'scope';
+  useEffect(() => {
+    if (p.get('color') === 'recency') setParams({ color: 'scope' }, false);
+  }, [p, setParams]);
   const limit = Number(p.get('glimit') || 300);
   const prefer = (p.get('gprefer') as GraphPrefer) || 'connected';
   const filters = browseParams(p);
@@ -320,11 +343,7 @@ const MemoryGraph: React.FC<{
   const pos = geometry.pos;
   const H = geometry.h;
 
-  const times = useMemo(() => nodes.map((n) => new Date(n.created_at).getTime()), [nodes]);
-  const tMin = times.length ? Math.min(...times) : 0;
-  const tMax = Math.max(Date.now(), ...(times.length ? times : [0]));
-  const recency = (n: GNode) => (tMax === tMin ? 1 : (new Date(n.created_at).getTime() - tMin) / (tMax - tMin));
-  const colorOf = (n: GNode) => (colorBy === 'recency' ? recencyColor(recency(n)) : scopeMeta(n.scope).color);
+  const colorOf = (n: GNode) => (colorBy === 'category' ? categoryMeta(categoryOf(n)).color : scopeMeta(n.scope).color);
 
   const sel = selected ? nodeById[selected] : undefined;
   const neighbours = useMemo(() => {
@@ -372,6 +391,9 @@ const MemoryGraph: React.FC<{
   };
 
   const legendScopes = [...new Set(nodes.map((n) => n.scope))];
+  const legendCategories = [...new Set(nodes.map(categoryOf))].sort((a, b) =>
+    categoryMeta(a).label.localeCompare(categoryMeta(b).label),
+  );
   const orphanCount = nodes.filter((n) => !(degree[n.id] > 0)).length;
   const stats = data
     ? [
@@ -529,9 +551,9 @@ const MemoryGraph: React.FC<{
         <div>
           <p className="fh">Colour nodes by</p>
           <div className="seg full" role="group" aria-label="Colour nodes by">
-            {(['scope', 'recency'] as const).map((c) => (
+            {(['scope', 'category'] as const).map((c) => (
               <button key={c} type="button" className={colorBy === c ? 'on' : ''} aria-pressed={colorBy === c} onClick={() => setParams({ color: c }, false)}>
-                {c === 'scope' ? 'Scope' : 'Recency'}
+                {c === 'scope' ? 'Scope' : 'Category'}
               </button>
             ))}
           </div>
@@ -563,7 +585,7 @@ const MemoryGraph: React.FC<{
               <option value="weight">Strongest (highest weight)</option>
             </select>
             <p className="hint" style={{ margin: '6px 0 0' }}>
-              Large graphs draw slower. Scope and project filters in the memory browser apply to the graph as well.
+              With a project selected, the graph also includes your personal memories so authorized links appear. Other people's private memories stay hidden.
             </p>
           </div>
         )}
@@ -618,7 +640,7 @@ const MemoryGraph: React.FC<{
           {standby ? (
             <div className="gstate">
               <Standby compact={false} title="Waiting for the first memory">
-                The graph draws memories as nodes, coloured by scope or recency, and their provenance, supersession and conflict links as edges.
+                The graph draws memories as nodes, coloured by scope or category, and their provenance, supersession and conflict links as edges.
               </Standby>
             </div>
           ) : active.error && !data ? (
@@ -649,27 +671,29 @@ const MemoryGraph: React.FC<{
                   drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
                 }}
                 onPointerMove={(e) => {
-                  if (!drag.current || !svgRef.current) return;
-                  const scale = W / view.k / svgRef.current.clientWidth;
-                  setView((v) => ({ ...v, x: drag.current!.vx + (e.clientX - drag.current!.x) * scale, y: drag.current!.vy + (e.clientY - drag.current!.y) * scale }));
+                  const start = drag.current;
+                  const svg = svgRef.current;
+                  if (!start || !svg) return;
+                  const scale = W / view.k / svg.clientWidth;
+                  const x = start.vx + (e.clientX - start.x) * scale;
+                  const y = start.vy + (e.clientY - start.y) * scale;
+                  setView((v) => ({ ...v, x, y }));
                 }}
                 onPointerUp={() => (drag.current = null)}
+                onPointerCancel={() => (drag.current = null)}
                 onPointerLeave={() => (drag.current = null)}
                 onClick={(e) => {
                   if (!(e.target as Element).closest('g.node') && focusMode === 'all') setSelected(null);
                 }}
               >
                 <defs>
-                  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
-                    <circle cx="2" cy="2" r="1" fill="#d9d9d9" />
-                  </pattern>
                   {Object.entries({ ar: '#8a8d90', arg: '#3d7317', arr: '#b1380b', arp: '#5e40be' }).map(([id, fill]) => (
                     <marker key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
                       <path d="M0 0L10 5L0 10z" fill={fill} />
                     </marker>
                   ))}
                 </defs>
-                <rect x={-W} y={-H} width={W * 3} height={H * 3} fill="url(#dots)" />
+                <rect x={-W} y={-H} width={W * 3} height={H * 3} fill="#f2f2f2" />
 
                 {layout === 'tree' &&
                   geometry.treeLanes?.map((l) => (
@@ -759,7 +783,7 @@ const MemoryGraph: React.FC<{
                       <g key={n.id} className="node" tabIndex={0} role="button" aria-label={aria} onClick={() => setSelected(n.id)} onDoubleClick={() => setFocus('memory', n.id)} onKeyDown={(e) => e.key === 'Enter' && setSelected(n.id)}>
                         <title>{n.redacted ? `${shortId(n.id)} · content hidden` : n.stub}</title>
                         <circle cx={pt.x} cy={pt.y} r={r} fill={color} fillOpacity={opacity} stroke="#fff" strokeWidth={isFocus ? 4 : 3} />
-                        {(isFocus || isSel) && <circle cx={pt.x} cy={pt.y} r={r + 7} fill="none" stroke={colorBy === 'recency' ? '#b1380b' : color} strokeWidth="2" strokeDasharray="3 4" />}
+                        {(isFocus || isSel) && <circle cx={pt.x} cy={pt.y} r={r + 7} fill="none" stroke={color} strokeWidth="2" strokeDasharray="3 4" />}
                         {showLabel && (
                           <text x={pt.x} y={pt.y + r + 16} textAnchor="middle" fontWeight={isFocus || isSel ? 600 : 400} fill={n.depth > 1 ? '#4d4d4d' : '#151515'} className="glabel">
                             {label}
@@ -798,11 +822,16 @@ const MemoryGraph: React.FC<{
             </>
           ) : (
             <>
-              <b>Recency</b>
-              <span className="muted">{times.length ? new Date(tMin).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}</span>
-              <span className="grad" role="img" aria-label="Light orange for older memories to bright red for the newest" />
-              <span className="muted">Now</span>
-              <span className="muted">Brighter = written more recently</span>
+              <b>Category</b>
+              {legendCategories.map((category) => {
+                const meta = categoryMeta(category);
+                return (
+                  <span key={category || 'unknown'}>
+                    <i style={{ background: meta.color }} />
+                    {meta.label}
+                  </span>
+                );
+              })}
             </>
           )}
           <span style={{ flexBasis: '100%', height: 0 }} />
@@ -833,7 +862,6 @@ const MemoryGraph: React.FC<{
             edges={rawEdges}
             nodeById={Object.fromEntries(rawNodes.map((n) => [n.id, n]))}
             provenance={focusNode && focusNode.id === sel.id ? (data as GraphNeighbourhood).provenance : []}
-            recency={colorBy === 'recency' ? recencyColor(recency(sel)) : undefined}
             focused={focusMode === 'memory' && focusId === sel.id}
             canWrite={sel.capabilities?.write === true}
             onSelect={setSelected}
@@ -877,14 +905,13 @@ const SidePanel: React.FC<{
   edges: GEdge[];
   nodeById: Record<string, GNode>;
   provenance: NodeBrief[];
-  recency?: string;
   focused: boolean;
   canWrite: boolean;
   onSelect: (id: string) => void;
   onClose: () => void;
   onFocus: () => void;
   onRelate: () => void;
-}> = ({ node, content, edges, nodeById, provenance, recency, focused, canWrite, onSelect, onClose, onFocus, onRelate }) => {
+}> = ({ node, content, edges, nodeById, provenance, focused, canWrite, onSelect, onClose, onFocus, onRelate }) => {
   const conns = edges
     .filter((e) => e.source === node.id || e.target === node.id)
     .map((e) => ({ e, other: nodeById[e.source === node.id ? e.target : e.source], out: e.source === node.id }))
@@ -923,10 +950,7 @@ const SidePanel: React.FC<{
           {node.status !== 'active' ? ` · ${node.status}` : ''}
         </dd>
         <dt>Written</dt>
-        <dd style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {recency && <i className="ldot" style={{ background: recency }} />}
-          {fmtRelative(node.created_at)}
-        </dd>
+        <dd>{fmtRelative(node.created_at)}</dd>
         <dt>Degree</dt>
         <dd>{conns.length} connections</dd>
       </dl>
