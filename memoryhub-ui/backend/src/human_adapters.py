@@ -559,14 +559,12 @@ async def _bulk_delete(ids: list[uuid.UUID], db: AsyncSession, access: AccessDep
             await db.rollback()
             raise HTTPException(status_code={"not_found": 404, "forbidden": 403, "conflict": 409}[code],
                                 detail="Memory cannot be deleted")
-        s3_refs_to_delete = result.pop("s3_refs_to_delete", [])
         await db.commit()
     except HTTPException:
         raise
     except Exception:
         await db.rollback()
         raise
-    await delete_s3_contents(s3_refs_to_delete)
     return result
 
 

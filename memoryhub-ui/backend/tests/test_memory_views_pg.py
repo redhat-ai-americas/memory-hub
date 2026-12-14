@@ -27,7 +27,7 @@ from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import ProjectMembership
 from memoryhub_core.models.schemas import MemoryNodeUpdate
-from memoryhub_core.services import memory_views
+from memoryhub_core.services import lifecycle, memory_views
 from memoryhub_core.services import requests as request_service
 from memoryhub_core.services.embeddings import MockEmbeddingService
 from memoryhub_core.services.exceptions import MemoryNotFoundError
@@ -502,6 +502,29 @@ async def test_bulk_delete_reports_each_hidden_item_without_blocking_visible_del
                              "errors": [{"id": str(hidden.id), "code": "not_found"}]}
     assert (await _rows(views, MemoryNode, MemoryNode.id == note.id))[0].deleted_at is not None
     assert (await _rows(views, MemoryNode, MemoryNode.id == hidden.id))[0].deleted_at is None
+
+
+async def test_bulk_soft_delete_retains_s3_content_for_restore(views, monkeypatch):
+    http, act_as, seed = views["http"], views["act_as"], views["seed"]
+    note = await seed("S3-backed note")
+    ref = f"{TENANT}/{note.id}/{note.id}"
+    await _set(views, [note.id], storage_type="s3", content_ref=ref)
+
+    class Storage:
+        def __init__(self):
+            self.deleted = []
+
+        async def delete_contents(self, refs):
+            self.deleted.extend(refs)
+
+    storage = Storage()
+    monkeypatch.setattr(lifecycle, "get_s3_storage_adapter", lambda: storage)
+    act_as("alice")
+    result = await http.post("/api/memories/bulk", json={"action": "delete", "ids": [str(note.id)]})
+    assert result.status_code == 200, result.text
+    stored = (await _rows(views, MemoryNode, MemoryNode.id == note.id))[0]
+    assert stored.deleted_at is not None and stored.content_ref == ref
+    assert storage.deleted == []
 
 
 async def test_bulk_delete_rolls_back_when_audit_insert_fails(views, monkeypatch):

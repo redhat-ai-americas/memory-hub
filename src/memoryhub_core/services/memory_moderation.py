@@ -49,7 +49,6 @@ async def bulk_soft_delete(db: AsyncSession, access: Access, ids: list[uuid.UUID
         raise ValueError("Duplicate memory IDs")
     done = []
     errors = []
-    s3_refs_to_delete = set()
     for memory_id in sorted(ids):
         try:
             async with db.begin_nested():
@@ -62,9 +61,8 @@ async def bulk_soft_delete(db: AsyncSession, access: Access, ids: list[uuid.UUID
                     event_type="memory.delete", scope=node.scope, owner_id=node.owner_id,
                     memory_id=node.id, metadata={"deleted_rows": len(plan.nodes), "bulk": True},
                 )
-                refs = await stage_memory_delete(plan, db)
+                await stage_memory_delete(plan, db)
                 await db.flush()
-            s3_refs_to_delete.update(refs)
             done.append(str(memory_id))
         except MemoryNotFoundError:
             errors.append({"id": str(memory_id), "code": "not_found"})
@@ -73,7 +71,7 @@ async def bulk_soft_delete(db: AsyncSession, access: Access, ids: list[uuid.UUID
             errors.append({"id": str(memory_id), "code": code})
         except (MemoryAlreadyDeletedError, mutation_queries.RelationshipBoundaryError):
             errors.append({"id": str(memory_id), "code": "conflict"})
-    return {"done": done, "errors": errors, "s3_refs_to_delete": sorted(s3_refs_to_delete)}
+    return {"done": done, "errors": errors}
 
 
 async def bulk_set_weight(
