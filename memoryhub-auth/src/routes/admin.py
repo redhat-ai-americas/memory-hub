@@ -464,7 +464,10 @@ async def list_api_keys(
 ) -> list[ApiKeyResponse]:
     client = await _scoped_client(session, client_id, tenant_id, owner)
     keys = (await session.execute(
-        select(ApiKey).where(ApiKey.client_id == client.client_id).order_by(ApiKey.created_at.desc())
+        select(ApiKey).where(
+            ApiKey.client_id == client.client_id,
+            ApiKey.revoked_at.is_(None),
+        ).order_by(ApiKey.created_at.desc())
     )).scalars().all()
     return [_key_to_response(k) for k in keys]
 
@@ -522,13 +525,17 @@ async def revoke_api_key(
         key.revoked_by = body.revoked_by
         _stage_key_audit(session, key=key, client=client, event_type="identity.key_revoked",
                          actor_id=body.revoked_by)
-        try:
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        log.info("Revoked API key %s of client %s", key.prefix, client.client_id)
-    return _key_to_response(key)
+    response = _key_to_response(key)
+    # The audit event is retained, but the credential hash and key row are not.
+    # This also cleans up legacy revoked keys if the endpoint is called again.
+    await session.delete(key)
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    log.info("Revoked and deleted API key %s of client %s", key.prefix, client.client_id)
+    return response
 
 
 @router.post("/verify-api-key", dependencies=[Depends(require_admin_key)])

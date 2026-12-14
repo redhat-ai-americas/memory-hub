@@ -44,6 +44,7 @@ async def service_keys_page(
         ApiKey.tenant_id == tenant_id,
         OAuthClient.tenant_id == tenant_id,
         OAuthClient.identity_type == "service",
+        ApiKey.revoked_at.is_(None),
     )
     visible = (
         select(ApiKey, OAuthClient)

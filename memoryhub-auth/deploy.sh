@@ -213,6 +213,9 @@ cp Containerfile requirements.txt alembic.ini "$BUILD_DIR/"
 cp -R alembic "$BUILD_DIR/"
 cp conftest.py "$BUILD_DIR/" 2>/dev/null || true
 rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' --exclude='.mypy_cache' src/ "$BUILD_DIR/src/"
+mkdir -p "$BUILD_DIR/memoryhub_core"
+cp "$SCRIPT_DIR/../src/memoryhub_core/__init__.py" "$BUILD_DIR/memoryhub_core/"
+cp "$SCRIPT_DIR/../src/memoryhub_core/policy.py" "$BUILD_DIR/memoryhub_core/"
 
 # Fix permissions
 FIXED_COUNT=$(find "$BUILD_DIR" -name "*.py" -perm 600 2>/dev/null | wc -l | tr -d ' ')
