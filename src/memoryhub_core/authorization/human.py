@@ -322,6 +322,15 @@ class Access:
             and not self.hides_content(node)
         )
 
+    def can_see_deleted_metadata(self, node: MemoryNode) -> bool:
+        """Users may see their own deleted rows, while admins never see personal metadata."""
+        return (
+            self.principal.role == "user"
+            and node.tenant_id == self.principal.tenant_id
+            and node.deleted_at is not None
+            and (node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities)
+        )
+
     def can_see_identity_activity(self, identity: str, identity_type: str | None) -> bool:
         """Per-identity activity: counts, hourly use, last use of a client or key.
 
