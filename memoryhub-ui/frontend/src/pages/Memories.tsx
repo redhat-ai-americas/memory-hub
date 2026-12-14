@@ -194,12 +194,12 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
         description={
           isAdmin
             ? 'Search, quarantine, release and delete memories in the scopes you moderate — as a table, a graph of how they connect, or a timeline. What a personal (user-scope) memory says stays private.'
-            : 'Every memory you are allowed to read — your own, and what your projects, campaigns, roles and organization share with you — as a table, a graph of how they connect, or a timeline.'
+            : 'Every memory you are allowed to read — your own, and what your projects, campaigns, roles and organization share with you — as a table, a graph of how they connect, or a timeline. Your own deleted personal memories remain visible to you.'
         }
         actions={
           <>
             <SavedBrowseQueries filters={params} onApply={(filters) => navigate('/memories', savedBrowseParams(filters))} />
-            {view === 'table' && (
+            {view === 'table' && (isAdmin || state.tab !== 'deleted') && (
               <a className={`btn ${isAdmin ? 'bs' : 'bg'}`} href={api.exportUrl(params)} download aria-disabled={standby}>
                 {isAdmin ? 'Export metadata CSV' : 'Export JSONL'}
               </a>
@@ -222,10 +222,8 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                 tabs={[
                   { value: 'current', label: 'Current', count: tabCounts?.current ?? null },
                   { value: 'all', label: 'All versions', count: tabCounts?.all ?? null },
-                  ...(isAdmin ? [
-                  { value: 'quarantined', label: 'Quarantined', count: tabCounts?.quarantined ?? null },
+                  ...(isAdmin ? [{ value: 'quarantined', label: 'Quarantined', count: tabCounts?.quarantined ?? null }] : []),
                   { value: 'deleted', label: 'Deleted', count: tabCounts?.deleted ?? null },
-                  ] : []),
                 ]}
               />
             )}
@@ -594,7 +592,9 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                   : state.tab === 'quarantined'
                     ? 'Memories a moderator holds are listed here until they are released.'
                     : state.tab === 'deleted'
-                      ? 'Soft-deleted memories stay here, with their version chains, for forensics.'
+                      ? isAdmin
+                        ? 'Soft-deleted memories stay here, with their version chains, for forensics.'
+                        : 'Your deleted personal memories appear here and remain readable to you.'
                       : 'Memories appear here as agents write them.'}
               </Empty>
             ) : (
@@ -608,6 +608,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                             type="checkbox"
                             aria-label="Select all"
                             checked={allSelected}
+                            disabled={!isAdmin && state.tab === 'deleted'}
                             onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
                           />
                         </th>
@@ -631,6 +632,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                               type="checkbox"
                               aria-label="Select memory"
                               checked={selected.has(m.id)}
+                              disabled={!isAdmin && state.tab === 'deleted'}
                               onChange={() => {
                                 const next = new Set(selected);
                                 if (next.has(m.id)) next.delete(m.id);
@@ -767,7 +769,7 @@ const Memories: React.FC<{ route: HashRoute }> = ({ route }) => {
                               {(close) => (
                                 <>
                                   <a href={memoryHref(m.id)}>Open</a>
-                                  <a href={buildHash('/memories', { ...Object.fromEntries(p), view: 'graph', gfocus: 'memory', focus: m.id, sel: m.id })}>Open in graph</a>
+                                  {(isAdmin || state.tab !== 'deleted') && <a href={buildHash('/memories', { ...Object.fromEntries(p), view: 'graph', gfocus: 'memory', focus: m.id, sel: m.id })}>Open in graph</a>}
                                   {(m.capabilities?.quarantine || m.capabilities?.unquarantine || m.capabilities?.request_hard_delete) && <hr />}
                                   {m.capabilities?.quarantine && (
                                     <button
