@@ -13,51 +13,39 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from memoryhub_core.authorization.actor import ActorContext
 from memoryhub_core.config import ValkeySettings
+from memoryhub_core.exceptions import EmbeddingContentTooLargeError, EmbeddingServiceError, LifecycleConflictError
 from memoryhub_core.models.memory import MemoryNode
-from memoryhub_core.models.project import Project
+from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, PROJECT_ROLE_LABELS, Project
 from memoryhub_core.models.schemas import MemoryNodeCreate, MemoryNodeUpdate, RelationshipCreate, RelationshipType
-from memoryhub_core.queries import browse as browse_queries
 from memoryhub_core.queries import entities as entity_queries
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import mutations as mutation_queries
 from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.filters import MemoryFilters
-from memoryhub_core.services.admin import quarantine_memory, record_moderation_audit, restore_memory
+from memoryhub_core.services import memory_moderation, memory_views, project_governance
+from memoryhub_core.services.admin import record_moderation_audit
 from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import HttpEmbeddingService
 from memoryhub_core.services.entity import merge_entities, rename_entity
 from memoryhub_core.services.exceptions import (
     CrossTenantRelationshipError,
     CurationBlockedError,
-    LastAdminError,
-    MembershipNotFoundError,
     MemoryAccessDeniedError,
     MemoryNotCurrentError,
     MemoryNotFoundError,
     ProjectAlreadyExistsError,
-    ProjectNotFoundError,
 )
 from memoryhub_core.services.graph import create_relationship
 from memoryhub_core.services.memory import (
     create_memory as core_create_memory,
 )
 from memoryhub_core.services.memory import (
-    report_contradiction as core_report_contradiction,
-)
-from memoryhub_core.services.memory import stage_memory_delete
-from memoryhub_core.services.memory import (
     update_memory as core_update_memory,
 )
-from memoryhub_core.services.project import (
-    add_project_member,
-    get_project_members,
-    remove_project_member,
-)
-from memoryhub_core.services.project import (
-    create_project as core_create_project,
-)
+from memoryhub_core.services.project import get_project_members
 from memoryhub_core.services.valkey_client import ValkeyClient, ValkeyUnavailableError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,11 +53,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.authorization import AccessDep
 from src.config import Settings, get_settings
 from src.database import get_db
-from src.deletion import delete_capabilities, prepare_human_delete
+from src.project_errors import project_errors
 
 router = APIRouter()
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+_actor = ActorContext.from_access  # the person, as the project governance actor
 
 
 class StrictBody(BaseModel):
@@ -78,7 +67,7 @@ class StrictBody(BaseModel):
 
 class ProjectMemberBody(StrictBody):
     user_id: str = Field(min_length=1, max_length=255)
-    role: Literal["member", "admin"] = "member"
+    role: Literal["member", "admin", "viewer"] = "member"
 
 
 class ProjectCreateBody(StrictBody):
@@ -121,17 +110,18 @@ class ReportBody(StrictBody):
 
 
 class BulkBody(StrictBody):
-    action: Literal["quarantine", "restore", "delete", "relate"]
+    action: Literal["quarantine", "restore", "delete", "relate", "weight"]
     ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
     reason: str | None = Field(default=None, max_length=500)
     target_id: uuid.UUID | None = None
     relationship_type: Literal["related_to", "derived_from", "supersedes", "conflicts_with"] | None = None
+    weight: float | None = Field(default=None, ge=0, le=1)
 
 
 class EntityUpdateBody(StrictBody):
-    name: str | None = Field(default=None, min_length=1)
-    entity_type: str | None = None
-    aliases: list[str] | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    entity_type: Literal["person", "organization", "location", "object", "event"] | None = None
+    aliases: list[str] | None = Field(default=None, max_length=50)
 
 
 class EntityMergeBody(StrictBody):
@@ -158,6 +148,27 @@ def get_embedding_service(settings: SettingsDep) -> HttpEmbeddingService:
 EmbeddingDep = Annotated[HttpEmbeddingService, Depends(get_embedding_service)]
 
 
+def get_browse_embedding(settings: SettingsDep) -> HttpEmbeddingService | None:
+    """Leave text and metadata browsing usable without an embedding server."""
+    return _cached_embedding_service(settings.embedding_url) if settings.embedding_url else None
+
+
+BrowseEmbeddingDep = Annotated[HttpEmbeddingService | None, Depends(get_browse_embedding)]
+
+
+async def browse_query_embedding(query: str | None, mode: str, embedding_service) -> list[float] | None:
+    if not query or not query.strip() or mode != "semantic":
+        return None
+    if embedding_service is None:
+        raise HTTPException(status_code=503, detail="Embedding service is not configured")
+    try:
+        return await embedding_service.embed(query.strip())
+    except EmbeddingContentTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except EmbeddingServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+
+
 def _record_human_audit(
     db: AsyncSession, access: AccessDep, event_type: str, scope: str,
     owner_id: str, memory_id: uuid.UUID | None = None, metadata: dict | None = None,
@@ -178,9 +189,14 @@ async def _project(db: AsyncSession, access: AccessDep, name: str, *, lock: bool
     return project
 
 
-async def _membership(db: AsyncSession, access: AccessDep, name: str, *, admin: bool = False) -> bool:
+async def _membership(db: AsyncSession, access: AccessDep, name: str, *, admin: bool = False,
+                      writer: bool = False) -> bool:
     """Recheck a live human membership inside the mutation transaction."""
-    return await project_queries.human_membership(db, access, name, admin=admin)
+    return await project_queries.human_membership(db, access, name, admin=admin, writer=writer)
+
+
+async def _has_owner(db: AsyncSession, name: str) -> bool:
+    return (await project_queries.role_counts(db, name)).get("owner", 0) > 0
 
 
 async def _known_member(db: AsyncSession, settings: Settings, tenant: str, user_id: str) -> bool:
@@ -191,10 +207,21 @@ async def _known_member(db: AsyncSession, settings: Settings, tenant: str, user_
     return await identity_queries.owner_binding_exists(db, user_id, tenant)
 
 
-async def _project_row(db: AsyncSession, access: AccessDep, project: Project, *, summary=None) -> dict:
-    if summary is None:
-        summary = await project_queries.project_summary(db, access, project)
+async def _project_rows(db: AsyncSession, access: AccessDep, projects: list[Project]) -> list[dict]:
+    """Batch project rows: the same aggregates for lists and details."""
+    names = [p.name for p in projects]
+    summaries = await project_queries.project_summaries(db, access, projects)
+    own = await project_queries.own_project_stats(db, access, names)
+    teams = await project_queries.project_teams(db, access.principal.tenant_id, names)
+    owners = await project_queries.project_owners(db, access.principal.tenant_id, names)
+    return [_project_row(access, p, summaries[p.name], own[p.name], teams[p.name], owners[p.name])
+            for p in projects]
+
+
+def _project_row(access: AccessDep, project: Project, summary, own, teams, owners) -> dict:
     member_count, memory_info, campaigns, my_role = summary
+    own_writes, open_contradictions = own
+    quota = project.memory_quota
     return {
         "name": project.name,
         "description": project.description,
@@ -206,15 +233,30 @@ async def _project_row(db: AsyncSession, access: AccessDep, project: Project, *,
         "members": member_count,
         "campaigns": [{"id": str(c.id), "name": c.name, "status": c.status} for c in campaigns],
         "my_role": my_role,
-        "owner": project.created_by,
+        "my_role_label": PROJECT_ROLE_LABELS.get(my_role) if my_role else None,
+        "owner": owners[0] if owners else None,
+        "owners": owners,
+        "archived": project.archived,
+        "archived_at": project.archived_at,
+        "archived_by": project.archived_by,
+        "memory_quota": quota,
+        "memory_policy": project.memory_policy or {},
+        "teams": [{"id": str(t.id), "name": t.name} for t in teams],
+        "can_write": access.can_write_project(project.name) and not project.archived,
+        "can_join": (my_role is None and not project.invite_only and not project.archived),
+        "stats": {
+            "own_writes": own_writes,
+            "quota_used": round(memory_info[0] / quota, 4) if quota else None,
+            "open_contradictions": open_contradictions,
+            "agent_loading": (project.memory_policy or {}).get("agent_loading"),
+        },
     }
 
 
 @router.get("/api/projects")
 async def list_projects(db: DbDep, access: AccessDep, mine: bool = Query(False)):
     projects = await project_queries.visible_projects(db, access, mine=mine)
-    summaries = await project_queries.project_summaries(db, access, projects)
-    items = [await _project_row(db, access, p, summary=summaries[p.name]) for p in projects]
+    items = await _project_rows(db, access, projects)
     return {
         "items": items,
         "total": len(items),
@@ -236,7 +278,7 @@ async def project_detail(name: str, db: DbDep, settings: SettingsDep, access: Ac
     can_read_project_content = is_member and (
         access.principal.role == "user" or "project" in access.moderation_scopes
     )
-    row = await _project_row(db, access, project)
+    [row] = await _project_rows(db, access, [project])
     focus = None
     focus_available = False
     if can_read_project_content and settings.valkey_url:
@@ -252,9 +294,14 @@ async def project_detail(name: str, db: DbDep, settings: SettingsDep, access: Ac
             focus = [{"focus": value, "count": count}
                      for value, count in sorted(focus_counts.items(), key=lambda item: (-item[1], item[0]))]
             focus_available = True
+    my_role, archived = row.get("my_role"), bool(row.get("archived"))
+    is_owner = access.can_own_project(name) and my_role == "owner"
+    can_manage = access.can_manage_project(name) and my_role in PROJECT_MANAGER_ROLES
     row.update({
-        "can_manage": access.principal.role == "admin" and await _membership(db, access, name, admin=True),
-        "can_delete": False,
+        "can_manage": can_manage and not archived,
+        "can_archive": can_manage,
+        "can_grant_owner": is_owner,
+        "can_delete": can_manage and archived and (is_owner or not await _has_owner(db, name)),
         "members_list": await get_project_members(db, name) if can_read_project_details else [],
         "focus_history": focus,
         "focus_available": focus_available,
@@ -275,18 +322,11 @@ async def create_project(body: ProjectCreateBody, db: DbDep, settings: SettingsD
         if not await _known_member(db, settings, access.principal.tenant_id, member.user_id):
             raise HTTPException(status_code=422, detail="Unknown project member")
     try:
-        await core_create_project(
-            db, body.name, access.principal.tenant_id, access.principal.username,
-            description=body.description, invite_only=body.invite_only,
-        )
-        _record_human_audit(db, access, "project.created", "project", access.principal.username,
-                            metadata={"project_id": body.name})
-        for member in members:
-            added = await add_project_member(db, body.name, member.user_id, access.principal.username, member.role)
-            if not added:
-                raise HTTPException(status_code=409, detail="Project member already exists")
-            _record_human_audit(db, access, "project.member_added", "project", access.principal.username,
-                                metadata={"project_id": body.name, "user_id": member.user_id, "role": member.role})
+        with project_errors():
+            await project_governance.create_project(
+                db, _actor(access), body.name, description=body.description,
+                invite_only=body.invite_only, members=tuple((m.user_id, m.role) for m in members),
+            )
         await db.commit()
     except ProjectAlreadyExistsError:
         raise HTTPException(status_code=409, detail="Project already exists") from None
@@ -297,45 +337,26 @@ async def create_project(body: ProjectCreateBody, db: DbDep, settings: SettingsD
 async def add_member(name: str, body: ProjectMemberBody, db: DbDep, settings: SettingsDep, access: AccessDep):
     if access.principal.role != "admin":
         raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    await _project(db, access, name, lock=True)
-    if not await _membership(db, access, name, admin=True):
-        raise HTTPException(status_code=403, detail="Project membership management forbidden")
     if not await _known_member(db, settings, access.principal.tenant_id, body.user_id):
         raise HTTPException(status_code=422, detail="Unknown project member")
-    try:
-        added = await add_project_member(db, name, body.user_id, access.principal.username, body.role)
-    except ProjectNotFoundError:
-        raise HTTPException(status_code=404, detail="Project not found") from None
+    with project_errors():
+        added = await project_governance.add_member(db, _actor(access), name, body.user_id, body.role)
     if not added:
         raise HTTPException(status_code=409, detail="Project member already exists")
-    _record_human_audit(db, access, "project.member_added", "project", access.principal.username,
-                        metadata={"project_id": name, "user_id": body.user_id, "role": body.role})
     await db.commit()
     return {"ok": True}
 
 
 @router.delete("/api/projects/{name}/members/{user_id}", status_code=204)
 async def remove_member(name: str, user_id: str, db: DbDep, access: AccessDep):
-    await _project(db, access, name, lock=True)
+    # People leave on their own; administrators remove others, never themselves here.
     self_leave = access.principal.role == "user" and user_id == access.principal.username
     admin_remove = access.principal.role == "admin" and user_id != access.principal.username
-    if self_leave:
-        if not await _membership(db, access, name):
-            raise HTTPException(status_code=404, detail="Project membership not found")
-    elif admin_remove:
-        if not await _membership(db, access, name, admin=True):
-            raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    else:
+    if not (self_leave or admin_remove):
         raise HTTPException(status_code=403, detail="Project membership management forbidden")
-    try:
-        await remove_project_member(db, name, user_id)
-        _record_human_audit(db, access, "project.member_removed", "project", access.principal.username,
-                            metadata={"project_id": name, "user_id": user_id})
-        await db.commit()
-    except (ProjectNotFoundError, MembershipNotFoundError):
-        raise HTTPException(status_code=404, detail="Project membership not found") from None
-    except LastAdminError:
-        raise HTTPException(status_code=409, detail="Cannot remove the last project admin") from None
+    with project_errors():
+        await project_governance.remove_member(db, _actor(access), name, user_id)
+    await db.commit()
 
 
 async def _node(db: AsyncSession, access: AccessDep, memory_id: uuid.UUID, *, lock: bool = False) -> MemoryNode:
@@ -371,7 +392,7 @@ async def create_memory(body: MemoryCreateBody, db: DbDep, access: AccessDep, em
         if not body.scope_id or body.owner_id not in (None, username, body.scope_id):
             raise HTTPException(status_code=403, detail="Memory scope forbidden")
         await _project(db, access, body.scope_id, lock=True)
-        if not await _membership(db, access, body.scope_id, admin=access.principal.role == "admin"):
+        if not await _membership(db, access, body.scope_id, admin=access.principal.role == "admin", writer=True):
             raise HTTPException(status_code=403, detail="Project write forbidden")
         owner, scope_id = username, body.scope_id
     else:
@@ -461,12 +482,9 @@ async def relate(body: RelationshipBody, db: DbDep, access: AccessDep):
 
 @router.post("/api/memory/{memory_id}/contradictions", status_code=201)
 async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: AccessDep):
-    node = await _node(db, access, memory_id, lock=True)
-    await _require_write(db, access, node)
-    _record_human_audit(db, access, "memory.contradiction_reported", node.scope, node.owner_id, node.id)
     try:
-        unresolved = await core_report_contradiction(
-            memory_id, body.observed_behavior, body.confidence, access.principal.username, db,
+        unresolved = await memory_moderation.report_contradiction(
+            db, access, memory_id, observed_behavior=body.observed_behavior, confidence=body.confidence,
         )
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail="Memory not found") from None
@@ -474,10 +492,22 @@ async def report(memory_id: uuid.UUID, body: ReportBody, db: DbDep, access: Acce
 
 
 @router.post("/api/memories/bulk")
-async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep):
+async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep, embedding: EmbeddingDep):
     """Apply existing Core transitions only after full-set preflight."""
     if len(set(body.ids)) != len(body.ids):
         raise HTTPException(status_code=422, detail="Duplicate memory IDs")
+    if body.action == "weight":
+        if body.weight is None or body.target_id or body.relationship_type:
+            raise HTTPException(status_code=422, detail="Weight is required without relationship options")
+        try:
+            result = await memory_moderation.bulk_set_weight(db, access, body.ids, body.weight, embedding)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+        return result
+    if body.weight is not None:
+        raise HTTPException(status_code=422, detail="Weight is only accepted for the weight action")
     if body.action == "delete":
         if body.target_id or body.relationship_type:
             raise HTTPException(status_code=422, detail="Unexpected relationship options")
@@ -486,54 +516,43 @@ async def moderate_bulk(body: BulkBody, db: DbDep, access: AccessDep):
         if body.target_id is None or body.relationship_type is None:
             raise HTTPException(status_code=422, detail="Target and relationship type required")
         return await _bulk_relate(body.ids, body.target_id, body.relationship_type, db, access)
-    if access.principal.role != "admin":
-        raise HTTPException(status_code=403, detail="Moderation forbidden")
     if body.target_id or body.relationship_type:
         raise HTTPException(status_code=422, detail="Unexpected relationship options")
-    nodes = []
-    for memory_id in sorted(body.ids):
-        node = await _node(db, access, memory_id, lock=True)
-        if not access.can_moderate(node):
-            raise HTTPException(status_code=404, detail="Memory not found")
-        if node.scope == "project" and not await _membership(db, access, node.scope_id, admin=True):
-            raise HTTPException(status_code=404, detail="Memory not found")
-        expected = "active" if body.action == "quarantine" else "quarantined"
-        if node.status != expected:
-            raise HTTPException(status_code=409, detail="Memory status does not permit this transition")
-        nodes.append(node)
-    reason = body.reason.strip() if body.reason else "Dashboard moderation"
-    service = quarantine_memory if body.action == "quarantine" else restore_memory
-    for node in nodes:
-        _record_human_audit(db, access, f"admin.{body.action}", node.scope, node.owner_id, node.id,
-                            {"reason": reason})
-        await service(
-            db, memory_id=node.id, tenant_id=access.principal.tenant_id,
-            actor_id=access.principal.username, actor_type="user", reason=reason, commit=False,
-        )
+    try:
+        nodes = await memory_moderation.set_quarantine(db, access, body.ids, action=body.action, reason=body.reason)
+    except MemoryAccessDeniedError:
+        raise HTTPException(status_code=403, detail="Moderation forbidden") from None
+    except MemoryNotFoundError:
+        raise HTTPException(status_code=404, detail="Memory not found") from None
+    except LifecycleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    previous = "active" if body.action == "quarantine" else "quarantined"
+    reason = body.reason.strip() if body.reason and body.reason.strip() else memory_moderation.DEFAULT_REASON
     await db.commit()
     for node in nodes:
         record_moderation_audit(
             body.action, actor_id=access.principal.username, actor_type="user",
-            tenant_id=access.principal.tenant_id, memory_id=node.id,
-            previous_status="active" if body.action == "quarantine" else "quarantined",
-            reason=reason,
+            tenant_id=access.principal.tenant_id, memory_id=node.id, previous_status=previous, reason=reason,
         )
     return {"done": [str(node.id) for node in nodes], "errors": []}
 
 
 async def _bulk_delete(ids: list[uuid.UUID], db: AsyncSession, access: AccessDep) -> dict:
-    """Authorize through Core preflight, then commit one audited transaction."""
-    plan = await prepare_human_delete(db, access, ids)
-    for node in plan.roots:
-        _record_human_audit(db, access, "memory.delete", node.scope, node.owner_id, node.id,
-                            {"deleted_rows": len(plan.nodes), "bulk": True})
+    """Translate Core item errors and commit the audited batch once."""
     try:
-        await stage_memory_delete(plan, db)
+        result = await memory_moderation.bulk_soft_delete(db, access, ids)
+        if not result["done"] and result["errors"]:
+            code = result["errors"][0]["code"]
+            await db.rollback()
+            raise HTTPException(status_code={"not_found": 404, "forbidden": 403, "conflict": 409}[code],
+                                detail="Memory cannot be deleted")
         await db.commit()
+    except HTTPException:
+        raise
     except Exception:
         await db.rollback()
         raise
-    return {"done": [str(node.id) for node in plan.roots], "errors": []}
+    return result
 
 
 async def _bulk_relate(ids: list[uuid.UUID], target_id: uuid.UUID,
@@ -590,6 +609,7 @@ def _human_can_see_content(access: AccessDep, memory: MemoryNode) -> bool:
 async def browse_memories(
     db: DbDep,
     access: AccessDep,
+    embedding_service: BrowseEmbeddingDep,
     tab: Literal["current", "all", "quarantined", "deleted"] = "current",
     q: str | None = None,
     mode: Literal["semantic", "text", "metadata"] = "semantic",
@@ -610,53 +630,84 @@ async def browse_memories(
     per_page: int = Query(20, ge=1, le=100),
 ):
     """Read existing memories with the same human scope as other BFF reads."""
-    query = MemoryFilters(tab=tab, q=q, mode=mode, scope=scope, actor=actor,
-        project=project, domain=domain, min_weight=min_weight, max_weight=max_weight,
-        created_from=created_from, created_to=created_to, branch_type=branch_type, flag=flag, entity=entity)
-    total, memories, branch_counts, report_counts, entities_by_memory, search_mode = await browse_queries.browse_page(
-        db, access, query, sort=sort, order=order, page=page, per_page=per_page,
+    embedding = await browse_query_embedding(q, mode, embedding_service)
+    return await memory_views.browse(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        sort=sort, order=order, page=page, per_page=per_page, query_embedding=embedding,
     )
-    deletable = await delete_capabilities(db, access, memories)
-    items = []
-    for memory in memories:
-        hidden = not _human_can_see_content(access, memory)
-        writable = access.can_write(memory) and (
-            memory.scope != "project" or memory.scope_id in (
-                access.human_projects if access.principal.role == "user" else access.human_project_admins
-            )
-        )
-        moderatable = access.can_moderate(memory) and (
-            memory.scope != "project" or memory.scope_id in access.human_project_admins
-        )
-        branches = branch_counts.get(memory.id, Counter())
-        items.append({
-            "id": str(memory.id), "stub": "Content hidden" if hidden else memory.stub,
-            "content_preview": "" if hidden else memory.content[:240],
-            "scope": memory.scope, "scope_id": memory.scope_id,
-            "owner_id": access.visible_identity(memory.owner_id),
-            "actor_id": access.visible_identity(memory.actor_id),
-            "driver_id": access.visible_identity(memory.driver_id),
-            "domains": [] if hidden else (memory.domains or []),
-            "weight": memory.weight, "version": memory.version,
-            "is_current": memory.is_current, "status": memory.status,
-            "content_type": memory.content_type,
-            "branch_count": sum(branches.values()),
-            "branch_summary": [{"type": kind, "count": count} for kind, count in branches.items()],
-            "open_contradictions": report_counts.get(memory.id, 0),
-            "near_duplicate": None, "created_at": memory.created_at,
-            "updated_at": memory.updated_at, "deleted_at": memory.deleted_at,
-            "relevant_until": memory.relevant_until, "score": None,
-            "entities": [] if hidden else entities_by_memory.get(memory.id, []),
-            "entity_count": 0 if hidden else len(entities_by_memory.get(memory.id, [])),
-            "redacted": hidden,
-            "capabilities": {"write": writable, "moderate": moderatable},
-            "can_delete": deletable[memory.id],
-        })
-    tabs, facets = await browse_queries.browse_facets(db, access)
-    return {"items": items, "total": total, "page": page, "per_page": per_page,
-            "search_mode": search_mode, "metadata_only": access.principal.role == "admin",
-            "hidden_scopes": ["user", "enterprise"] if access.principal.role == "admin" else [],
-            "tab_counts": tabs, "facets": facets}
+
+
+def _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+             created_from, created_to, branch_type, flag, entity) -> MemoryFilters:
+    return MemoryFilters(tab=tab, q=q.strip() or None if q else None, mode=mode, scope=scope, actor=actor,
+                         project=project, domain=domain,
+                         min_weight=min_weight, max_weight=max_weight, created_from=created_from,
+                         created_to=created_to, branch_type=branch_type, flag=flag, entity=entity)
+
+
+@router.get("/api/memories/timeline")
+async def memory_timeline(
+    db: DbDep,
+    access: AccessDep,
+    tab: Literal["current", "all", "quarantined", "deleted"] = "current",
+    q: str | None = None,
+    mode: Literal["semantic", "text", "metadata"] = "semantic",
+    scope: list[str] | None = Query(None),
+    actor: list[str] | None = Query(None),
+    project: str | None = None,
+    domain: list[str] | None = Query(None),
+    min_weight: float | None = Query(None, ge=0, le=1),
+    max_weight: float | None = Query(None, ge=0, le=1),
+    created_from: date | None = None,
+    created_to: date | None = None,
+    branch_type: str | None = None,
+    flag: list[str] | None = Query(None),
+    entity: uuid.UUID | None = None,
+    bucket: Literal["day", "week", "month"] = "day",
+    field: Literal["created", "updated"] = "created",
+    start: date | None = Query(None, alias="from"),
+    end: date | None = Query(None, alias="to"),
+):
+    """Memories per period over the same selection as the browser."""
+    return await memory_views.timeline(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        bucket=bucket, field=field, start=start, end=end,
+    )
+
+
+@router.get("/api/memories/timeline/points")
+async def memory_timeline_points(
+    db: DbDep,
+    access: AccessDep,
+    tab: Literal["current", "all", "quarantined", "deleted"] = "current",
+    q: str | None = None,
+    mode: Literal["semantic", "text", "metadata"] = "semantic",
+    scope: list[str] | None = Query(None),
+    actor: list[str] | None = Query(None),
+    project: str | None = None,
+    domain: list[str] | None = Query(None),
+    min_weight: float | None = Query(None, ge=0, le=1),
+    max_weight: float | None = Query(None, ge=0, le=1),
+    created_from: date | None = None,
+    created_to: date | None = None,
+    branch_type: str | None = None,
+    flag: list[str] | None = Query(None),
+    entity: uuid.UUID | None = None,
+    # Query parameters arrive as strings. An integer Literal rejects "0"
+    # before Core sees it, even though the UI sends a valid period.
+    days: int = Query(0, ge=0, le=365),
+    field: Literal["created", "updated"] = "created",
+    max_items: int = Query(1500, ge=1, le=1500),
+):
+    if days not in (0, 7, 30, 90, 365):
+        raise HTTPException(status_code=422, detail="days must be one of 0, 7, 30, 90, or 365")
+    return await memory_views.timeline_points(
+        db, access, _filters(tab, q, mode, scope, actor, project, domain, min_weight, max_weight,
+                             created_from, created_to, branch_type, flag, entity),
+        days=days, field=field, max_items=max_items,
+    )
 
 
 def _entity_type(node: MemoryNode) -> str:
@@ -767,18 +818,23 @@ async def update_entity(entity_id: uuid.UUID, body: EntityUpdateBody, db: DbDep,
                         access: AccessDep, embedding: EmbeddingDep):
     entity = await _entity(db, access, entity_id, lock=True)
     await _entity_mutation_sources(db, access, entity)
-    if (not body.name or body.name == entity.content or
-            (body.entity_type is not None and body.entity_type != _entity_type(entity)) or
-            (body.aliases is not None and sorted(body.aliases) != sorted(_aliases(entity)))):
-        raise HTTPException(status_code=422, detail="Only an existing entity name can be changed")
-    _record_human_audit(db, access, "entity.renamed", "entity", entity.owner_id, entity.id)
+    new_name = body.name if body.name is not None else entity.content
+    if (new_name.strip().lower() == entity.content.lower()
+            and (body.entity_type is None or body.entity_type == _entity_type(entity))
+            and (body.aliases is None or sorted(set(body.aliases)) == sorted(_aliases(entity)))):
+        raise HTTPException(status_code=422, detail="Entity details are unchanged")
     try:
         changed = await rename_entity(
-            entity_id, body.name, db, embedding,
+            entity_id, new_name, db, embedding,
             tenant_id=access.principal.tenant_id, owner_id=access.principal.username,
+            new_entity_type=body.entity_type, new_aliases=body.aliases,
         )
-    except ValueError:
-        raise HTTPException(status_code=409, detail="Entity rename rejected") from None
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception:
+        await db.rollback()
+        raise
     value = changed["entity"]
     return {"id": value["id"], "name": value["content"],
             "entity_type": value["entity_type"], "aliases": value["aliases"]}

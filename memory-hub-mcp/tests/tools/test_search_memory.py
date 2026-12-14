@@ -5,7 +5,6 @@ from datetime import UTC
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 import src.tools.auth as auth_mod
 from src.tools.search_memory import search_memory
 
@@ -33,8 +32,8 @@ def test_search_memory_has_required_parameters():
     assert params["query"].default is inspect.Parameter.empty
     # optional params have defaults
     assert params["scope"].default is None
-    assert params["max_results"].default == 10
-    assert params["weight_threshold"].default == 0.0
+    assert params["max_results"].default is None
+    assert params["weight_threshold"].default is None
     assert params["current_only"].default is True
 
 
@@ -799,7 +798,7 @@ async def test_search_memory_new_parameters_have_defaults():
     assert "include_branches" in params
     assert params["include_branches"].default is False
     assert "max_response_tokens" in params
-    assert params["max_response_tokens"].default == 4000
+    assert params["max_response_tokens"].default is None
 
 
 # ---------------------------------------------------------------------------
@@ -817,7 +816,7 @@ def test_search_memory_focus_parameters_have_defaults():
     assert "focus" in params
     assert params["focus"].default is None
     assert "session_focus_weight" in params
-    assert params["session_focus_weight"].default == 0.4
+    assert params["session_focus_weight"].default is None
 
 
 def _fake_focused_bundle(
@@ -1824,7 +1823,12 @@ def test_search_includes_entity_scope_when_explicit():
     has_entity_match = False
     for f in filters:
         clause_str = str(f.compile(compile_kwargs={"literal_binds": True}))
-        if "scope" in clause_str.lower() and "entity" in clause_str.lower() and "=" in clause_str and "!=" not in clause_str:
+        if (
+            "scope" in clause_str.lower()
+            and "entity" in clause_str.lower()
+            and "=" in clause_str
+            and "!=" not in clause_str
+        ):
             has_entity_match = True
             break
 
@@ -1924,6 +1928,7 @@ class TestCompactEntryHonestyFlags:
         from datetime import datetime
 
         from src.tools.search_memory import _compact_entry
+
         from memoryhub_core.models.schemas import MemoryNodeRead, MemoryScope, StorageType
 
         node = MemoryNodeRead(
@@ -2682,3 +2687,28 @@ async def test_s3_hydration_then_budget_degrades_to_stub():
     # The stub must not leak the hydrated (huge) content -- _to_stub()
     # discards it, falling back to the original truncated prefix.
     assert entry["content"] == "big item"
+
+
+@pytest.mark.asyncio
+async def test_search_memory_runs_the_shared_core_pipeline():
+    """The tool and the dashboard playground rank through one Core pipeline (#714)."""
+    from memoryhub_core.services.search import SearchOutcome
+
+    page = [_fake_search_result("shared pipeline", 0.5)]
+    with patch(
+        "src.tools.search_memory.run_search",
+        new_callable=AsyncMock,
+        return_value=SearchOutcome(results=page, total_matching=1),
+    ) as pipeline:
+        result = await _patched_search_call(
+            page, 1, domains=["React"], graph_depth=2, mode="index", raw_results=True,
+            disabled_signals=["keyword"], owner_id="",
+        ).run()
+    options, grants = pipeline.await_args.args[2], pipeline.await_args.args[3]
+    assert (options.domains, options.graph_depth, options.mode, options.owner_id) == (["React"], 2, "index", None)
+    assert options.disabled_signals == ["keyword"]
+    assert grants.tenant_id == "default"
+    # The tool resolves the retrieval functions at call time, so patches still apply.
+    backend = pipeline.await_args.kwargs["backend"]
+    assert backend.search.__class__.__name__ == "AsyncMock"
+    assert result["total_matching"] == 1 and len(result["results"]) == 1
