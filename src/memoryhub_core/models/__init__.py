@@ -1,5 +1,6 @@
 """Memory data models (Pydantic + SQLAlchemy)."""
 
+from memoryhub_core.models.agent_owner import AgentOwner
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.models.base import Base, TimestampMixin
 from memoryhub_core.models.campaign import Campaign, CampaignMembership
@@ -14,6 +15,7 @@ from memoryhub_core.models.curation import CuratorRule
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.project import Project, ProjectMembership
 from memoryhub_core.models.reconciliation import ReconciliationDecision
+from memoryhub_core.models.requests import ReviewRequest
 from memoryhub_core.models.role import RoleAssignment
 from memoryhub_core.models.schemas import (
     AccessLevel,
@@ -59,6 +61,7 @@ from memoryhub_core.models.utils import generate_stub
 
 __all__ = [
     "AccessLevel",
+    "AgentOwner",
     "AuditLog",
     "Base",
     "Campaign",
@@ -103,6 +106,7 @@ __all__ = [
     "RelationshipCreate",
     "RelationshipRead",
     "RelationshipType",
+    "ReviewRequest",
     "RoleAssignment",
     "RoleAssignmentCreate",
     "RoleAssignmentRead",
