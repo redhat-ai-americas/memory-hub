@@ -81,6 +81,7 @@ Published to PyPI as [`memoryhub-cli`](https://pypi.org/project/memoryhub-cli/).
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: The generated rule file's memory-hygiene section references `prompts/extraction-guidelines.md` (version 1.0). Run `memoryhub config regenerate` to refresh an existing rule file.
 - **SessionStart diagnostics (#655)**: Generated hooks explain why MemoryHub
   memories could not be loaded and recommend a recovery action while allowing
   the session to start.

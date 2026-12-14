@@ -34,6 +34,8 @@ def test_prompt_consumers_reference_the_guidance_version():
         ROOT / "memory-hub-mcp/src/tools/write_memory.py",
         ROOT / "memory-hub-mcp/src/tools/memory.py",
         ROOT / "memory-hub-mcp/src/tools/update_memory.py",
+        ROOT / "memory-hub-mcp/SYSTEM_PROMPT.md",
+        ROOT / "memoryhub-cli/src/memoryhub_cli/project_config.py",
         ROOT / "memoryhub-local/src/memoryhub_local/services/extraction.py",
         ROOT / "memoryhub-local/src/memoryhub_local/tools/memory.py",
         ROOT / "sdk/src/memoryhub/extraction/base.py",
