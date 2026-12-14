@@ -15,6 +15,7 @@ from memoryhub_core.queries import curation as rule_queries
 from memoryhub_core.queries import identities as identity_queries
 from memoryhub_core.queries import memories as memory_queries
 from memoryhub_core.queries import summaries as summary_queries
+from memoryhub_core.services import memory_views, user_prefs
 from memoryhub_core.services.curation.rules import delete_current_rule, insert_rule, revise_rule
 from memoryhub_core.services.exceptions import (
     ContradictionAlreadyInStateError,
@@ -22,9 +23,7 @@ from memoryhub_core.services.exceptions import (
     ContradictionSelfReviewError,
     MemoryNotFoundError,
 )
-from memoryhub_core.services.memory import (
-    get_memory_history as get_memory_history_service,
-)
+from memoryhub_core.services.identities import record_identity_event
 from memoryhub_core.services.memory import (
     review_contradiction,
     stage_memory_delete,
@@ -36,6 +35,7 @@ from src.config import Settings, get_settings
 from src.database import get_db
 from src.deletion import prepare_human_delete
 from src.human_adapters import _record_human_audit
+from src.identity_views import identity_view
 from src.schemas import (
     ApiKeyRotatedResponse,
     AuthStatusResponse,
@@ -112,6 +112,7 @@ async def _admin_request(
     json_body: dict | None = None,
     tenant_id: str | None = None,
     owner: str | None = None,
+    extra_params: dict[str, str] | None = None,
 ) -> httpx.Response:
     """Make an authenticated request to the auth service admin API."""
     if not settings.auth_service_url:
@@ -126,6 +127,8 @@ async def _admin_request(
         params["tenant_id"] = tenant_id
     if owner is not None:
         params["owner"] = owner
+    if extra_params:
+        params.update(extra_params)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.request(
@@ -192,6 +195,7 @@ async def get_me(access: AccessDep, settings: SettingsDep, response: Response):
         project_ids = sorted(access.human_project_admins)
     return MeResponse(
         username=principal.username,
+        user_id=principal.user_id,
         name=principal.username,
         email=None,
         initials=principal.username[:2].upper(),
@@ -453,64 +457,28 @@ async def get_memory(memory_id: str, db: DbDep, settings: SettingsDep, access: A
 async def get_memory_history(memory_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     """Return the full version chain for a memory, newest first.
 
-    Delegates to ``memoryhub.services.memory.get_memory_history`` so the
-    walker is bidirectional and a middle-version ID still returns the
-    entire chain. Previously this endpoint hand-rolled a backward-only
-    walker that was a parallel copy of the bug fixed in #49 at the
-    service layer. See #63.
-
-    Phase 6 (#46): forwards ``settings.ui_tenant_id`` to the service so
-    cross-tenant history lookups raise ``MemoryNotFoundError`` (which the
-    BFF translates to a 404), matching the service-layer semantics and
-    avoiding existence leaks across tenants.
+    The chain comes from the same walker as MCP (``services.memory.get_memory_history``),
+    so any version ID returns the whole chain (#63). Core
+    ``services.memory_views.memory_versions`` applies the human policy to
+    every version; a memory outside the tenant or the policy is a 404.
     """
     try:
         parsed_id = uuid.UUID(memory_id)
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Invalid UUID: {memory_id!r}") from None
 
-    seed = await memory_queries.get_memory_row(
-        db, parsed_id, access.principal.tenant_id, live=True, access=access,
-    )
-    if seed is None:
-        raise HTTPException(status_code=404, detail=f"Memory {memory_id!r} not found")
-    access.require_read(seed)
-
     try:
-        # Large max_versions preserves the BFF's unpaginated contract.
-        # Version chains are realistically 10s of entries; pagination at
-        # the BFF layer is future work and not part of the #63 walker fix.
-        result = await get_memory_history_service(
-            memory_id=parsed_id,
-            session=db,
-            tenant_id=settings.ui_tenant_id,
-            max_versions=10_000,
-        )
+        # Core reauthorizes every version with the memory's own rule, so an
+        # ownership or scope change along the chain never exposes an older row.
+        result = await memory_views.memory_versions(db, access, parsed_id, limit=10_000)
     except MemoryNotFoundError:
         raise HTTPException(status_code=404, detail=f"Memory {memory_id!r} not found") from None
-
-    # Core's public history entries intentionally omit owner/scope fields.
-    # Re-read the underlying rows with the human policy before returning any
-    # version content; checking only the seed would expose changed ownership.
-    versions = result["versions"]
-    visible_rows = {}
-    if versions:
-        version_rows = await memory_queries.memory_rows(
-            db, [version.id for version in versions], access.principal.tenant_id, access=access,
-        )
-        visible_rows = {row.id: row for row in version_rows
-                        if row.deleted_at is None and access.can_read(row)}
-
     return [
         VersionEntry(
-            id=str(v.id),
-            version=v.version,
-            is_current=v.is_current,
-            stub="Content hidden" if access.hides_content(visible_rows[v.id]) else v.stub,
-            content="" if access.hides_content(visible_rows[v.id]) else v.content,
-            created_at=v.created_at,
+            id=v["id"], version=v["version"], is_current=v["is_current"], stub=v["stub"],
+            content=v["content"], created_at=v["created_at"],
         )
-        for v in versions if v.id in visible_rows
+        for v in result["versions"]
     ]
 
 
@@ -576,6 +544,13 @@ def _client_capabilities(access: AccessDep) -> dict:
     }
 
 
+async def _client_policy(db: AsyncSession, tenant_id: str) -> dict:
+    """Load client policy without coupling route unit-test doubles to SQLAlchemy."""
+    if isinstance(db, AsyncSession):
+        return await user_prefs.tenant_policy(db, tenant_id)
+    return user_prefs.validate_tenant(user_prefs.BUILTIN_TENANT)
+
+
 def _client_scopes_allowed(access: AccessDep, scopes: list[str], identity_type: str) -> None:
     # Human role alone cannot grant project/organizational/service-wide writes:
     # the current client model has no per-client project or object grant.
@@ -592,8 +567,13 @@ def _client_scopes_allowed(access: AccessDep, scopes: list[str], identity_type: 
 
 
 def _with_ownership(client: dict, access: AccessDep, *, owned: bool | None = None) -> dict:
-    """Tell the UI whether this human owns the client (rotation needs ownership)."""
-    return {**client, "owned": client.get("client_id") in access.agents if owned is None else owned}
+    """Tell the UI whether this human owns the client (rotation needs ownership), its owner and last use."""
+    view = identity_view(access, client)
+    return {
+        **client, "owned": client.get("client_id") in access.agents if owned is None else owned,
+        "bound": view["bound"], "active": view["active"],
+        "last_used_at": view["last_used_at"], "status": view["status"],
+    }
 
 
 async def _authorize_client(
@@ -645,6 +625,7 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
     if access.principal.role == "user" and body.identity_type != "user":
         raise HTTPException(status_code=403, detail="Only user agents can be created")
     _client_scopes_allowed(access, body.default_scopes, body.identity_type)
+    policy = await _client_policy(db, access.principal.tenant_id)
     await _reject_existing_identity_claim(db, settings, body.client_id, access.principal.tenant_id)
     payload = body.model_dump()
     payload["tenant_id"] = access.principal.tenant_id
@@ -652,6 +633,7 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
     # Admin-created clients are service-only until the product has a trusted
     # way to assign a user-type client to the intended person.
     payload["owner"] = access.principal.username
+    payload["api_key_lifetime_days"] = policy["quotas"]["key_lifetime_days"]
     resp = await _admin_request(
         settings, "POST", "/admin/clients",
         json_body=payload, tenant_id=access.principal.tenant_id,
@@ -661,7 +643,9 @@ async def create_client(body: CreateClientRequest, db: DbDep, settings: Settings
 
 
 @router.patch("/api/clients/{client_id}", response_model=ClientResponse)
-async def update_client(client_id: str, body: UpdateClientRequest, settings: SettingsDep, access: AccessDep):
+async def update_client(
+    client_id: str, body: UpdateClientRequest, db: DbDep, settings: SettingsDep, access: AccessDep,
+):
     payload = body.model_dump(exclude_none=True)
     client = await _authorize_client(settings, access, client_id)
     if (access.principal.role == "admin" and body.default_scopes is not None
@@ -680,12 +664,20 @@ async def update_client(client_id: str, body: UpdateClientRequest, settings: Set
         json_body=payload, tenant_id=access.principal.tenant_id,
         owner=access.principal.username if client_id in access.agents else None,
     )
+    if body.active is not None and body.active != client.get("active"):
+        # The auth service has applied the change; record who suspended or resumed the identity.
+        record_identity_event(db, access, "identity.resumed" if body.active else "identity.suspended",
+                              client_id, client.get("owner"))
+        await db.commit()
     return _with_ownership(resp.json(), access)
 
 
 @router.post("/api/clients/{client_id}/rotate-secret", response_model=SecretRotatedResponse)
-async def rotate_client_secret(client_id: str, settings: SettingsDep, access: AccessDep):
+async def rotate_client_secret(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
+    policy = await _client_policy(db, access.principal.tenant_id)
+    if policy["quotas"]["connection_methods"] == "keys":
+        raise HTTPException(status_code=403, detail="OAuth client credentials are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
     if access.principal.role == "admin" and client_id not in access.agents:
         raise HTTPException(status_code=403, detail="Another agent's credentials are protected")
@@ -693,13 +685,17 @@ async def rotate_client_secret(client_id: str, settings: SettingsDep, access: Ac
         settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/rotate-secret",
         tenant_id=access.principal.tenant_id,
         owner=access.principal.username,
+        extra_params={"api_key_lifetime_days": str(policy["quotas"]["key_lifetime_days"])},
     )
     return resp.json()
 
 
 @router.post("/api/clients/{client_id}/rotate-api-key", response_model=ApiKeyRotatedResponse)
-async def rotate_api_key(client_id: str, settings: SettingsDep, access: AccessDep):
+async def rotate_api_key(client_id: str, db: DbDep, settings: SettingsDep, access: AccessDep):
     client = await _authorize_client(settings, access, client_id)
+    policy = await _client_policy(db, access.principal.tenant_id)
+    if policy["quotas"]["connection_methods"] == "oauth":
+        raise HTTPException(status_code=403, detail="API keys are disabled for this tenant")
     _client_scopes_allowed(access, client["default_scopes"], client["identity_type"])
     if access.principal.role == "admin" and client_id not in access.agents:
         raise HTTPException(status_code=403, detail="Another agent's credentials are protected")
@@ -707,6 +703,7 @@ async def rotate_api_key(client_id: str, settings: SettingsDep, access: AccessDe
         settings, "POST", f"/admin/clients/{quote(client_id, safe='')}/rotate-api-key",
         tenant_id=access.principal.tenant_id,
         owner=access.principal.username,
+        extra_params={"api_key_lifetime_days": str(policy["quotas"]["key_lifetime_days"])},
     )
     return resp.json()
 

@@ -14,6 +14,7 @@ from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.services.curation.rules import load_rules, seed_default_rules
 from memoryhub_core.services.curation.scanner import scan_content, scan_with_custom_patterns
 from memoryhub_core.services.curation.similarity import check_similarity
+from memoryhub_core.services.user_prefs import tenant_policy
 
 # Actions that immediately halt the pipeline and block the write.
 _TERMINAL_ACTIONS = {"block", "quarantine", "reject_with_pointer"}
@@ -39,7 +40,7 @@ async def run_curation_pipeline(
     tenant_id: str,
     reject_threshold: float = 0.98,
     flag_threshold: float = 0.80,
-    gate_threshold: float = 0.90,
+    gate_threshold: float | None = None,
     force: bool = False,
     commit_seed: bool = True,
 ) -> dict:
@@ -79,6 +80,10 @@ async def run_curation_pipeline(
     blocked by a tenant-B rule, nor can it see a tenant-B near-duplicate
     in ``similar_count``/``nearest_id``. Phase 4 (#46).
     """
+    if gate_threshold is None:
+        policy = await tenant_policy(session, tenant_id)
+        gate_threshold = policy["curation"]["auto_quarantine_score"]
+
     if not commit_seed or tenant_id not in _seeded_tenants:
         await seed_default_rules(session, tenant_id=tenant_id, commit=commit_seed)
         if commit_seed:
