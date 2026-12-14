@@ -942,3 +942,9 @@ a.btn.disabled { opacity: .5; pointer-events: none; }
 .retrieval-ops .retrieval-stage { display: grid; grid-template-columns: minmax(90px, 150px) minmax(60px, 1fr) 70px; align-items: center; gap: 12px; margin: 12px 0; font-size: 13px; }
 .retrieval-ops .retrieval-track { height: 9px; background: #eee; border-radius: 8px; overflow: hidden; }
 .retrieval-ops .retrieval-track i { display: block; height: 100%; background: #0066cc; border-radius: inherit; }
+
+.accounts-table table { min-width: 1060px; table-layout: fixed; }
+.accounts-table td { vertical-align: middle; }
+.accounts-table td:first-child { overflow-wrap: anywhere; }
+.accounts-table .row-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.accounts-table .row-links .link-btn { white-space: nowrap; }

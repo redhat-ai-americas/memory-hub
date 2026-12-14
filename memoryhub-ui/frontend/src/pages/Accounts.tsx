@@ -8,6 +8,12 @@ import { errorMessage } from '@/utils/format';
 
 type Tab = 'people' | 'teams' | 'invites' | 'policy';
 
+const accountStatus = (status: AccountRow['status']) => {
+  const label = status === 'not_signed_in' ? 'not signed in' : status === 'disabled' ? 'suspended' : 'active';
+  const tone = status === 'not_signed_in' ? 'id-stale' : status === 'disabled' ? 'id-revoked' : 'id-active';
+  return <span className={`lbl id-st ${tone}`}>{label}</span>;
+};
+
 /** OpenShift grants decide access; the local profile can only be suspended. */
 const Accounts: React.FC = () => {
   const { me } = useApp();
@@ -97,14 +103,16 @@ const Accounts: React.FC = () => {
             <option value="">Status: any</option><option value="active">Active</option><option value="disabled">Suspended</option><option value="not_signed_in">Not signed in</option>
           </select>
         </div>
-        <section className="card" aria-label="People">
-          {!rows.length ? <Empty title="No people match">OpenShift grants and signed-in profiles appear here.</Empty> : <div className="scroll"><table className="tbl mid"><thead><tr>
+        <section className="card accounts-table" aria-label="People">
+          {!rows.length ? <Empty title="No people match">OpenShift grants and signed-in profiles appear here.</Empty> : <div className="scroll"><table className="tbl mid"><colgroup>
+            <col style={{ width: '18%' }} /><col style={{ width: '18%' }} /><col style={{ width: '19%' }} /><col style={{ width: '16%' }} /><col style={{ width: '29%' }} />
+          </colgroup><thead><tr>
             <th>Person</th><th>Tenant role</th><th>Grant source</th><th>Status</th><th>Actions</th>
           </tr></thead><tbody>{rows.map((row) => <tr key={row.username}>
             <td><b>{row.username}</b>{row.username === me?.username && <span className="sm muted"> (you)</span>}</td>
             <td>{row.role === 'admin' ? <span className="lbl role-pa">Platform admin</span> : row.role === 'user' ? <span className="lbl blue">User</span> : <span className="muted">No direct role</span>}</td>
             <td>{row.role_source === 'external' ? 'External binding' : row.role_source === 'direct' ? 'Dashboard binding' : row.role_source === 'lists' ? 'Deployment list' : 'Profile only'}</td>
-            <td>{row.status === 'not_signed_in' ? 'Not signed in' : row.status === 'disabled' ? 'Suspended' : 'Active'}</td>
+            <td>{accountStatus(row.status)}</td>
             <td className="row-links">
               {policy.data?.signup_mode === 'rbac' && row.role_source !== 'external' && row.username !== me?.username && <>
                 {row.role !== 'user' && <button className="link-btn" disabled={busy === row.username} onClick={() => setRole(row, 'user')}>Grant user</button>}
