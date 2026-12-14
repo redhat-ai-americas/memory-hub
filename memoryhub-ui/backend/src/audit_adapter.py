@@ -48,8 +48,12 @@ def _label(event_type: str) -> str:
 
 
 async def _readable_memory(db: AsyncSession, access: Access, memory_id: uuid.UUID) -> MemoryNode:
-    node = await memory_queries.get_memory_row(db, memory_id, access.principal.tenant_id, live=True)
-    if node is None or node.deleted_at is not None or not access.can_read(node):
+    node = await memory_queries.get_memory_row(db, memory_id, access.principal.tenant_id)
+    if (
+        node is None
+        or not (access.can_read(node) or access.can_see_deleted_metadata(node))
+        or (node.deleted_at is not None and not access.can_see_content(node))
+    ):
         raise HTTPException(status_code=404, detail="Memory not found")
     return node
 
@@ -151,11 +155,16 @@ async def my_activity(db: DbDep, access: AccessDep, days: Days = 30,
     data = await audit_queries.activity(db, access, days=days, event_types=event_type, decision=decision,
                                         page=page, per_page=per_page)
     ids = {e.memory_id for e in data["items"] if e.memory_id}
-    nodes = {n.id: n for n in await memory_queries.memory_rows(db, ids, access.principal.tenant_id)} if ids else {}
+    nodes = {
+        n.id: n for n in await memory_queries.memory_rows(
+            db, ids, access.principal.tenant_id, live=False
+        )
+    } if ids else {}
     items = []
     for event in data["items"]:
         node = nodes.get(event.memory_id)
-        items.append(_event(access, event, node if node is not None and access.can_read(node) else None))
+        visible = node is not None and (access.can_read(node) or access.can_see_deleted_metadata(node))
+        items.append(_event(access, event, node if visible else None))
     return {
         "items": items, "total": data["total"], "page": page, "per_page": data["per_page"],
         "event_types": data["event_types"],
