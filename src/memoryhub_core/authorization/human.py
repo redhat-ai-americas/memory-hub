@@ -322,6 +322,17 @@ class Access:
             and not self.hides_content(node)
         )
 
+    def deleted_personal_content_clause(self, node=MemoryNode):
+        """SQL policy for a user to access their own soft-deleted personal memories."""
+        if self.principal.role != "user":
+            return false()
+        return and_(
+            node.tenant_id == self.principal.tenant_id,
+            node.scope == "user",
+            node.deleted_at.is_not(None),
+            or_(node.owner_id.in_(self.identities), node.actor_id.in_(self.identities)),
+        )
+
     def can_see_identity_activity(self, identity: str, identity_type: str | None) -> bool:
         """Per-identity activity: counts, hourly use, last use of a client or key.
 
