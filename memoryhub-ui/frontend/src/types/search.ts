@@ -1,34 +1,75 @@
+// Search playground (#714): request and response of POST /api/search and
+// GET /api/search/health, mirroring memoryhub-ui/backend/src/search_adapter.py.
+// The playground runs the same Core pipeline as the MCP search_memory tool.
+
 import type { Scope } from './session';
 
+export type SearchScope = 'user' | 'project' | 'campaign' | 'role' | 'organizational' | 'enterprise';
+export type SearchMode = 'full' | 'index' | 'full_only';
+export type SearchSignal = 'query' | 'focus' | 'keyword' | 'domain' | 'graph';
+export type DisableableSignal = 'reranker' | 'focus' | 'keyword' | 'domain' | 'graph';
+export type ContentType = 'experiential' | 'knowledge' | 'behavioral' | 'procedural';
+export type TemporalStatus = 'current' | 'expired' | 'expiring_soon' | 'all';
+export type RetrievalUnit = 'facts' | 'chunks' | 'parents' | 'auto';
+
+/** Upper bound for offset + max_results, the same cap as search_memory. */
+export const SEARCH_MAX_RESULTS = 200;
+
 export interface SearchRequest {
-  explain?: string[];
   query: string;
-  focus?: string;
-  identity?: string;
+  // Filters
+  scope?: SearchScope;
   project?: string;
-  mode: 'full' | 'index' | 'full_only';
-  max_results: number;
-  session_focus_weight: number;
-  weight_threshold: number;
-  max_response_tokens: number;
+  /** Owner filter: one of the person's own identities. Refused for admins. */
+  identity?: string;
+  domains?: string[];
+  entities?: string[];
+  content_type?: ContentType;
+  source?: string;
+  exclude_source?: string;
   current_only: boolean;
-  include_branches: boolean;
+  weight_threshold: number;
+  temporal_status?: TemporalStatus;
+  // Ranking
+  focus?: string;
+  session_focus_weight: number;
   rerank: boolean;
-  temporal_status?: 'current' | 'expired' | 'all';
+  domain_boost_weight: number;
+  graph_depth: number;
+  graph_relationship_types?: string[];
+  graph_boost_weight: number;
+  disabled_signals: DisableableSignal[];
+  retrieval_unit?: RetrievalUnit;
+  return_chunks?: boolean;
+  // Response
+  mode: SearchMode;
+  max_results: number;
+  offset: number;
+  max_response_tokens: number;
+  include_branches: boolean;
+  explain?: string[];
 }
 
-export interface SearchResult {
+export interface SignalScore {
+  /** 1-based rank of the memory for this signal. */
   rank: number;
-  downgraded?: boolean;
+  /** The signal's share of the reciprocal-rank-fusion score. */
+  contribution: number;
+}
+
+export interface SearchHit {
   id: string;
   scope: Scope;
   scope_id: string | null;
+  /** Null when the viewer may not see who wrote it (admins). */
   owner_id: string | null;
   stub: string;
   content: string | null;
   delivery: 'full' | 'stub';
+  content_truncated: boolean;
   weight: number;
   version: number;
+  branch_type: string | null;
   relevant_until?: string | null;
   temporal_status?: string | null;
   historical?: boolean;
@@ -36,19 +77,83 @@ export interface SearchResult {
     vector: number | null;
     text: number | null;
     focus: number | null;
-    rrf: number;
+    rrf: number | null;
     rerank: number | null;
+    relevance: number;
     weight: number;
   };
-  tokens: number;
+  signals: Partial<Record<SearchSignal, SignalScore>>;
+  top_signal: SearchSignal | null;
+  reranked: boolean;
 }
+
+export interface SearchResult extends SearchHit {
+  rank: number;
+  /** A full result the token budget delivered as a stub. */
+  downgraded: boolean;
+  tokens: number;
+  branches: SearchHit[];
+}
+
+export type FunnelKey = 'matched' | 'filters' | 'limit' | 'rbac' | 'page' | 'weight' | 'budget';
+export interface FunnelStage {
+  key: FunnelKey;
+  label: string;
+  count: number;
+  dropped?: number;
+  downgraded?: number;
+}
+
+export type ExplainStage =
+  | 'returned'
+  | 'branch'
+  | 'branch_dropped'
+  | 'before_offset'
+  | 'after_page'
+  | 'below_limit'
+  | 'filtered'
+  | 'missing';
+
+export interface ExplainResult {
+  id: string;
+  found: boolean;
+  stage: ExplainStage;
+  detail: string;
+  rank?: number;
+  stub?: string;
+  scope?: Scope;
+  weight?: number;
+  signals?: Partial<Record<SearchSignal, SignalScore>>;
+}
+
+export interface SearchSnippet {
+  mcp: string;
+  sdk: string;
+  /** Options set in this search that the Python SDK does not accept. */
+  sdk_unsupported: string[];
+}
+
+export type RerankStatus = 'on' | 'off' | 'unavailable' | 'not_configured';
 
 export interface SearchResponse {
   run_as: string;
+  /** "text" when embeddings were unavailable and full-text ranking was used. */
   retrieval: 'vector' | 'text';
-  rerank: 'on' | 'off' | 'unavailable' | 'not_configured';
+  fallback_reason: string | null;
+  rerank: RerankStatus;
+  reranker_fallback_reason: string | null;
+  ranking_path: 'plain' | 'focus' | 'keyword' | 'weight_order';
+  weights: Partial<Record<SearchSignal, number>>;
+  disabled_signals: string[];
+  pivot: { suggested: boolean; reason: string | null } | null;
+  graph_neighbors_added: number;
+  graph_fallback_reason: string | null;
   stages: { name: string; ms: number; detail?: string }[];
   total_ms: number;
+  total_matching: number;
+  offset: number;
+  has_more: boolean;
+  next_offset: number | null;
   candidates: number;
   omitted_count: number;
   weight_filtered: number;
@@ -58,49 +163,29 @@ export interface SearchResponse {
   tokens: number;
   results: SearchResult[];
   assembled_context: string;
-  funnel?: FunnelStage[];
-  dropped?: DroppedMemory[];
-  hidden_dropped?: Record<string, number>;
-  explain?: ExplainResult[];
+  funnel: FunnelStage[];
+  explain: ExplainResult[];
+  snippet: SearchSnippet;
 }
 
-export type FunnelKey = 'matched' | 'filters' | 'rbac' | 'weight' | 'limit' | 'budget';
-
-export interface FunnelStage {
-  key: FunnelKey;
-  label: string;
-  count: number;
-  dropped?: number;
-  downgraded?: number;
+export interface ServiceProbe {
+  configured: boolean;
+  available: boolean;
+  error: string | null;
+  latency_ms: number | null;
 }
 
-export interface DroppedMemory {
-  id: string;
-  stub: string;
-  scope: Scope;
-  scope_id: string | null;
-  owner_id: string | null;
-  weight: number;
-  version: number;
-  stage: FunnelKey;
-  reason: string;
-  detail: string;
-  score?: number;
-  rank?: number;
+/** GET /api/search/health: whether search can embed and rerank right now. */
+export interface SearchServiceHealth {
+  embedding: ServiceProbe;
+  reranker: ServiceProbe;
+  retrieval: 'vector' | 'text';
+  rerank: 'on' | 'unavailable' | 'not_configured';
+  fallback: string | null;
+  checked_at: string;
 }
 
-export interface ExplainResult {
-  id: string;
-  found: boolean;
-  stub?: string;
-  scope?: Scope;
-  weight?: number;
-  stage: FunnelKey | 'returned' | 'missing' | 'deleted';
-  detail: string;
-  rank?: number;
-  similarity?: number;
-}
-
+// Saved queries and retrieval checks (#716, #733) build on the playground request.
 export interface CheckMetrics {
   expected: number;
   found: number;
@@ -165,7 +250,7 @@ export interface ChecksOverview {
 
 export interface SearchHealth {
   days: number;
-  scope: 'own' | 'tenant';
+  scope: 'own' | 'service_and_own';
   runs: number;
   sources?: Record<string, number>;
   vector_share?: number;

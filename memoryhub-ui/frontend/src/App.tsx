@@ -6,6 +6,7 @@ import { Empty } from '@/components/ui';
 import { ToastProvider } from '@/components/ui';
 import { navigate, useHashRoute, type HashRoute } from '@/hooks/useHashRoute';
 import { menuFor, movedFor } from '@/nav';
+import InviteAccept from '@/pages/InviteAccept';
 import { anyScreen, findScreen, type ScreenDef } from '@/routes';
 
 // Old bookmarks from the previous dashboard keep working.
@@ -103,6 +104,7 @@ const Routed: React.FC = () => {
     else if (route.path === '/') navigate('/overview', undefined, { replace: true });
   }, [route.path]);
 
+  if (route.path === '/invite') return <InviteAccept route={route} />;
   if (authRequired) {
     // The dashboard sits behind the OpenShift oauth-proxy: signing in again is a fresh page load.
     return (
