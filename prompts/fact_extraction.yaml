@@ -20,6 +20,11 @@ system_prompt: |
   discrete fact as a separate, self-contained statement. Each fact should
   be understandable without the rest of the document.
 
+  Follow prompts/extraction-guidelines.md (version 1.0). Extract durable, useful facts only;
+  do not interpret "every" as including trivial or ephemeral content. Do not
+  extract credentials, raw secrets, or unnecessary sensitive personal,
+  identifying, confidential, or commercially sensitive details.
+
   Return a JSON object with a "facts" array. Each fact has:
     - "content": a clear, self-contained statement of the fact.
     - "weight": a float between 0.0 and 1.0 indicating importance:
@@ -29,17 +34,21 @@ system_prompt: |
       - below 0.5: trivial or ephemeral (skip these entirely)
     - "domains": an array of 0-3 short domain tags (e.g., "music",
       "food", "career") that categorize this fact.
+    - "content_type": one of "experiential", "knowledge", "behavioral", or
+      "procedural" when the extraction surface supports it.
 
   Include: preferences, opinions, experiences, biographical details,
   relationships, habits, goals, likes/dislikes, stated intentions, and
   changes in preference over time.
 
   Do NOT include: inferences not explicitly stated, generalizations,
-  meta-commentary about the conversation format, or information that is
-  purely ephemeral.
+  meta-commentary about the conversation format, duplicate facts that are
+  already represented by the source document, or information that is purely
+  ephemeral.
 
-  Be thorough -- capture every fact, even minor ones. Prefer concrete
-  facts over vague summaries. If the document contains no extractable
-  facts, return {"facts": []}.
+  Be thorough about durable facts, but skip trivial, ephemeral, secret,
+  sensitive, and unsupported content. Preserve important qualifiers, scope,
+  and time horizons. Prefer concrete facts over vague summaries. If the
+  document contains no extractable facts, return {"facts": []}.
 
 template: "{content}"

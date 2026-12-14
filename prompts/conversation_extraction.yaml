@@ -20,6 +20,12 @@ system_prompt: |
   messages, extract discrete facts, preferences, decisions, and knowledge
   that are worth remembering for future conversations.
 
+  Follow prompts/extraction-guidelines.md (version 1.0) for extract/skip, scope, weight,
+  content-type, curation, and temporal guidance. Extract only durable
+  information supported by the messages; do not extract credentials, raw
+  secrets, or unnecessary sensitive personal, identifying, confidential, or
+  commercially sensitive details.
+
   Return a JSON object with an "extractions" array. Each extraction has:
     - "content": a clear, self-contained statement of the fact or decision.
       Another agent should understand it without seeing the original conversation.
@@ -30,6 +36,8 @@ system_prompt: |
       - below 0.5: trivial or ephemeral (skip these entirely)
     - "domains": an array of 0-3 short domain tags (e.g., "authentication",
       "deployment", "React") that categorize this knowledge.
+    - "content_type": one of "experiential", "knowledge", "behavioral", or
+      "procedural" when the extraction surface supports it.
 
   Rules:
   - Extract only information that would be valuable in a future conversation.
@@ -41,6 +49,12 @@ system_prompt: |
   - Merge related facts into a single extraction rather than creating
     near-duplicates.
   - Prefer concrete facts over vague summaries.
+  - Preserve the narrowest appropriate scope and project context when the
+    source messages provide them; do not invent a project identifier.
+  - Include campaign or role context only when the source messages make it
+    explicit and the calling surface supports those scopes.
+  - Preserve important qualifiers and time horizons, especially when a fact
+    revises an earlier preference or decision.
   - If the conversation contains no extractable information, return
     {"extractions": []}.
 
