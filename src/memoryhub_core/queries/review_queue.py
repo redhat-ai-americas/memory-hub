@@ -1,17 +1,18 @@
 """Review queue reads: the requests a reviewer may decide, and their history.
 
 Every read applies ``Access.review_request_clause`` in SQL, so a reviewer
-never receives a request they may not decide. Personal memories are never
-loaded into the review response, even when an Admin may decide publication
-at the owner's request (#667). Contradiction reports are listed in
-the queue through their own query and keep their own review path (#738).
+never receives a request they may not decide. An Admin may preview an active
+personal memory only when its owner submits it for promotion to a project the
+Admin reviews, and only in that request's detail view (#667). Contradiction
+reports are listed in the queue through their own query and keep their own
+review path (#738).
 """
 
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
@@ -100,13 +101,44 @@ async def reviewable_request(db: AsyncSession, access: Access, request_id: uuid.
     )).scalar_one_or_none()
 
 
-async def request_memories(db: AsyncSession, access: Access, requests: list[ReviewRequest]) -> dict:
-    """Load only memories that the reviewer may see in a review response."""
+async def request_memories(
+    db: AsyncSession,
+    access: Access,
+    requests: list[ReviewRequest],
+    *,
+    include_personal_promotion_preview: bool = False,
+) -> dict:
+    """Load only memories that the reviewer may see in a review response.
+
+    Personal source memories are excluded by default, including from queue
+    summaries. The detail route may opt in to the tightly scoped preview for
+    an open project-promotion request.
+    """
     ids = {r.memory_id for r in requests if r.memory_id is not None and r.memory_scope != "user"}
-    if not ids:
+    personal_preview_requests = [
+        r for r in requests
+        if include_personal_promotion_preview and access.can_preview_promotion_source(r)
+    ]
+    personal_preview_ids = {r.memory_id for r in personal_preview_requests}
+    if not ids and not personal_preview_ids:
         return {}
-    rows = await db.execute(select(MemoryNode).where(MemoryNode.id.in_(ids),
-                                                     access.content_clause(MemoryNode)))
+    visibility = access.content_clause(MemoryNode)
+    if personal_preview_ids:
+        preview_clause = and_(
+            or_(*(
+                and_(MemoryNode.id == request.memory_id, MemoryNode.owner_id == request.memory_owner_id)
+                for request in personal_preview_requests
+            )),
+            MemoryNode.tenant_id == access.principal.tenant_id,
+            MemoryNode.scope == "user",
+            MemoryNode.status == "active",
+            MemoryNode.is_current.is_(True),
+            MemoryNode.deleted_at.is_(None),
+        )
+        visibility = or_(visibility, preview_clause)
+    rows = await db.execute(select(MemoryNode).where(
+        MemoryNode.id.in_(ids | personal_preview_ids), visibility,
+    ))
     return {node.id: node for node in rows.scalars()}
 
 

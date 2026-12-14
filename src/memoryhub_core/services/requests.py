@@ -11,10 +11,11 @@ commits.
 request asks for (promotion, membership, moderation, restore) is applied by
 the service that owns it, in the same transaction, by the review queue.
 
-Every request must have a reviewer (``Access.can_decide_request``). A platform
-Admin may decide an owner's request to publish a personal memory without
-receiving its content or metadata (#667). Only shared memories can be asked
-back from quarantine or deletion.
+Every request must have a reviewer (``Access.can_decide_request``). When an
+owner submits a personal memory for project promotion, the authorized project
+reviewer may preview its active, current content in that open request only;
+general Admin memory access and personal activity remain private (#667). Only
+shared memories can be asked back from quarantine or deletion.
 """
 
 from __future__ import annotations

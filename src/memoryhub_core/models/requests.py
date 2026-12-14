@@ -54,7 +54,7 @@ class ReviewRequest(Base):
         UUID(as_uuid=True), ForeignKey("memory_nodes.id", ondelete="SET NULL"), nullable=True,
     )
     # Where the memory lived when the request was made: who may review it and
-    # what an admin may never see (#667) is decided from these.
+    # whether a narrowly scoped promotion preview is allowed (#667) are decided from these.
     memory_scope: Mapped[str | None] = mapped_column(String(50), nullable=True)
     memory_scope_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     memory_owner_id: Mapped[str | None] = mapped_column(String(255), nullable=True)

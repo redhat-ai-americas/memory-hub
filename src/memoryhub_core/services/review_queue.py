@@ -131,7 +131,13 @@ async def assign(session: AsyncSession, access: Access, request_id: uuid.UUID, *
     return request
 
 
-async def open_for_review(session: AsyncSession, access: Access, request_id: uuid.UUID):
+async def open_for_review(
+    session: AsyncSession,
+    access: Access,
+    request_id: uuid.UUID,
+    *,
+    include_personal_promotion_preview: bool = False,
+):
     """A reviewer opens a request: returns it, its memory and its history.
 
     Opening is recorded as ``request.read``; the requester sees it in their
@@ -142,7 +148,10 @@ async def open_for_review(session: AsyncSession, access: Access, request_id: uui
         raise RequestNotFoundError(request_id)
     nodes = {}
     if request.state == "open":
-        nodes = await queue_queries.request_memories(session, access, [request])
+        nodes = await queue_queries.request_memories(
+            session, access, [request],
+            include_personal_promotion_preview=include_personal_promotion_preview,
+        )
         _audit(session, request, "request.read", access)
         await session.flush()
     history = [] if request.memory_scope == "user" else await queue_queries.history(session, request)

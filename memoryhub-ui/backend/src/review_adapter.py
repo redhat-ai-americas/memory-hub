@@ -84,9 +84,27 @@ def _memory(access: Access, node: MemoryNode | None) -> dict | None:
     }
 
 
-def _item(access: Access, request: ReviewRequest, node: MemoryNode | None = None, *, opened=False) -> dict:
+def _item(
+    access: Access,
+    request: ReviewRequest,
+    node: MemoryNode | None = None,
+    *,
+    opened: bool = False,
+    allow_personal_promotion_preview: bool = False,
+) -> dict:
     personal = request.memory_scope == "user" and access.principal.role == "admin"
+    preview = (
+        opened and node is not None and allow_personal_promotion_preview
+        and access.can_preview_promotion_source(request, node)
+    )
     memory = None if personal or not opened else _memory(access, node)
+    if preview and node is not None:
+        memory = {
+            "id": str(node.id), "stub": node.stub, "content": node.content,
+            "scope": node.scope, "scope_id": node.scope_id, "status": node.status,
+            "version": node.version, "is_current": node.is_current,
+            "deleted": node.deleted_at is not None, "redacted": False,
+        }
     if request.kind == "project_access":
         title = f"Join project {request.project_id}"
     elif personal:
@@ -101,7 +119,7 @@ def _item(access: Access, request: ReviewRequest, node: MemoryNode | None = None
         "kind": request.kind, "id": str(request.id), "title": title, "state": request.state,
         "outcome": request.outcome, "requested_by": None if personal else request.requested_by,
         "requested_at": None if personal else request.created_at,
-        "reason": None if personal else request.reason,
+        "reason": request.reason if preview else (None if personal else request.reason),
         "memory_id": str(request.memory_id) if request.memory_id and not personal else None,
         "memory_scope": request.memory_scope, "memory_scope_id": None if personal else request.memory_scope_id,
         "target_scope": request.target_scope, "target_scope_id": request.target_scope_id,
@@ -164,7 +182,9 @@ async def review_queue_list(
 @router.get("/api/review/{request_id}")
 async def review_item(request_id: uuid.UUID, db: DbDep, access: AccessDep):
     try:
-        request, node, events = await review_queue.open_for_review(db, access, request_id)
+        request, node, events = await review_queue.open_for_review(
+            db, access, request_id, include_personal_promotion_preview=True,
+        )
         await db.commit()
     except RequestNotFoundError:
         await db.rollback()
@@ -173,7 +193,11 @@ async def review_item(request_id: uuid.UUID, db: DbDep, access: AccessDep):
         await db.rollback()
         raise
     return {
-        **_item(access, request, node, opened=request.state == "open"),
+        **_item(
+            access, request, node,
+            opened=request.state == "open",
+            allow_personal_promotion_preview=True,
+        ),
         "history": [_history(e) for e in events],
     }
 

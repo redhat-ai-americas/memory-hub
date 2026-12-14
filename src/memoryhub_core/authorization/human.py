@@ -216,10 +216,10 @@ class Access:
           write grant. Personal memories remain redacted in the review queue.
         - Restoring or hard-deleting a memory: a moderator of its scope.
 
-        Nobody decides their own request. An Admin can decide an owner's
-        request to publish a personal memory, but the transport must redact
-        that memory and its activity until publication (#667). The review
-        queue lists exactly the requests ``review_request_clause`` selects.
+        Nobody decides their own request. When an owner explicitly submits a
+        personal memory for project promotion, the authorized project reviewer
+        may preview that memory in the open request only. General Admin memory
+        views and personal activity remain private (#667).
         """
         if request.tenant_id != self.principal.tenant_id or request.requested_by in self.identities:
             return False
@@ -245,6 +245,37 @@ class Access:
         if request.kind in MODERATION_REQUESTS:
             return self.moderates_scope(request.memory_scope, request.memory_scope_id, request.memory_owner_id)
         return False
+
+    def can_preview_promotion_source(self, request, node=None) -> bool:
+        """Whether this reviewer may see a personal source in its open promotion request.
+
+        This is deliberately narrower than ``can_read``: it grants no general
+        access to personal memories, their IDs, or activity. A source is only
+        previewed while current, active, and attached to a request the Admin
+        may decide for the target project.
+        """
+        if not (
+            self.principal.role == "admin"
+            and self.can_decide_request(request)
+            and request.state == "open"
+            and request.kind == "promotion"
+            and request.memory_scope == "user"
+            and request.target_scope == "project"
+            and request.memory_id is not None
+            and request.memory_owner_id is not None
+        ):
+            return False
+        if node is None:
+            return True
+        return (
+            node.id == request.memory_id
+            and node.tenant_id == self.principal.tenant_id
+            and node.scope == "user"
+            and node.owner_id == request.memory_owner_id
+            and node.status == "active"
+            and node.is_current
+            and node.deleted_at is None
+        )
 
     def review_request_clause(self, request):
         """SQL form of ``can_decide_request`` for the review queue."""
