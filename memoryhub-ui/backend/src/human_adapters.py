@@ -353,6 +353,17 @@ async def _require_write(db: AsyncSession, access: AccessDep, node: MemoryNode) 
         raise HTTPException(status_code=404, detail="Memory not found")
 
 
+def _relationship_scope_allowed(access: AccessDep, source: MemoryNode, target: MemoryNode) -> bool:
+    """Allow ordinary same-scope links and owner-authorized project/personal links."""
+    if source.scope == target.scope and source.scope_id == target.scope_id:
+        return source.scope != "user" or source.owner_id == target.owner_id
+
+    if access.principal.role != "user" or {source.scope, target.scope} != {"project", "user"}:
+        return False
+    personal = source if source.scope == "user" else target
+    return personal.owner_id in access.identities
+
+
 async def _mutation_neighbors(db: AsyncSession, access: AccessDep, node: MemoryNode) -> None:
     """Preflight the branch/relationship set that Core versioning mutates."""
     try:
@@ -452,8 +463,7 @@ async def relate(body: RelationshipBody, db: DbDep, access: AccessDep):
     target = await _node(db, access, body.target_id, lock=True)
     await _require_write(db, access, source)
     await _require_write(db, access, target)
-    if (source.scope != target.scope or source.scope_id != target.scope_id
-            or (source.scope == "user" and source.owner_id != target.owner_id)):
+    if not _relationship_scope_allowed(access, source, target):
         raise HTTPException(status_code=403, detail="Relationship scope forbidden")
     data = RelationshipCreate(
         source_id=body.source_id, target_id=body.target_id,
@@ -556,8 +566,7 @@ async def _bulk_relate(ids: list[uuid.UUID], target_id: uuid.UUID,
     for memory_id in sorted(ids):
         source = await _node(db, access, memory_id, lock=True)
         await _require_write(db, access, source)
-        if (source.scope != target.scope or source.scope_id != target.scope_id
-                or (source.scope == "user" and source.owner_id != target.owner_id)):
+        if not _relationship_scope_allowed(access, source, target):
             raise HTTPException(status_code=403, detail="Relationship scope forbidden")
         sources.append(source)
     existing = await mutation_queries.existing_relationship_sources(
