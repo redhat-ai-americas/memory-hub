@@ -4,7 +4,7 @@ import type { Scope } from './session';
 export type ReviewKind = 'promotion' | 'shared_knowledge' | 'project_access' | 'restore' | 'hard_delete';
 export type ReviewListKind = ReviewKind | 'contradiction';
 
-/** The request's memory as the reviewer may see it; `redacted` hides stub and content (#667). */
+/** A personal source is included only in an authorized open project-promotion detail (#667). */
 export interface ReviewMemory {
   id: string;
   stub: string | null;

@@ -407,8 +407,16 @@ const RequestReview: React.FC<{
       )}
       {r.memory_scope === "user" && !r.memory && (
         <div className="rq-hidden" role="note">
-          The owner asked to publish a personal memory. Its content, identity,
-          and activity remain private until the request is approved.
+          This personal memory is unavailable to preview. Only current and
+          active memories are shown; the owner's identity and activity remain
+          private.
+        </div>
+      )}
+      {r.memory?.scope === "user" && !r.memory.redacted && (
+        <div className="rq-hidden" role="note">
+          This personal memory is visible here because its owner submitted it
+          for promotion to {r.target_scope_id}. It is not available in the
+          general Admin memory browser.
         </div>
       )}
       {r.memory &&
@@ -424,7 +432,7 @@ const RequestReview: React.FC<{
               {r.memory.is_current ? "" : " · not the current version"}
             </div>
             <p>{r.memory.content ?? r.memory.stub}</p>
-            {!r.memory.deleted && (
+            {!r.memory.deleted && r.memory.scope !== "user" && (
               <a className="sm" href={memoryHref(r.memory.id)}>
                 Open memory
               </a>
