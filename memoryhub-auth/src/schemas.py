@@ -66,6 +66,8 @@ class ValidateApiKeyResponse(BaseModel):
     identity_type: str
     tenant_id: str
     scopes: list[str]
+    owner_id: str | None = None
+    owner_agent_ids: list[str] = Field(default_factory=list)
 
 
 class CreateApiKeyRequest(BaseModel):

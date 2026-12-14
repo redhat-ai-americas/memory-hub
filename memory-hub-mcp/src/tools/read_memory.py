@@ -19,6 +19,7 @@ from src.core.authz import (
     AuthenticationError,
     authorize_read,
     get_claims_from_context,
+    personal_owner_id,
     resolve_tenant,
 )
 from src.tools._audit_helpers import record_audit_event
@@ -184,7 +185,7 @@ async def read_memory(
             session_for_project, gen_for_project = await get_db_session()
             try:
                 project_ids = await get_projects_for_user(
-                    session_for_project, claims["sub"],
+                    session_for_project, personal_owner_id(claims),
                 )
             finally:
                 await release_db_session(gen_for_project)
@@ -195,7 +196,7 @@ async def read_memory(
             session_for_roles, gen_for_roles = await get_db_session()
             try:
                 role_names = await get_roles_for_user(
-                    session_for_roles, claims["sub"], tenant, claims=claims,
+                    session_for_roles, personal_owner_id(claims), tenant, claims=claims,
                 )
             finally:
                 await release_db_session(gen_for_roles)

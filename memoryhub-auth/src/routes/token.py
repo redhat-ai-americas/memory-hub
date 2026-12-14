@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.database import get_session
 from src.errors import OAuthError
-from src.models import AuthSession, OAuthClient, RefreshToken
+from src.models import AgentOwnerBinding, AuthSession, OAuthClient, RefreshToken
 from src.token_exchange import (
     lookup_exchange_client,
     parse_service_account,
@@ -23,6 +23,42 @@ from src.tokens import create_access_token, create_refresh_token
 log = logging.getLogger("memoryhub-auth.routes.token")
 
 router = APIRouter()
+
+
+async def _owner_of(client: OAuthClient, session: AsyncSession) -> str | None:
+    """Return the verified human owner bound to this user agent, if any."""
+    if client.identity_type != "user":
+        return None
+    result = await session.execute(select(AgentOwnerBinding.owner).where(
+        AgentOwnerBinding.tenant_id == client.tenant_id,
+        AgentOwnerBinding.client_id == client.client_id,
+    ))
+    return result.scalar_one_or_none()
+
+
+async def _owner_agent_ids(
+    session: AsyncSession, tenant_id: str, owner: str | None,
+) -> list[str]:
+    """Return all user agents bound to a person in this tenant."""
+    if not owner:
+        return []
+    result = await session.execute(
+        select(AgentOwnerBinding.client_id)
+        .where(
+            AgentOwnerBinding.tenant_id == tenant_id,
+            AgentOwnerBinding.owner == owner,
+        )
+        .order_by(AgentOwnerBinding.client_id)
+    )
+    return list(result.scalars().all())
+
+
+async def _owner_access_for(
+    client: OAuthClient, session: AsyncSession,
+) -> tuple[str | None, list[str]]:
+    """Return a personal agent's owner and all of that owner's agent IDs."""
+    owner = await _owner_of(client, session)
+    return owner, await _owner_agent_ids(session, client.tenant_id, owner)
 
 
 async def _authenticate_client(
@@ -143,12 +179,15 @@ async def _handle_client_credentials(
 
     client = await _authenticate_client(client_id, client_secret, session)
     scopes = _resolve_scopes(scope, client)
+    owner_id, owner_agent_ids = await _owner_access_for(client, session)
 
     access_token = create_access_token(
         subject=client.client_id,
         identity_type=client.identity_type,
         tenant_id=client.tenant_id,
         scopes=scopes,
+        owner_id=owner_id,
+        owner_agent_ids=owner_agent_ids,
     )
 
     raw_refresh, refresh_hash = create_refresh_token()
@@ -218,11 +257,20 @@ async def _handle_refresh_token(
     stored_rt.revoked_at = datetime.now(UTC)
 
     scopes = stored_rt.scopes
+    owner_id = None
+    owner_agent_ids = []
+    if client.identity_type == "user":
+        owner_id = await _owner_of(client, session)
+        owner_agent_ids = await _owner_agent_ids(
+            session, stored_rt.tenant_id, owner_id or stored_rt.subject,
+        )
     access_token = create_access_token(
         subject=stored_rt.subject,
         identity_type=client.identity_type,
         tenant_id=stored_rt.tenant_id,
         scopes=scopes,
+        owner_id=owner_id,
+        owner_agent_ids=owner_agent_ids,
     )
 
     raw_refresh_new, refresh_hash_new = create_refresh_token()
@@ -309,11 +357,16 @@ async def _handle_authorization_code(
         raise OAuthError(400, "invalid_grant", "PKCE code_verifier mismatch")
 
     scopes = auth_session.scopes or []
+    owner_agent_ids = await _owner_agent_ids(
+        session, auth_session.tenant_id,
+        auth_session.subject if auth_session.identity_type == "user" else None,
+    )
     access_token = create_access_token(
         subject=auth_session.subject,
         identity_type=auth_session.identity_type,
         tenant_id=auth_session.tenant_id,
         scopes=scopes,
+        owner_agent_ids=owner_agent_ids,
     )
 
     raw_refresh, refresh_hash = create_refresh_token()
@@ -369,6 +422,7 @@ async def _handle_token_exchange(
 
     client = await lookup_exchange_client(client_id, session)
     scopes = _resolve_scopes(scope, client)
+    owner_id, owner_agent_ids = await _owner_access_for(client, session)
 
     subject = token_info["username"]
     access_token = create_access_token(
@@ -376,6 +430,8 @@ async def _handle_token_exchange(
         identity_type=client.identity_type,
         tenant_id=tenant_id,
         scopes=scopes,
+        owner_id=owner_id,
+        owner_agent_ids=owner_agent_ids,
     )
 
     log.info(

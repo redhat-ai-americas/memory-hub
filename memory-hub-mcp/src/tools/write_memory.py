@@ -18,6 +18,7 @@ from src.core.authz import (
     AuthenticationError,
     authorize_write,
     get_claims_from_context,
+    personal_owner_id,
     resolve_tenant,
 )
 from src.tools._audit_helpers import record_audit_event
@@ -389,7 +390,7 @@ async def write_memory(
         raise ToolError(str(exc)) from exc
 
     if owner_id is None:
-        owner_id = claims["sub"]
+        owner_id = personal_owner_id(claims)
 
     write_tenant_id = resolve_tenant(claims, tenant_id)
     actor_id = claims["sub"]
@@ -477,7 +478,7 @@ async def write_memory(
             session_for_project, gen_for_project = await get_db_session()
             try:
                 project_ids, was_auto_enrolled = await ensure_project_membership(
-                    session_for_project, project_id, claims["sub"], write_tenant_id,
+                    session_for_project, project_id, personal_owner_id(claims), write_tenant_id,
                     description=project_description,
                 )
                 await session_for_project.commit()
@@ -501,7 +502,7 @@ async def write_memory(
         session_for_roles, gen_for_roles = await get_db_session()
         try:
             role_names = await get_roles_for_user(
-                session_for_roles, claims["sub"], write_tenant_id, claims=claims,
+                session_for_roles, personal_owner_id(claims), write_tenant_id, claims=claims,
             )
         finally:
             await release_db_session(gen_for_roles)

@@ -17,6 +17,7 @@ from src.core.authz import (
     AuthenticationError,
     build_authorized_scopes,
     get_claims_from_context,
+    personal_owner_id,
     resolve_tenant,
 )
 from src.tools._deps import get_db_session, release_db_session
@@ -121,7 +122,7 @@ async def list_memory(
         raise ToolError(str(exc)) from None
 
     tenant = resolve_tenant(claims, tenant_id)
-    caller_id = claims["sub"]
+    caller_id = personal_owner_id(claims)
     project_ids: set[str] | None = None
     campaign_ids: set[str] | None = None
 
@@ -169,7 +170,7 @@ async def list_memory(
         session_r, gen_r = await get_db_session()
         try:
             role_names = await get_roles_for_user(
-                session_r, claims["sub"], tenant, claims=claims,
+                session_r, caller_id, tenant, claims=claims,
             )
         finally:
             await release_db_session(gen_r)
@@ -180,7 +181,11 @@ async def list_memory(
             f"Valid scopes: {', '.join(sorted(VALID_SCOPES))}."
         )
 
-    list_owner_id = None if scope == "project" and project_ids else claims["sub"]
+    list_owner_id = (
+        None
+        if (scope == "project" and project_ids) or claims.get("owner_agent_ids")
+        else caller_id
+    )
 
     session, gen = await get_db_session()
     try:

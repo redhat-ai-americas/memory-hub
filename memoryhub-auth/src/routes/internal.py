@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
 from src.queries import active_client_for_key
+from src.routes.token import _owner_access_for
 from src.schemas import ValidateApiKeyRequest, ValidateApiKeyResponse
 
 log = logging.getLogger("memoryhub-auth.routes.internal")
@@ -37,6 +38,7 @@ async def validate_api_key(
     if found is None:
         raise HTTPException(status_code=401, detail="Invalid API key")
     client, key = found
+    owner_id, owner_agent_ids = await _owner_access_for(client, session)
     if key is not None:
         key.last_used_at = now
     client.last_used_at = now
@@ -47,4 +49,6 @@ async def validate_api_key(
         identity_type=client.identity_type,
         tenant_id=client.tenant_id,
         scopes=client.default_scopes,
+        owner_id=owner_id,
+        owner_agent_ids=owner_agent_ids,
     )

@@ -6,6 +6,7 @@ authorize_read / authorize_write helpers consume uniformly.
 """
 
 import os
+from typing import Any
 
 from src.core.logging import get_logger
 from src.tools.auth import (
@@ -90,6 +91,13 @@ def get_claims_from_context() -> dict:
             "scopes": list(signed_scopes),
             "project_memberships": token.claims.get("project_memberships", []),
         }
+        owner_id = token.claims.get("owner_id")
+        if owner_id and claims["identity_type"] == "user":
+            claims["owner_id"] = owner_id
+        if claims["identity_type"] == "user":
+            claims["owner_agent_ids"] = _clean_identity_ids(
+                token.claims.get("owner_agent_ids", []),
+            )
         log.debug("Resolved JWT identity via get_access_token: sub=%s", claims["sub"])
         return claims
 
@@ -112,6 +120,13 @@ def get_claims_from_context() -> dict:
             "project_memberships": user.get("project_memberships", []),
             "authorized_tenants": user.get("authorized_tenants"),
         }
+        owner_id = user.get("owner_id")
+        if owner_id and claims["identity_type"] == "user":
+            claims["owner_id"] = owner_id
+        if claims["identity_type"] == "user":
+            claims["owner_agent_ids"] = _clean_identity_ids(
+                user.get("owner_agent_ids", []),
+            )
         log.debug("Resolved session identity: sub=%s", claims["sub"])
         return claims
 
@@ -145,7 +160,7 @@ def authorize_read(
         return False
 
     if tier == "user":
-        return memory.owner_id == claims["sub"]
+        return memory.owner_id in personal_owner_ids(claims)
     if tier in ("enterprise", "organizational"):
         return True
     if tier == "project":
@@ -197,7 +212,7 @@ def authorize_write(
     if f"memory:write:{scope}" not in scopes and "memory:write" not in scopes:
         return False
     if scope == "user":
-        if owner_id == claims["sub"]:
+        if owner_id in {claims["sub"], claims.get("owner_id")}:
             return True
         # OBO: service agents can write to any user's scope (#284)
         return claims.get("identity_type") == "service"
@@ -233,13 +248,37 @@ def authorize_write(
     return False
 
 
+def personal_owner_id(claims: dict) -> str:
+    """Return the verified human owner for a personal agent, if one exists."""
+    if claims.get("identity_type") == "user" and claims.get("owner_id"):
+        return claims["owner_id"]
+    return claims["sub"]
+
+
+def _clean_identity_ids(values: Any) -> list[str]:
+    """Keep only distinct, non-empty string identity IDs from trusted claims."""
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    return sorted({value for value in values if isinstance(value, str) and value})
+
+
+def personal_owner_ids(claims: dict) -> set[str]:
+    """Personal-scope owners: this identity, its human owner and their agents."""
+    identities = {claims["sub"]}
+    if claims.get("identity_type") == "user":
+        owner_id = claims.get("owner_id")
+        if owner_id:
+            identities.add(owner_id)
+        identities.update(_clean_identity_ids(claims.get("owner_agent_ids", [])))
+    return identities
+
+
 def build_authorized_scopes(claims: dict) -> dict[str, str | list[str] | None]:
     """Build scope visibility filter from claims for search queries.
 
     Returns a dict mapping scope names to required owner_id values:
       - ``str``: exact owner_id match (user tier)
-      - ``list[str]``: set of allowed scope_ids (project tier, when
-        project_memberships are present in claims)
+      - ``list[str]``: allowed user owner IDs or project scope IDs
       - ``None``: no owner filter (open read for that tier)
 
     For the project tier, when the caller has project read access and
@@ -260,7 +299,8 @@ def build_authorized_scopes(claims: dict) -> dict[str, str | list[str] | None]:
     for tier in ALL_TIERS:
         if has_blanket_read or f"memory:read:{tier}" in scopes:
             if tier == "user":
-                result[tier] = caller_id
+                owner_ids = personal_owner_ids(claims)
+                result[tier] = sorted(owner_ids) if len(owner_ids) > 1 else caller_id
             elif tier == "project" and PROJECT_ISOLATION_ENABLED:
                 # When project isolation is on, use claims-based membership
                 # to restrict project visibility. Empty membership = no
