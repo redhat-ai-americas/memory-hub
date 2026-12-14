@@ -313,7 +313,8 @@ export const Modal: React.FC<{
   children: React.ReactNode;
   actions?: React.ReactNode;
   wide?: boolean;
-}> = ({ title, onClose, children, actions, wide }) => {
+  overflowVisible?: boolean;
+}> = ({ title, onClose, children, actions, wide, overflowVisible }) => {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -324,7 +325,7 @@ export const Modal: React.FC<{
   }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className={`modal ${wide ? 'wide' : ''} ${overflowVisible ? 'overflow-visible' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <h2>{title}</h2>
           <button type="button" className="btn bl" aria-label="Close" onClick={onClose}>

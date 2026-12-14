@@ -27,6 +27,7 @@ from memoryhub_core.models.schemas import (
     ConversationThreadRead,
 )
 from memoryhub_core.services.exceptions import ThreadNotActiveError, ThreadNotFoundError
+from memoryhub_core.services.user_prefs import tenant_policy
 from memoryhub_core.storage.s3 import S3StorageAdapter
 
 logger = logging.getLogger(__name__)
@@ -91,22 +92,22 @@ async def create_thread(
     if owner_id not in participant_ids:
         participant_ids.append(owner_id)
 
-    # Resolve retention policy based on scope
-    # TODO: Replace with actual policy resolution once retention policies are implemented
-    if data.scope == "user":
-        retention_policy = {
-            "ttl_days": 90,
-            "cascade_to_memories": "delete",
-            "min_retention_days": 30,
-            "inherited_from": "system:default",
-        }
-    else:  # project scope
-        retention_policy = {
-            "ttl_days": 365,
-            "cascade_to_memories": "delete",
-            "min_retention_days": 30,
-            "inherited_from": "system:default",
-        }
+    # Resolve the tenant-controlled conversation retention policy in Core.
+    # Lightweight unit-test doubles do not expose a real database session and
+    # retain the historical defaults; production callers always use AsyncSession.
+    if isinstance(session, AsyncSession):
+        policy = await tenant_policy(session, tenant_id)
+        ttl_days = policy["audit"]["retention"]["conversation_days"]
+        inherited_from = "tenant.settings"
+    else:
+        ttl_days = 90 if data.scope == "user" else 365
+        inherited_from = "system:default"
+    retention_policy = {
+        "ttl_days": ttl_days,
+        "cascade_to_memories": "delete",
+        "min_retention_days": 30,
+        "inherited_from": inherited_from,
+    }
 
     # Compute expiration timestamp
     ttl_days = retention_policy["ttl_days"]

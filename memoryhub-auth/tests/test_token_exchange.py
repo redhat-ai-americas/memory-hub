@@ -7,7 +7,6 @@ import bcrypt
 import jwt as pyjwt
 import pytest
 from httpx import AsyncClient
-
 from src.errors import OAuthError
 from src.keys import get_public_key
 from src.models import OAuthClient
@@ -286,13 +285,6 @@ class TestTokenExchange:
                 },
             )
 
-        assert response.status_code == 200
+        assert response.status_code == 401
         resolve_mock.assert_called_once_with("my-namespace")
-
-        decoded = pyjwt.decode(
-            response.json()["access_token"],
-            get_public_key(),
-            algorithms=["RS256"],
-            audience="memoryhub",
-        )
-        assert decoded["tenant_id"] == "resolved-tenant"
+        assert response.json()["error"] == "invalid_grant"

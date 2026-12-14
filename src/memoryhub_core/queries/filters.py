@@ -7,7 +7,7 @@ redacted rows, and relationship predicates inherit tenant and row visibility.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from sqlalchemy import String, and_, cast, func, or_, select
@@ -161,3 +161,18 @@ def memory_conditions(access: Access, filters: MemoryFilters) -> list:
         else:
             raise QueryValidationError("Invalid search mode")
     return where
+
+
+def browse_conditions(access: Access, filters: MemoryFilters) -> list:
+    """The browser selection shared by its table, timeline and export.
+
+    Semantic search ranks stored vectors and must never silently use text
+    matching. Its candidates contain only visible content with an embedding.
+    """
+    if filters.q and filters.mode == "semantic":
+        return [
+            *memory_conditions(access, replace(filters, q=None)),
+            access.live_content_clause(),
+            MemoryNode.embedding.is_not(None),
+        ]
+    return memory_conditions(access, filters)
