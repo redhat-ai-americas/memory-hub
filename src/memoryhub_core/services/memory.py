@@ -32,6 +32,7 @@ from memoryhub_core.queries import contradictions as contradiction_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
+from memoryhub_core.services.curation.hits import record_denied_rule_hits, stage_rule_hits
 from memoryhub_core.services.curation.pipeline import run_curation_pipeline
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.exceptions import (
@@ -50,6 +51,7 @@ from memoryhub_core.services.rerank import (
     RerankerService,
     batched_rerank,
 )
+from memoryhub_core.services.user_prefs import enforce_memory_quota
 from memoryhub_core.storage.chunker import semantic_chunk
 from memoryhub_core.storage.s3 import S3StorageAdapter
 
@@ -80,6 +82,7 @@ async def create_memory(
     skip_curation: bool = False,
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
+    commit: bool = True,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -93,6 +96,12 @@ async def create_memory(
 
     Set ``skip_curation=True`` to bypass the pipeline entirely (used for
     downstream writes from merge operations).
+
+    Set ``commit=False`` to write the node (and its chunks) in the caller's
+    transaction: the service flushes instead of committing, and entity
+    extraction, which reads the committed row, is left to the caller. A
+    review decision uses this to publish a memory and mark the request
+    decided in one commit.
 
     Set ``force=True`` to bypass similarity gate checks (near-duplicate and
     exact-duplicate). Tier 1 regex checks (secrets, PII) are still enforced.
@@ -114,6 +123,12 @@ async def create_memory(
     Storage is independent: content exceeding ``s3_threshold_bytes`` goes to
     S3 (if configured), otherwise stays inline in PostgreSQL.
     """
+    # Enforce capacity at the shared Core mutation boundary so HTTP and MCP
+    # cannot drift into different tenant/project quota behavior.
+    if data.parent_id is None:
+        await enforce_memory_quota(
+            session, tenant_id=tenant_id, scope=data.scope, scope_id=data.scope_id,
+        )
     app_settings = AppSettings()
     content_bytes = len(data.content.encode("utf-8"))
     embedding_max_chars = embedding_service.max_tokens * 4
@@ -142,6 +157,11 @@ async def create_memory(
             force=force,
         )
         if curation_result["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation_result.get("matched_rules", []),
+                actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+                owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+            )
             return None, curation_result
     else:
         curation_result = {
@@ -174,7 +194,8 @@ async def create_memory(
     # Mark extraction pending before commit so the status is visible immediately
     node_metadata = data.metadata
     if (
-        app_settings.entity_extraction_enabled
+        commit
+        and app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         node_metadata = dict(node_metadata or {})
@@ -215,8 +236,16 @@ async def create_memory(
 
         node.relevant_until = classify_temporal(data.content, now)
 
+    stage_rule_hits(
+        session, rules=curation_result.get("matched_rules", []),
+        actor_id=data.actor_id, driver_id=data.driver_id or data.actor_id,
+        owner_id=data.owner_id, scope=data.scope, tenant_id=tenant_id,
+    )
     session.add(node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(node)
 
     # Create semantic chunks for oversized memories so each section is
@@ -241,8 +270,13 @@ async def create_memory(
                 now=now,
                 chunk_target_tokens=data.chunk_target_tokens,
                 chunk_overlap_tokens=data.chunk_overlap_tokens,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                # In the caller's transaction a failed chunk write cannot be
+                # isolated from the node; let the caller's rollback undo both.
+                raise
             logger.warning(
                 "Failed to create chunks for oversized memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -284,6 +318,7 @@ async def _create_chunk_children(
     upstream_trust_level: str = "trusted",
     chunk_target_tokens: int | None = None,
     chunk_overlap_tokens: int | None = None,
+    commit: bool = True,
 ) -> bool:
     """Create semantic chunk children for an oversized memory.
 
@@ -334,7 +369,10 @@ async def _create_chunk_children(
             updated_at=now,
         )
         session.add(chunk_node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return True
 
 
@@ -482,6 +520,8 @@ async def update_memory(
     s3_adapter: S3StorageAdapter | None = None,
     actor_id: str | None = None,
     driver_id: str | None = None,
+    *,
+    commit: bool = True,
 ) -> MemoryNodeRead:
     """Create a new version of a memory node.
 
@@ -501,6 +541,9 @@ async def update_memory(
     the full content is also uploaded to MinIO; otherwise it remains inline.
     Old chunk children are retired (not deep-copied) since they reflect
     the previous content.
+
+    With ``commit=False`` the version and chunks remain in the caller's
+    transaction. A chunk error then propagates for rollback.
     """
     stmt = select(MemoryNode).where(MemoryNode.id == memory_id)
     result = await session.execute(stmt)
@@ -538,7 +581,21 @@ async def update_memory(
             commit_seed=False,
         )
         if curation["blocked"]:
+            await record_denied_rule_hits(
+                session, rules=curation.get("matched_rules", []),
+                actor_id=actor_id or old_node.actor_id,
+                driver_id=driver_id or actor_id or old_node.actor_id,
+                owner_id=old_node.owner_id, scope=old_node.scope,
+                tenant_id=old_node.tenant_id,
+            )
             raise CurationBlockedError(curation.get("reason"))
+        stage_rule_hits(
+            session, rules=curation.get("matched_rules", []),
+            actor_id=actor_id or old_node.actor_id,
+            driver_id=driver_id or actor_id or old_node.actor_id,
+            owner_id=old_node.owner_id, scope=old_node.scope,
+            tenant_id=old_node.tenant_id,
+        )
     new_content = data.content if content_changed else old_node.content
     new_weight = data.weight if data.weight is not None else old_node.weight
     new_metadata = data.metadata if data.metadata is not None else old_node.metadata_
@@ -560,7 +617,7 @@ async def update_memory(
         use_s3 = old_node.storage_type == "s3" and s3_adapter is not None
         embed_text = new_content
 
-    embedding = await embedding_service.embed(embed_text)
+    embedding = await embedding_service.embed(embed_text) if content_changed else old_node.embedding
     stub = generate_stub(
         content=new_content,
         scope=old_node.scope,
@@ -702,7 +759,10 @@ async def update_memory(
         child.is_current = False
         child.expires_at = now + timedelta(days=app_settings.version_retention_days)
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
 
     # Create fresh semantic chunks if the new content is oversized.
     # Uses the same _create_chunk_children helper as create_memory.
@@ -721,8 +781,11 @@ async def update_memory(
                 embedding_service=embedding_service,
                 session=session,
                 now=now,
+                commit=commit,
             )
         except Exception:
+            if not commit:
+                raise
             logger.warning(
                 "Failed to create chunks for updated memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -2095,6 +2158,9 @@ async def get_memory_history(
             stub=n.stub,
             content=n.content,
             expires_at=n.expires_at,
+            weight=n.weight,
+            actor_id=n.actor_id,
+            driver_id=n.driver_id,
         )
         for n in chain_nodes
     ]

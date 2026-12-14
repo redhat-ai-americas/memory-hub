@@ -6,7 +6,7 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("module", ["mutations", "entities", "graph", "requests"])
+@pytest.mark.parametrize("module", ["mutations", "entities", "graph", "requests", "review_queue"])
 def test_query_import_does_not_load_service_package(module):
     result = subprocess.run(
         [sys.executable, "-c", (
