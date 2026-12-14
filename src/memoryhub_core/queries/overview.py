@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
@@ -88,6 +88,19 @@ def _audit_where(access: Access):
             (AuditLog.tenant_id == access.principal.tenant_id) & audit.own_activity_clause(access))
 
 
+def _floor_bucket(value: datetime, precision: str) -> datetime:
+    """Floor a timestamp to the UTC boundary used by activity aggregation."""
+    value = value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if precision == "minute":
+        return value.replace(second=0, microsecond=0)
+    if precision == "hour":
+        return value.replace(minute=0, second=0, microsecond=0)
+    if precision == "day":
+        return value.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = value.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start - timedelta(days=start.weekday())
+
+
 async def activity_trend(db: AsyncSession, access: Access, *, days: int = 7, period: str | None = None,
                          retention_days: int | None = None) -> dict:
     """Count operations after applying the person's or service-only audit policy."""
@@ -100,20 +113,39 @@ async def activity_trend(db: AsyncSession, access: Access, *, days: int = 7, per
         window = min(window, timedelta(days=retention_days)) if window is not None else timedelta(days=retention_days)
     if window is not None:
         where.append(AuditLog.timestamp >= now - window)
-    bucket = func.date_trunc(precision, AuditLog.timestamp).label("bucket")
+    # Group in UTC explicitly so the bucket date and the browser's axis label
+    # describe the same calendar day regardless of the database session zone.
+    bucket = func.date_trunc(precision, func.timezone("UTC", AuditLog.timestamp)).label("bucket")
     rows = (await db.execute(
         select(bucket,
                func.count().filter(AuditLog.event_type.in_(("memory.write", "memory.update"))).label("writes"),
                func.count().filter(AuditLog.event_type == "memory.search").label("searches"))
         .where(*where).group_by(bucket).order_by(bucket)
     )).all()
+    counts = {
+        _floor_bucket(date, precision): (int(writes), int(searches))
+        for date, writes, searches in rows
+    }
+    if window is None:
+        first_bucket = min(counts) if counts else None
+    else:
+        first_bucket = _floor_bucket(now - window, precision)
+    last_bucket = _floor_bucket(now, precision)
+    if first_bucket is None:
+        buckets = []
+    else:
+        step = timedelta(seconds=bucket_seconds)
+        buckets = []
+        current = first_bucket
+        while current <= last_bucket:
+            writes, searches = counts.get(current, (0, 0))
+            buckets.append({"date": current.isoformat(), "writes": writes, "searches": searches})
+            current += step
     searches_24h = (await db.execute(select(func.count()).select_from(AuditLog).where(
         visible, AuditLog.timestamp >= now - timedelta(hours=24),
         AuditLog.event_type == "memory.search", AuditLog.decision == "allowed"
     ))).scalar_one()
-    return {"activity": [{"date": date.isoformat(), "writes": writes, "searches": searches}
-                         for date, writes, searches in rows], "searches_24h": searches_24h,
-            "bucket_seconds": bucket_seconds}
+    return {"activity": buckets, "searches_24h": searches_24h, "bucket_seconds": bucket_seconds}
 
 
 async def actor_activity(db: AsyncSession, access: Access, *, period: str = "7d",
@@ -154,12 +186,92 @@ async def personal_recent(db: AsyncSession, access: Access, *, retention_days: i
     page = await audit.activity(db, access, days=min(7, retention_days), per_page=limit)
     events = page["items"]
     memory_ids = {event.memory_id for event in events if event.memory_id is not None}
-    visible_ids = set()
+    visible_nodes = {}
     if memory_ids:
-        visible_ids = set((await db.execute(
-            select(MemoryNode.id).where(MemoryNode.id.in_(memory_ids), access.clause())
-        )).scalars())
-    return [{"id": event.id, "timestamp": event.timestamp, "event_type": event.event_type,
-             "actor_id": event.actor_id, "scope": event.scope,
-             "memory_id": str(event.memory_id) if event.memory_id in visible_ids else None,
-             "decision": event.decision} for event in events]
+        visible_clause = access.clause()
+        if access.principal.role == "user":
+            visible_clause = or_(visible_clause, access.deleted_personal_content_clause())
+        visible_nodes = {node.id: node for node in (await db.execute(
+            select(MemoryNode).where(MemoryNode.id.in_(memory_ids), visible_clause)
+        )).scalars()}
+
+    # Older dashboard writes were audited before the memory was created, so
+    # those immutable audit rows have no memory_id. Recover only a unique,
+    # close timestamp match from the same actor, owner and scope; ambiguous
+    # rows remain unlinked instead of risking a wrong memory reference.
+    legacy_events = [
+        event for event in events
+        if event.memory_id is None
+        and event.event_type == "memory.write"
+        and event.decision == "allowed"
+        and event.owner_id in access.identities
+        and "scope_id" in (event.event_metadata or {})
+    ]
+    legacy_nodes = {}
+    if legacy_events:
+        earliest = min(event.timestamp for event in legacy_events) - timedelta(seconds=5)
+        latest = max(event.timestamp for event in legacy_events) + timedelta(seconds=5)
+        candidates = (await db.execute(select(MemoryNode).where(
+            MemoryNode.tenant_id == access.principal.tenant_id,
+            MemoryNode.owner_id.in_({event.owner_id for event in legacy_events}),
+            MemoryNode.actor_id.in_({event.actor_id for event in legacy_events}),
+            MemoryNode.scope.in_({event.scope for event in legacy_events}),
+            MemoryNode.created_at >= earliest,
+            MemoryNode.created_at <= latest,
+            MemoryNode.is_current.is_(True),
+            MemoryNode.deleted_at.is_(None),
+            access.clause(),
+        ))).scalars().all()
+        event_groups = {}
+        node_groups = {}
+        for event in legacy_events:
+            metadata = event.event_metadata or {}
+            key = (event.actor_id, event.owner_id, event.scope, metadata["scope_id"])
+            event_groups.setdefault(key, []).append(event)
+        for node in candidates:
+            key = (node.actor_id, node.owner_id, node.scope, node.scope_id)
+            node_groups.setdefault(key, []).append(node)
+
+        for key, grouped_events in event_groups.items():
+            grouped_nodes = node_groups.get(key, [])
+            if not grouped_nodes:
+                continue
+            event_best = {}
+            for event in grouped_events:
+                ranked = sorted(
+                    ((abs((node.created_at - event.timestamp).total_seconds()), node) for node in grouped_nodes),
+                    key=lambda pair: pair[0],
+                )
+                if not ranked or ranked[0][0] > 5:
+                    continue
+                if len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 0.02:
+                    continue
+                event_best[event.id] = ranked[0][1]
+
+            node_best = {}
+            for node in grouped_nodes:
+                ranked = sorted(
+                    ((abs((node.created_at - event.timestamp).total_seconds()), event) for event in grouped_events),
+                    key=lambda pair: pair[0],
+                )
+                if not ranked or ranked[0][0] > 5:
+                    continue
+                if len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 0.02:
+                    continue
+                node_best[node.id] = ranked[0][1].id
+
+            for event_id, node in event_best.items():
+                if node_best.get(node.id) == event_id:
+                    legacy_nodes[event_id] = node
+
+    recent = []
+    for event in events:
+        node = visible_nodes.get(event.memory_id) if event.memory_id is not None else legacy_nodes.get(event.id)
+        recent.append({
+            "id": event.id, "timestamp": event.timestamp, "event_type": event.event_type,
+            "actor_id": event.actor_id, "scope": event.scope,
+            "memory_id": str(node.id) if node is not None else None,
+            "memory_stub": node.stub if node is not None and access.can_see_content(node) else None,
+            "decision": event.decision,
+        })
+    return recent
