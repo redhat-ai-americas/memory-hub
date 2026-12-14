@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from memoryhub_core.exceptions import LastAdminError, ProjectAccessDeniedError
 from memoryhub_core.models.audit import AuditLog
 from memoryhub_core.services.exceptions import CurationBlockedError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -125,16 +126,17 @@ def test_new_routes_require_unambiguous_proxy_principal(client):
 
 def test_project_create_admin_only_and_server_owned(client):
     http, db, set_access = client
-    with patch("src.human_adapters.core_create_project", new_callable=AsyncMock) as create, patch(
-        "src.human_adapters.add_project_member", new_callable=AsyncMock, return_value=True,
-    ):
+    with patch("src.human_adapters.project_governance.create_project", new_callable=AsyncMock) as create:
         assert http.post("/api/projects", json={"name": "p"}).status_code == 403
         set_access(access("admin"))
         response = http.post("/api/projects", json={"name": "new", "members": [{"user_id": "bob", "role": "member"}]})
         assert response.status_code == 201
         assert response.json() == {"name": "new"}
         create.assert_awaited_once()
-        assert create.await_args.args[2:4] == ("tenant-a", "alice")
+        actor, name = create.await_args.args[1:3]
+        assert (actor.actor_id, actor.tenant_id, actor.administers, actor.via, name) == (
+            "alice", "tenant-a", True, "dashboard", "new")
+        assert create.await_args.kwargs["members"] == (("bob", "member"),)
         db.commit.assert_awaited_once()
         assert http.post("/api/projects", json={"name": "x", "tenant_id": "tenant-b"}).status_code == 422
         assert http.post("/api/projects", json={"name": "x", "members": [
@@ -146,8 +148,8 @@ def test_project_list_filters_user_visibility_and_admin_tenant(client):
     http, db, set_access = client
     project = SimpleNamespace(name="p", tenant_id="tenant-a")
     db.execute.side_effect = [result(items=[project])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p", "campaigns": [], "members": 1}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p", "campaigns": [], "members": 1}]), patch(
         "src.human_adapters.project_queries.project_summaries", new_callable=AsyncMock,
         return_value={"p": (1, (0, None), [], None)},
     ):
@@ -170,8 +172,8 @@ def test_project_detail_requires_membership_for_invite_only(client):
     db.execute.side_effect = [result(project), result(items=[])]
     assert http.get("/api/projects/p").status_code == 404
     db.execute.side_effect = [result(project), result(items=[SimpleNamespace(role="member")])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock,
         return_value=[{"user_id": "alice", "role": "member"}],
     ):
@@ -208,8 +210,8 @@ def test_project_focus_history_uses_project_content_grants(client, role, member,
     ]
     focus = MagicMock()
     focus.read_focus_history = AsyncMock(return_value=[{"focus": "search"}, {"focus": "search"}, {"focus": "write"}])
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock, return_value=[],
     ), patch("src.human_adapters._cached_valkey_client", return_value=focus) as valkey:
         response = http.get("/api/projects/p")
@@ -233,8 +235,8 @@ def test_admin_reads_tenant_project_members_without_management_grant(client):
     set_access(access("admin", projects=set(), project_admins=set()))
     project = SimpleNamespace(name="p", tenant_id="tenant-a", invite_only=True)
     db.execute.side_effect = [result(project), result(items=[]), result(items=[])]
-    with patch("src.human_adapters._project_row", new_callable=AsyncMock,
-               return_value={"name": "p"}), patch(
+    with patch("src.human_adapters._project_rows", new_callable=AsyncMock,
+               return_value=[{"name": "p"}]), patch(
         "src.human_adapters.get_project_members", new_callable=AsyncMock,
         return_value=[{"user_id": "bob", "role": "member"}],
     ) as members:
@@ -259,36 +261,36 @@ def test_me_write_capabilities_use_human_memberships_only(client):
 
 
 def test_project_membership_needs_human_project_admin(client):
-    http, db, set_access = client
-    project = SimpleNamespace(name="p", tenant_id="tenant-a")
-    membership = SimpleNamespace(role="admin")
-    db.execute.side_effect = [result(project), result(items=[membership])]
-    with patch("src.human_adapters.add_project_member", new_callable=AsyncMock, return_value=True) as add:
+    http, _db, set_access = client
+    governance = "src.human_adapters.project_governance.add_member"
+    with patch(governance, new_callable=AsyncMock, return_value=True) as add, patch(
+        "src.human_adapters._known_member", new_callable=AsyncMock, return_value=True,
+    ):
         assert http.post("/api/projects/p/members", json={"user_id": "bob"}).status_code == 403
+        add.assert_not_awaited()
         set_access(access("admin"))
-        response = http.post("/api/projects/p/members", json={"user_id": "bob", "role": "member"})
+        response = http.post("/api/projects/p/members", json={"user_id": "bob", "role": "viewer"})
         assert response.status_code == 200
-        assert add.await_args.args[2] == "bob"
+        assert add.await_args.args[2:] == ("p", "bob", "viewer")
         invalid = {"user_id": "bob", "role": "admin", "tenant_id": "tenant-b"}
         assert http.post("/api/projects/p/members", json=invalid).status_code == 422
-    assert "tenant-a" in str(db.execute.await_args_list[0].args[0].compile(compile_kwargs={"literal_binds": True}))
+        # Ownership is granted only through the owner-checked role change.
+        assert http.post("/api/projects/p/members", json={"user_id": "bob", "role": "owner"}).status_code == 422
+        add.side_effect = ProjectAccessDeniedError("p")
+        assert http.post("/api/projects/p/members", json={"user_id": "bob"}).status_code == 403
 
 
 def test_project_self_leave_and_foreign_remove_split(client):
-    http, db, set_access = client
-    project = SimpleNamespace(name="p", tenant_id="tenant-a")
-    membership = SimpleNamespace(role="admin")
-    db.execute.side_effect = [
-        result(project), result(project), result(items=[membership]),
-        result(project), result(items=[membership]), result(project),
-    ]
-    with patch("src.human_adapters.remove_project_member", new_callable=AsyncMock) as remove:
+    http, _db, set_access = client
+    with patch("src.human_adapters.project_governance.remove_member", new_callable=AsyncMock) as remove:
         assert http.delete("/api/projects/p/members/bob").status_code == 403
         assert http.delete("/api/projects/p/members/alice").status_code == 204
         set_access(access("admin"))
         assert http.delete("/api/projects/p/members/bob").status_code == 204
         assert http.delete("/api/projects/p/members/alice").status_code == 403
-        assert [call.args[2] for call in remove.await_args_list] == ["alice", "bob"]
+        assert [call.args[3] for call in remove.await_args_list] == ["alice", "bob"]
+        remove.side_effect = LastAdminError("p")
+        assert http.delete("/api/projects/p/members/bob").status_code == 409
 
 
 def test_memory_create_rejects_spoofing_and_role_inheritance(client):
