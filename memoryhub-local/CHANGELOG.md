@@ -2,6 +2,22 @@
 
 All notable changes to the `memoryhub-local` package.
 
+## [Unreleased]
+
+- Align the dreaming extraction prompt with the canonical extraction guidance
+  ([`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md),
+  version 1.0): no-secrets/sensitive skip rules, no unsupported inferences,
+  qualifier and time-horizon preservation, and an optional `content_type`
+  field per extraction (#686).
+- **Fixed**: extracted memories were stored with the non-canonical
+  `content_type="declarative"`. Extraction now honors the model-supplied
+  `content_type` (one of `experiential`/`knowledge`/`behavioral`/`procedural`,
+  normalized with an `experiential` fallback), and the write path's default
+  matches the cluster edition's `experiential` instead of the stale
+  `declarative` label (#686).
+- The `memory` tool's `content` description references the canonical
+  extraction guidance, matching the cluster edition's tool description (#686).
+
 ## [0.2.1] -- 2026-07-29
 
 - Fix: include `logical_id` in read, write, and update tool responses

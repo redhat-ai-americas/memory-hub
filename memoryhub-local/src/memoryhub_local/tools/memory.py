@@ -55,7 +55,11 @@ async def memory(
     ] = None,
     content: Annotated[
         str | None,
-        Field(description="Memory text. Required for: write. Optional for: update."),
+        Field(description=(
+            "Memory text. Required for: write. Optional for: update. Follow "
+            "prompts/extraction-guidelines.md (version 1.0): write durable "
+            "useful content only and never include secrets."
+        )),
     ] = None,
     scope: Annotated[
         str | None,
@@ -392,7 +396,7 @@ async def _do_write(content, scope, project_id, opts):
             branch_type=opts.get("branch_type"),
             metadata=opts.get("metadata"),
             domains=opts.get("domains"),
-            content_type=opts.get("content_type", "declarative"),
+            content_type=opts.get("content_type", "experiential"),
             driver_id=opts.get("driver_id"),
         )
         return {

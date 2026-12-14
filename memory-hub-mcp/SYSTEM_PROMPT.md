@@ -50,6 +50,8 @@ To revise an existing memory (preserving version history), use `memory(action="u
 
 Write preferences, decisions, architectural choices, tool configurations, and workflow patterns. Skip ephemeral details like "user asked me to read a file."
 
+Follow prompts/extraction-guidelines.md (version 1.0) for the full extract/skip, scope, weight, and content-type rules; write durable useful content only and never include secrets.
+
 Keep memories concise and self-contained -- another agent in a future session should understand them without additional context.
 
 ## Contradiction handling

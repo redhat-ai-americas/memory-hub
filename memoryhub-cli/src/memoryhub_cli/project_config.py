@@ -403,6 +403,9 @@ _HYGIENE_BLOCK = """\
 - DO write preferences, decisions, architectural choices, tool
   configuration, and workflow patterns. Skip ephemeral things like "user
   asked me to read a file."
+- Follow prompts/extraction-guidelines.md (version 1.0) for the full
+  extract/skip, scope, weight, and content-type rules; write durable
+  useful content only and never include secrets.
 - Use `memory(action="update", ...)` (not `memory(action="write", ...)`) to revise an existing
   entry — this preserves version history. Use `memory(action="write", ...)` only for new facts.
 - Set weights deliberately: `1.0` for critical policies, `0.8-0.9` for

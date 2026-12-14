@@ -118,6 +118,61 @@ make local-auth-up
 
 This runs the auth migrations and starts the service at `http://localhost:18081`.
 
+#### Troubleshooting: `uuid_generate_v4()` is missing
+
+If `make local-install` or `make local-auth-up` fails during the auth migration
+with an error like:
+
+```text
+function uuid_generate_v4() does not exist
+```
+
+the PostgreSQL `uuid-ossp` extension is not enabled in the database used by
+the auth migration. The auth schema uses `uuid_generate_v4()` for generated
+IDs. The core schema migration normally enables the extension; if this occurs
+during `make local-install`, verify that the core migration reached the Compose
+database as described below. `make local-auth-up` assumes the database has
+already been initialized by `make local-install`.
+
+```bash
+make local-install
+# or, if you were starting only auth:
+make local-auth-up
+```
+
+The Compose warning `No services to build` is unrelated and does not cause this
+database error. Activating the repository's Python virtual environment is also
+not required; `make local-install` creates and uses it for the core migrations.
+
+#### Troubleshooting: UI graph returns HTTP 500
+
+If the UI reports `Failed to load graph` and the API error mentions that the
+`memory_nodes` relation does not exist, check that the core migrations reached
+the Compose PostgreSQL database. On macOS, `localhost` may resolve to IPv6
+`::1` first, while Compose publishes PostgreSQL on IPv4. If another local
+PostgreSQL server is listening on `::1:5432`, the host-side migration command
+may reach that server instead of the Compose database. Check the listener with
+`lsof -nP -iTCP:5432 -sTCP:LISTEN`. Stop or reconfigure the other server before
+running `make local-install`, or apply the core migrations directly to the
+Compose database with the published IPv4 address:
+
+```bash
+MEMORYHUB_DB_HOST=127.0.0.1 \
+MEMORYHUB_DB_PORT=5432 \
+MEMORYHUB_DB_NAME=memoryhub \
+MEMORYHUB_DB_USER=memoryhub \
+MEMORYHUB_DB_PASSWORD="${MEMORYHUB_DB_PASSWORD:-memoryhub-local}" \
+  .venv/bin/alembic -c alembic.ini upgrade head
+```
+
+Then refresh the UI. Confirm the core schema exists with
+the following command:
+
+```bash
+docker-compose -f compose.yaml exec postgres psql -U memoryhub -d memoryhub \
+  -c "SELECT to_regclass('public.memory_nodes');"
+```
+
 Valkey is also available as an optional Compose profile for queue and
 notification development:
 
@@ -195,3 +250,22 @@ separate disposable database.
 For the full OpenShift deployment, see the [cluster install guide](cluster-install.md).
 The cluster path includes PostgreSQL, MinIO, Valkey, embedding and reranker
 models, the auth service, the MCP server, and the dashboard UI.
+
+
+
+Summary
+Branch: fix/605-integration-plugin-ci (off origin/main), commit 5c959f3 — ci: Run integration plugin test suites in CI (#605), 82 insertions in test.yml.
+
+What it adds:
+
+integration-plugin-changes job — runs the dorny/paths-filter gate on integrations/** and discovers the package matrix at run time (find integrations -maxdepth 2 -name package.json). New host directories are picked up automatically; integrations/common (no manifest) is correctly skipped since both adapters' vitest suites run its tests. On non-PR events it forces changed=true so main pushes always run the tests.
+
+integration-plugin-tests job — matrix from the discovered list, per package: npm ci → npm run typecheck --if-present → npm test → npm run build --if-present, with per-package npm caching. The typecheck and build steps cover what vitest never sees (tsc errors, and the .md?raw loader that only executes at tsup build time — the exact gap #605 flagged as "worth deciding").
+
+Tests Status aggregate — now needs both new jobs and implements the #603 trap fix: when the filter says integrations/** changed, anything other than success (failure, cancellation, wrongful skip) turns the aggregate red. Skipped-because-no-changes still passes.
+
+Validated: YAML parses with all 8 jobs in place; the discovery pipeline dry-runs to ["openclaw","opencode"] on a mock tree containing a manifest-less common/ directory. Both adapters' full suites (167 tests) passed locally earlier today.
+
+One thing I can't verify locally: the workflow's runtime behavior on GitHub's side — the find -printf/jq syntax is GNU-flavored (correct for ubuntu-latest) and the expression syntax follows GH Actions conventions, but the first push is the real test.
+
+When you're ready: I can push the branch and open the PR against redhat-ai-americas/memory-hub (it'll be the first PR the new job actually gates, since it touches integrations/**... well, it touches .github/ — the gate won't fire for this PR itself, but it will for #626 once merged). And move #605 to In Progress on the board whenever gh is available.

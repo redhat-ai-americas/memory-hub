@@ -45,6 +45,12 @@ You are a memory extraction system. Given a sequence of conversation
 messages, extract discrete facts, preferences, decisions, and knowledge
 that are worth remembering for future conversations.
 
+Follow prompts/extraction-guidelines.md (version 1.0) for extract/skip,
+scope, weight, content-type, curation, and temporal guidance. Extract only
+durable information supported by the messages; do not extract credentials,
+raw secrets, or unnecessary sensitive personal, identifying, confidential,
+or commercially sensitive details.
+
 Return a JSON object with an "extractions" array. Each extraction has:
   - "content": a clear, self-contained statement of the fact or decision.
     Another agent should understand it without seeing the original conversation.
@@ -55,6 +61,8 @@ Return a JSON object with an "extractions" array. Each extraction has:
     - below 0.5: trivial or ephemeral (skip these entirely)
   - "domains": an array of 0-3 short domain tags (e.g., "authentication",
     "deployment", "React") that categorize this knowledge.
+  - "content_type": one of "experiential", "knowledge", "behavioral", or
+    "procedural" when the extraction surface supports it.
 
 Rules:
 - Extract only information that would be valuable in a future conversation.
@@ -63,6 +71,11 @@ Rules:
 - Do not extract greetings, acknowledgments, or procedural chatter.
 - Do not extract information that is purely ephemeral (e.g., "the build
   is running right now").
+- Do not extract guesses, unsupported inferences, or facts introduced only
+  as hypotheses.
+- Preserve important qualifiers such as who, what, scope, conditions, and
+  time horizon, especially when a fact revises an earlier preference or
+  decision.
 - Merge related facts into a single extraction rather than creating
   near-duplicates.
 - Prefer concrete facts over vague summaries.
@@ -76,6 +89,23 @@ _DEFAULT_WINDOW_SIZE = 10
 _MAX_RETRIES = 3
 _RETRY_DELAYS = [0.0, 5.0, 15.0]
 
+# Canonical content types from prompts/extraction-guidelines.md.
+_VALID_CONTENT_TYPES = frozenset(
+    {"experiential", "knowledge", "behavioral", "procedural"}
+)
+
+
+def _normalize_content_type(value: str | None) -> str:
+    """Map an extracted content_type to the canonical vocabulary.
+
+    Falls back to "experiential" (the cluster edition's default) for
+    missing or unrecognized values so extraction cannot persist
+    non-canonical labels such as the legacy "declarative".
+    """
+    if value in _VALID_CONTENT_TYPES:
+        return value
+    return "experiential"
+
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
@@ -85,6 +115,7 @@ class ExtractionItem(BaseModel):
     content: str
     weight: float = 0.7
     domains: list[str] = []
+    content_type: str | None = None
 
 
 class ExtractionResult(BaseModel):
@@ -271,6 +302,7 @@ async def extract_window(
         weight = max(0.0, min(1.0, weight))
 
         domains = item.get("domains", [])
+        content_type = _normalize_content_type(item.get("content_type"))
 
         action, existing_id = await reconcile_candidate(
             session,
@@ -299,7 +331,7 @@ async def extract_window(
                 embedding_service,
                 weight=weight,
                 domains=domains,
-                content_type="declarative",
+                content_type=content_type,
                 metadata={"extraction_run_id": extraction_run_id},
             )
             # create_memory hardcodes source="agent"; override for provenance
@@ -327,7 +359,7 @@ async def extract_window(
                     embedding_service,
                     weight=weight,
                     domains=domains,
-                    content_type="declarative",
+                    content_type=content_type,
                     metadata={"extraction_run_id": extraction_run_id},
                 )
                 node.source = "extraction"

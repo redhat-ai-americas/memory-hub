@@ -81,6 +81,7 @@ Published to PyPI as [`memoryhub-cli`](https://pypi.org/project/memoryhub-cli/).
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: The generated rule file's memory-hygiene section references `prompts/extraction-guidelines.md` (version 1.0). Run `memoryhub config regenerate` to refresh an existing rule file.
 - **SessionStart diagnostics (#655)**: Generated hooks explain why MemoryHub
   memories could not be loaded and recommend a recovery action while allowing
   the session to start.
@@ -114,6 +115,12 @@ OpenShift; not published as a package.
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: `memory`, `write_memory`, and
+  `update_memory` content descriptions reference
+  [`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md)
+  (version 1.0) — the canonical contract for what to extract, skip rules,
+  scope, weight bands, and `content_type`. The fact-extraction prompt is
+  aligned with the same guidance.
 - **Actionable tool errors (#655)**: MCP tool failures include structured
   `error` and `next_action` fields, plus readable error text for agents.
 - Contradiction resolution now stages its required audit event in the same
@@ -134,6 +141,13 @@ memory-hub-mcp and memoryhub-auth; not published as a standalone package.
 
 ### [Unreleased]
 
+- **Canonical extraction guidance (#686)**: conversation (dreaming) and
+  entity extraction prompts reference
+  [`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md)
+  (version 1.0) and align their extract/skip, safety, non-invention, and
+  `content_type` rules with it. `tests/test_extraction_guidance.py` pins
+  the guidance version, required sections, and every consumer reference so
+  the pathways cannot silently diverge.
 - Requests (`models/requests.py`, `queries/requests.py`, `services/requests.py`,
   migration `034_requests`): submit, withdraw and the locked decided
   transition for promotion, shared-knowledge, project-access and restore
@@ -196,3 +210,23 @@ Dashboard UI (React frontend + FastAPI backend). Lives in
 
 
 - BFF walker, dashboard views, memory inspector.
+
+## MemoryHub agent-host plugins
+
+OpenClaw and OpenCode integrations live in [`integrations/openclaw/`](integrations/openclaw/)
+and [`integrations/opencode/`](integrations/opencode/). Published as
+`@memory-hub/openclaw-mh-plugin` and `@memory-hub/opencode-mh-plugin`.
+
+### [Unreleased]
+
+- **Shared plugin core (#622)**: Common configuration, MCP client and session
+  lifecycle, tool mapping, and recall logic are bundled with the plugin while
+  host-specific registration and tool result shapes remain in each adapter.
+- **OpenCode V2 compatibility (#622)**: The OpenCode V2 server plugin now
+  exposes the default MemoryHub tool profile with the same recall, protocol
+  injection, and MCP cleanup behavior as the existing plugin path.
+- **OpenClaw recall project context (#622)**: Auto-recall now sends the configured
+  `project_id`, so project defaults affect which memories are returned.
+- **Shared session recovery (#622)**: Both adapters retry once for authentication,
+  expired-session, and lost MCP-session errors. The `session not found` match is
+  retained for the lost sessions after pod restarts documented in #104.

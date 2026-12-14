@@ -178,6 +178,16 @@ except MemoryHubError as exc:
 
 ## API reference
 
+### Extraction guidance
+
+SDK trace extractors follow the canonical MemoryHub guidance in
+[`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md),
+version 1.0. Extractors should use evidence from the trace event, skip
+transient execution state and unsupported inferences, and return no candidate
+when the event contains nothing durable. The guidance also defines scope,
+weight, content type, sensitive-data, and deduplication rules for candidates
+that are passed to the SDK write path.
+
 ### Core operations
 
 | Method | Description |

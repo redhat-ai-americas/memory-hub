@@ -1,4 +1,9 @@
-"""Abstract base class for extraction pipeline stages."""
+"""Abstract base class for extraction pipeline stages.
+
+Implementations should follow the canonical guidance in
+``prompts/extraction-guidelines.md`` (version 1.0), especially its rules for
+durability, non-invention, sensitive data, and empty results.
+"""
 
 from __future__ import annotations
 

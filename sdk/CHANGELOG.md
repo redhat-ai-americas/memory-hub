@@ -6,6 +6,11 @@ All notable changes to the `memoryhub` SDK package.
 
 - Expose MCP tool error recovery guidance through the `next_action` attribute
   on SDK exceptions.
+- Document the canonical extraction guidance
+  ([`prompts/extraction-guidelines.md`](../prompts/extraction-guidelines.md),
+  version 1.0) in the README and the `Extractor` ABC docstring, so trace
+  extractors share the same extract/skip, scope, weight, `content_type`, and
+  sensitive-data rules as the server-side extraction pipelines (#686).
 
 ## [0.16.0] -- 2026-10-13
 
