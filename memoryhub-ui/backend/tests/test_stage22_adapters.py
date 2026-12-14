@@ -270,9 +270,9 @@ def test_export_user_rehydrates_each_row_admin_gets_metadata_csv(client):
     assert "'=CMD()" in response.text and "foreign secret" not in response.text
 
 
-def test_export_rejects_forbidden_state_before_streaming(client):
+def test_export_rejects_quarantined_state_before_streaming(client):
     http, db, _ = client
-    response = http.get("/api/memories/export?tab=deleted")
+    response = http.get("/api/memories/export?tab=quarantined")
     assert response.status_code == 403
     db.execute.assert_not_awaited()
 
@@ -489,16 +489,22 @@ def test_legacy_graph_and_detail_exclude_invalidated_edges(client):
 def test_legacy_history_rechecks_deleted_versions(client):
     http, db, _ = client
     own = node()
-    deleted = node(deleted_at=own.created_at)
-    db.execute.side_effect = [query_result(own), query_result(items=[own, deleted])]
+    deleted = node(deleted_at=own.created_at, content="deleted secret", stub="deleted secret")
+    foreign_deleted = node(owner_id="bob", actor_id="bob", deleted_at=own.created_at,
+                           content="foreign deleted secret", stub="foreign deleted secret")
+    db.execute.side_effect = [query_result(own), query_result(items=[own, deleted, foreign_deleted])]
     versions = [SimpleNamespace(id=own.id, version=1, is_current=True, stub="own stub",
                                 content="own content", created_at=own.created_at),
                 SimpleNamespace(id=deleted.id, version=0, is_current=False,
                                 stub="deleted secret", content="deleted secret",
-                                created_at=deleted.created_at)]
+                                created_at=deleted.created_at),
+                SimpleNamespace(id=foreign_deleted.id, version=0, is_current=False,
+                                stub="foreign deleted secret", content="foreign deleted secret",
+                                created_at=foreign_deleted.created_at)]
     with patch("memoryhub_core.services.memory_views.get_memory_history", new_callable=AsyncMock,
                return_value={"versions": versions}):
         response = http.get(f"/api/memory/{own.id}/history")
     assert response.status_code == 200
-    assert [entry["id"] for entry in response.json()] == [str(own.id)]
-    assert "deleted secret" not in response.text
+    assert [entry["id"] for entry in response.json()] == [str(own.id), str(deleted.id)]
+    assert "deleted secret" in response.text
+    assert "foreign deleted secret" not in response.text

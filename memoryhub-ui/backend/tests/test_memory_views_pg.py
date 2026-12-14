@@ -311,8 +311,15 @@ async def test_who_may_open_a_removed_memory_and_ask_for_it_back(views):
     memory = page["memory"]
     assert (memory["lifecycle"], memory["redacted"], memory["content"]) == ("deleted", True, "")
     assert memory["capabilities"]["request_restore"] is True and memory["capabilities"]["write"] is False
-    # Moderators never review personal memories (#667): there is nothing to ask.
-    assert (await http.get(f"/api/memory/{personal.id}/context")).status_code == 404
+    # Owners retain access to their own deleted personal memory, but cannot
+    # request moderator restoration for personal memories (#667).
+    personal_page = await http.get(f"/api/memory/{personal.id}/context")
+    assert personal_page.status_code == 200
+    personal_memory = personal_page.json()["memory"]
+    assert (personal_memory["lifecycle"], personal_memory["redacted"], personal_memory["content"]) == (
+        "deleted", False, "Personal and removed",
+    )
+    assert personal_memory["capabilities"]["request_restore"] is False
 
     async with views["sessions"]() as db:
         await request_service.create_request(db, Access(principal=Principal("alice", "user", TENANT),

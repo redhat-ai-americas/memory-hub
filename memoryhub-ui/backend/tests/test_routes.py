@@ -34,6 +34,7 @@ def _make_node(**kwargs) -> MagicMock:
         "scope": "project",
         "scope_id": "demo-project",
         "status": "active",
+        "deleted_at": None,
         "tenant_id": "default",
         "weight": 0.8,
         "branch_type": None,

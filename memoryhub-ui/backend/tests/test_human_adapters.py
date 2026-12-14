@@ -714,6 +714,7 @@ def test_browse_user_cannot_request_quarantine_or_see_foreign_row(client):
     foreign = node(owner_id="bob")
     db.execute.side_effect = [
         result(1), result(items=[foreign]), result(1), result(1),
+        result(0),  # the deleted-memory tab count is visible only to this owner
         result(rows=[]), result(rows=[]), result(rows=[]),
         result(rows=[]), result(0), result(0),
     ]
@@ -729,6 +730,7 @@ def test_browse_rejects_unsupported_flag_and_role_spoof_is_inert(client):
     assert http.get("/api/memories/browse?flag=near_duplicate").status_code == 422
     db.execute.side_effect = [
         result(0), result(items=[]), result(0), result(0),
+        result(0),  # the deleted-memory tab count is visible only to this owner
         result(rows=[]), result(rows=[]), result(rows=[]),
         result(rows=[]), result(0), result(0),
     ]
