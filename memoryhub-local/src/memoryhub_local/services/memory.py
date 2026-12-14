@@ -36,7 +36,7 @@ async def create_memory(
     branch_type: str | None = None,
     metadata: dict | None = None,
     domains: list[str] | None = None,
-    content_type: str = "declarative",
+    content_type: str = "experiential",
     driver_id: str | None = None,
     scope_id: str | None = None,
 ) -> MemoryNode:

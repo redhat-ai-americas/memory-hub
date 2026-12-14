@@ -174,6 +174,68 @@ async def test_extract_from_thread_creates_memories(async_session, backend):
 
 
 @pytest.mark.asyncio
+async def test_extraction_honors_canonical_content_type(async_session, backend):
+    """Model-supplied content_type is kept; unknown values fall back.
+
+    Extraction must persist the canonical vocabulary from
+    prompts/extraction-guidelines.md (experiential/knowledge/behavioral/
+    procedural), never the legacy "declarative" label.
+    """
+    embed_svc = MockEmbeddingService()
+    thread_id = await _create_thread_with_messages(
+        async_session,
+        [
+            ("user", "We settled on RRDatabases for the metrics store"),
+            ("assistant", "Noted. The metrics store will use RRDatabases."),
+        ],
+    )
+
+    llm_fn = _mock_llm_fn([
+        {
+            "content": "The metrics store uses RRDatabases",
+            "weight": 0.8,
+            "content_type": "knowledge",
+        },
+        {
+            "content": "The user reviews dashboards every Monday",
+            "weight": 0.7,
+            "content_type": "declarative",  # legacy/non-canonical label
+        },
+        {
+            "content": "The user keeps session notes in a plain text file",
+            "weight": 0.7,
+            # no content_type at all
+        },
+    ])
+
+    result = await extract_from_thread(
+        async_session,
+        thread_id,
+        llm_fn=llm_fn,
+        embedding_service=embed_svc,
+        recall_backend=backend,
+    )
+
+    assert result["extracted_count"] == 3
+
+    nodes = (
+        await async_session.execute(
+            select(MemoryNode).where(
+                MemoryNode.source == "extraction",
+                MemoryNode.tenant_id == TENANT_ID,
+            )
+        )
+    ).scalars().all()
+    by_content = {n.content: n.content_type for n in nodes}
+    assert by_content["The metrics store uses RRDatabases"] == "knowledge"
+    assert by_content["The user reviews dashboards every Monday"] == "experiential"
+    assert (
+        by_content["The user keeps session notes in a plain text file"]
+        == "experiential"
+    )
+
+
+@pytest.mark.asyncio
 async def test_extraction_cursor_advances(async_session, backend):
     """After extraction, the thread cursor should match the last sequence."""
     embed_svc = MockEmbeddingService()
