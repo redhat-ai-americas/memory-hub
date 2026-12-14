@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode
+from memoryhub_core.queries import review_queue as review_queue_queries
 
 
 async def navigation_counts(db: AsyncSession, access: Access):
@@ -22,9 +23,9 @@ async def navigation_counts(db: AsyncSession, access: Access):
             )
         )
     ).scalar_one()
-    review_queue = 0
+    review_queue = sum((await review_queue_queries.open_counts(db, access)).values())
     if access.principal.role == "admin" and access.human_project_admins and "project" in access.moderation_scopes:
-        review_queue = (
+        review_queue += (
             await db.execute(
                 select(func.count())
                 .select_from(ContradictionReport)
