@@ -9,7 +9,7 @@ import { projectsApi } from './projects';
 import { searchApi } from './search';
 import { sessionApi } from './session';
 
-export { ApiError, AUTH_REQUIRED_EVENT, AUTHORIZATION_CHANGED_EVENT } from './http';
+export { ApiError, AUTH_REDIRECT_ATTEMPT_KEY, AUTH_REQUIRED_EVENT, AUTHORIZATION_CHANGED_EVENT } from './http';
 
 /**
  * Every call the dashboard makes, one file per domain. Each one maps to a route
@@ -26,8 +26,9 @@ export const api = {
   ...graphApi,
   ...searchApi,
   ...entitiesApi,
-  ...projectsApi,
   ...identitiesApi,
   ...curationApi,
   ...contradictionsApi,
+  /** Project names for filters on other pages; Projects & teams use `projectsApi` directly. */
+  projects: (mine = false) => projectsApi.list(mine),
 };

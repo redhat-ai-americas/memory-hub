@@ -177,6 +177,21 @@ System-layer rules that ship with MemoryHub:
 
 Note that `secrets_scan` and `pii_scan` are marked `override=true`. Users cannot disable secrets scanning. They can add their own regex rules that whitelist specific patterns (e.g., "AKIA in an example block is fine"), but the base scan always runs.
 
+### Draft rule preview in the dashboard
+
+`POST /api/rules/test` evaluates a draft regex rule against caller-supplied
+sample text. Core uses the same built-in and custom scanners as the write
+pipeline; the preview does not load rules, persist the sample, or emit audit
+events. The response reports a match and its configured action. It does not
+return matching text, which may contain a secret. Embedding drafts return 422:
+the current write pipeline compares a new memory against stored vectors in
+the tenant, so comparing two arbitrary strings would not predict its result.
+The preview rejects actions the regex write pipeline does not implement,
+including `merge` and `decay_weight`, rather than claiming they would run.
+
+The seven-day hit count and batch scan need durable per-rule match records,
+including denied writes. They are separate from this stateless preview.
+
 ## Agent Self-Curation
 
 Every agent that uses MemoryHub contributes to curation from its RBAC-limited perspective. Agents are sensors for above-scope issues and self-curators within their own scope.

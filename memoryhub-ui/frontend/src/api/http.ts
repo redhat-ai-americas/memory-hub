@@ -15,6 +15,7 @@ export class ApiError extends Error {
 /** Fired when the BFF says the dev API-key session is missing or expired. */
 export const AUTH_REQUIRED_EVENT = 'memoryhub:auth-required';
 export const AUTHORIZATION_CHANGED_EVENT = 'memoryhub:authorization-changed';
+export const AUTH_REDIRECT_ATTEMPT_KEY = 'memoryhub.auth-redirect-attempted';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -48,6 +49,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(response.status, detail || response.statusText);
   }
   if (response.status === 204) return undefined as T;
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json') && !contentType.toLowerCase().includes('+json')) {
+    // oauth-proxy can redirect a protected API request to its HTML sign-in
+    // page. fetch follows that redirect, which otherwise looks like a JSON
+    // parse failure and leaves the dashboard stuck on its retry screen.
+    if (response.redirected && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+      throw new ApiError(401, 'OpenShift sign-in is required.');
+    }
+    throw new ApiError(response.status, 'The dashboard backend returned an unexpected response.');
+  }
   return (await response.json()) as T;
 }
 

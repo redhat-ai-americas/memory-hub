@@ -92,6 +92,8 @@ class AuditLog(Base):
         Index("ix_audit_log_event_type_time", "event_type", text("timestamp DESC")),
         Index("ix_audit_log_decision_time", "decision", text("timestamp DESC")),
         Index("ix_audit_log_tenant_time", "tenant_id", text("timestamp DESC")),
+        # Notification feed: a person's events, newest first (migration 035).
+        Index("ix_audit_log_tenant_owner_time", "tenant_id", "owner_id", text("timestamp DESC")),
     )
 
     def __repr__(self) -> str:
