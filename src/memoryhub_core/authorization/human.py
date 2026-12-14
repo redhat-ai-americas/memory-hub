@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, false, or_
 
 from memoryhub_core.models.memory import MemoryNode
 
 ADMIN_MODERATION_SCOPES = frozenset({"project", "campaign", "role", "organizational"})
 ADMIN_VISIBLE_SCOPES = ADMIN_MODERATION_SCOPES
+# Request kinds that publish a memory to a wider scope, and those decided by moderators.
+PUBLISH_REQUESTS = ("promotion", "shared_knowledge")
+MODERATION_REQUESTS = ("restore", "hard_delete")
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,7 @@ class Principal:
     username: str
     role: str
     tenant_id: str
+    user_id: str | None = None
 
 
 @dataclass
@@ -32,6 +36,11 @@ class Access:
     project_admins: set[str] = field(default_factory=set)
     human_projects: set[str] = field(default_factory=set)
     human_project_admins: set[str] = field(default_factory=set)
+    # Owner memberships, viewer (read-only) memberships and archived projects
+    # narrow the grants above; empty sets keep the historical behavior.
+    human_project_owners: set[str] = field(default_factory=set)
+    human_project_viewers: set[str] = field(default_factory=set)
+    archived_projects: set[str] = field(default_factory=set)
     roles: set[str] = field(default_factory=set)
     campaigns: set[str] = field(default_factory=set)
     human_roles: set[str] = field(default_factory=set)
@@ -106,10 +115,28 @@ class Access:
             or (node.scope == "campaign" and node.owner_id in self.human_campaigns)
         )
 
+    def can_write_project(self, name: str) -> bool:
+        """A direct membership that is neither a viewer grant nor on an archived project."""
+        return (
+            name in self.human_projects
+            and name not in self.human_project_viewers
+            and name not in self.archived_projects
+        )
+
+    def can_manage_project(self, name: str) -> bool:
+        """Settings, roles, links and archive state: a dashboard admin who manages the project."""
+        return self.principal.role == "admin" and name in self.human_project_admins
+
+    def can_own_project(self, name: str) -> bool:
+        """Owner-only steps: granting or revoking ownership and deleting the project."""
+        return self.can_manage_project(name) and name in self.human_project_owners
+
     def can_delete(self, node: MemoryNode) -> bool:
         if node.tenant_id != self.principal.tenant_id:
             return False
         if node.status != "active":
+            return False
+        if node.scope == "project" and node.scope_id in self.archived_projects | self.human_project_viewers:
             return False
         authored = node.owner_id in self.identities or getattr(node, "actor_id", None) in self.identities
         project_admin = node.scope == "project" and node.scope_id in self.human_project_admins
@@ -153,11 +180,13 @@ class Access:
             or (not node.is_current)
         ):
             return False
+        if node.scope == "project" and node.scope_id in self.archived_projects:
+            return False
         if self.principal.role == "user":
             return (
                 node.scope == "user"
                 and node.owner_id in self.identities
-                or (node.scope == "project" and node.scope_id in self.human_projects)
+                or (node.scope == "project" and self.can_write_project(node.scope_id))
             )
         return (
             node.scope == "project"
@@ -167,16 +196,82 @@ class Access:
 
     def can_moderate(self, node: MemoryNode) -> bool:
         """Moderation requires an explicit category grant and object authority."""
-        if (
-            self.principal.role != "admin"
-            or node.tenant_id != self.principal.tenant_id
-            or node.deleted_at is not None
-            or (node.scope not in self.moderation_scopes)
-        ):
+        if node.tenant_id != self.principal.tenant_id or node.deleted_at is not None:
             return False
-        if node.scope == "project":
-            return node.scope_id in self.human_project_admins
-        return node.scope == "organizational" and node.owner_id in self.identities
+        return self.moderates_scope(node.scope, node.scope_id, node.owner_id)
+
+    def moderates_scope(self, scope: str | None, scope_id: str | None, owner_id: str | None) -> bool:
+        """Moderation authority over a scope, whatever the memory's current state."""
+        if self.principal.role != "admin" or scope not in self.moderation_scopes:
+            return False
+        if scope == "project":
+            return scope_id in self.human_project_admins
+        return scope == "organizational" and owner_id in self.identities
+
+    def can_decide_request(self, request) -> bool:
+        """Who reviews a request (``models.requests.ReviewRequest``).
+
+        - Joining a project, or publishing a memory into a project: a
+          platform Admin who also manages that project.
+        - Publishing to organizational scope: an Admin with an organizational
+          write grant who may also see the memory's content.
+        - Restoring or hard-deleting a memory: a moderator of its scope.
+
+        Nobody decides their own request. An Admin can decide an owner's
+        request to publish a personal memory, but the transport must redact
+        that memory and its activity until publication (#667). The review
+        queue lists exactly the requests ``review_request_clause`` selects.
+        """
+        if request.tenant_id != self.principal.tenant_id or request.requested_by in self.identities:
+            return False
+        if self.principal.role != "admin":
+            return False
+        if request.kind == "project_access":
+            return request.project_id in self.human_project_admins
+        if request.kind in PUBLISH_REQUESTS:
+            if request.target_scope == "project":
+                return request.target_scope_id in self.human_project_admins
+            return (
+                self.principal.role == "admin"
+                and request.target_scope == "organizational"
+                and "organizational" in self.admin_write_scopes
+                and request.memory_scope == "project"
+                and "project" in self.moderation_scopes
+                and request.memory_scope_id in self.human_projects
+            )
+        if request.kind in MODERATION_REQUESTS:
+            return self.moderates_scope(request.memory_scope, request.memory_scope_id, request.memory_owner_id)
+        return False
+
+    def review_request_clause(self, request):
+        """SQL form of ``can_decide_request`` for the review queue."""
+        if self.principal.role != "admin":
+            return false()
+        options = [
+            and_(request.kind == "project_access", request.project_id.in_(self.human_project_admins)),
+            and_(request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "project",
+                 request.target_scope_id.in_(self.human_project_admins)),
+        ]
+        if "organizational" in self.admin_write_scopes and "project" in self.moderation_scopes:
+            options.append(and_(
+                request.kind.in_(PUBLISH_REQUESTS), request.target_scope == "organizational",
+                request.memory_scope == "project", request.memory_scope_id.in_(self.human_projects),
+            ))
+        moderated = []
+        if "project" in self.moderation_scopes:
+            moderated.append(and_(request.memory_scope == "project",
+                                  request.memory_scope_id.in_(self.human_project_admins)))
+        if "organizational" in self.moderation_scopes:
+            moderated.append(and_(request.memory_scope == "organizational",
+                                  request.memory_owner_id.in_(self.identities)))
+        if moderated:
+            options.append(and_(request.kind.in_(MODERATION_REQUESTS), or_(*moderated)))
+        clause = and_(
+            request.tenant_id == self.principal.tenant_id,
+            request.requested_by.not_in(self.identities),
+            or_(*options) if options else false(),
+        )
+        return clause
 
     def hides_content(self, node: MemoryNode) -> bool:
         if self.principal.role != "admin":
@@ -214,6 +309,21 @@ class Access:
             and self.can_read(node)
             and not self.hides_content(node)
         )
+
+    def can_see_identity_activity(self, identity: str, identity_type: str | None) -> bool:
+        """Per-identity activity: counts, hourly use, last use of a client or key.
+
+        A person sees their own identities. An Admin sees service identities
+        only: a user agent's activity is the activity of the person who runs
+        it (#667).
+        """
+        if self.principal.role == "user":
+            return identity in self.identities
+        return identity_type == "service"
+
+    def can_manage_identity_owners(self) -> bool:
+        """Assigning, changing or clearing the person an agent belongs to is an Admin task."""
+        return self.principal.role == "admin"
 
     def can_edit_entity(self, node: MemoryNode) -> bool:
         return (
