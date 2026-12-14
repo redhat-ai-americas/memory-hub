@@ -634,7 +634,7 @@ const MemoryDetail: React.FC<{ route: HashRoute }> = ({ route }) => {
         <RestoreRequestModal memory={{ id, lifecycle }} onClose={() => setModal(null)} onDone={done} />
       )}
       {modal === 'promote' && m && promoteTargets.length > 0 && (
-        <PromoteRequestModal memory={{ id }} targets={promoteTargets} projects={me?.write?.project_ids ?? []} onClose={() => setModal(null)} onDone={done} />
+        <PromoteRequestModal memory={{ id, scope: m.scope }} targets={promoteTargets} projects={me?.write?.project_ids ?? []} onClose={() => setModal(null)} onDone={done} />
       )}
     </>
   );

@@ -209,7 +209,7 @@ const TARGET_LABEL: Record<string, string> = { project: 'A project', organizatio
 
 /** Ask reviewers to share a memory more widely; the targets come from the memory's capabilities. */
 export const PromoteRequestModal: React.FC<{
-  memory: { id: string };
+  memory: { id: string; scope: string };
   targets: string[];
   projects: string[];
   onClose: () => void;
@@ -235,6 +235,11 @@ export const PromoteRequestModal: React.FC<{
       }}
     >
       Reviewers of the target decide. Until then nothing changes, and agents keep receiving this memory where they do today.
+      {memory.scope === 'user' && needsProject && (
+        <p className="sm muted" role="note">
+          By submitting, you let reviewers authorized for this project see this personal memory in the review request. It remains hidden from the general Admin memory browser.
+        </p>
+      )}
       <div className="f" style={{ marginTop: 12 }}>
         <label htmlFor="promote-target">Share with</label>
         <select id="promote-target" className="in" value={target} onChange={(e) => setTarget(e.target.value)}>
