@@ -12,17 +12,16 @@ A future phase will persist to the PostgreSQL audit table.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
+from memoryhub_core.models.memory import MemoryNode
 from memoryhub_core.services.exceptions import MemoryNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -339,15 +338,11 @@ async def hard_delete_memory(
     if node is None:
         raise MemoryNotFoundError(memory_id)
 
-    # Build audit entry BEFORE delete
+    # Build audit entry from the locked memory before the row is deleted.
     if sanitized_audit:
-        content_hash = hashlib.sha256(
-            node.content.encode("utf-8")
-        ).hexdigest()
         state_before = None
         request_context = {
             "sanitized_audit": True,
-            "content_hash": f"sha256:{content_hash}",
             "reason": reason,
             "incident_reference": incident_reference,
         }
@@ -358,6 +353,17 @@ async def hard_delete_memory(
             "incident_reference": incident_reference,
         }
 
+    # One removal for every path: all versions in both directions and every
+    # descendant, locked first (services.lifecycle). This incident path may
+    # remove personal memories and keeps its own audit records.
+    from memoryhub_core.services.lifecycle import delete_s3_contents, hard_delete
+
+    removed = await hard_delete(
+        session, memory_id=memory_id, tenant_id=tenant_id, actor_id=actor_id, reason=reason,
+        allow_personal=True, audit=False,
+    )
+    if sanitized_audit:
+        request_context["content_hash"] = f"sha256:{removed['content_sha256']}"
     _audit_event(
         operation="hard_delete",
         actor_id=actor_id,
@@ -366,62 +372,12 @@ async def hard_delete_memory(
         state_before=state_before,
         request_context=request_context,
     )
-
-    # Delete relationships where this memory is source or target.
-    # These have ON DELETE CASCADE on the FK, but we do it explicitly
-    # to be safe across database configurations.
-    await session.execute(
-        delete(MemoryRelationship).where(
-            (MemoryRelationship.source_id == memory_id)
-            | (MemoryRelationship.target_id == memory_id)
-        )
-    )
-
-    # Delete child branches (chunks, rationale, etc.)
-    await session.execute(
-        delete(MemoryNode).where(MemoryNode.parent_id == memory_id)
-    )
-
-    # Delete version chain predecessors if they exist
-    # Walk backward to find and delete old versions
-    version_ids = [memory_id]
-    current = node
-    while current.previous_version_id is not None:
-        version_ids.append(current.previous_version_id)
-        prev_stmt = select(MemoryNode).where(
-            MemoryNode.id == current.previous_version_id
-        )
-        prev_result = await session.execute(prev_stmt)
-        current = prev_result.scalar_one_or_none()
-        if current is None:
-            break
-
-    # Delete children of all versions in the chain
-    if len(version_ids) > 1:
-        await session.execute(
-            delete(MemoryNode).where(
-                MemoryNode.parent_id.in_(version_ids),
-                MemoryNode.id.notin_(version_ids),
-            )
-        )
-        # Delete relationships for all versions
-        await session.execute(
-            delete(MemoryRelationship).where(
-                (MemoryRelationship.source_id.in_(version_ids))
-                | (MemoryRelationship.target_id.in_(version_ids))
-            )
-        )
-
-    # Delete the memory node(s) themselves
-    await session.execute(
-        delete(MemoryNode).where(MemoryNode.id.in_(version_ids))
-    )
-
     await session.commit()
+    await delete_s3_contents(removed["s3_refs"])
 
     return {
         "memory_id": str(memory_id),
-        "versions_deleted": len(version_ids),
+        "versions_deleted": removed["versions"],
         "reason": reason,
         "incident_reference": incident_reference,
         "sanitized_audit": sanitized_audit,

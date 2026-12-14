@@ -9,7 +9,7 @@ from memoryhub_core.models.campaign import Campaign, CampaignMembership
 from memoryhub_core.models.conversation import ConversationThread
 from memoryhub_core.models.curation import CuratorRule
 from memoryhub_core.models.memory import MemoryNode
-from memoryhub_core.models.project import Project, ProjectMembership
+from memoryhub_core.models.project import PROJECT_MANAGER_ROLES, Project, ProjectMembership
 from memoryhub_core.models.role import RoleAssignment
 
 
@@ -36,6 +36,7 @@ async def load_human_grants(db: AsyncSession, access: Access) -> Access:
                 ProjectMembership.project_id,
                 ProjectMembership.role,
                 ProjectMembership.user_id,
+                Project.archived_at,
             )
             .join(
                 Project,
@@ -44,16 +45,17 @@ async def load_human_grants(db: AsyncSession, access: Access) -> Access:
             .where(Project.tenant_id == tenant, ProjectMembership.user_id.in_(identities))
         )
     ).all()
-    access.projects = {project_id for project_id, _role, _user_id in memberships}
-    access.project_admins = {project_id for project_id, role, _user_id in memberships if role == "admin"}
-    access.human_projects = {
-        project_id for project_id, _role, user_id in memberships if user_id == access.principal.username
+    access.projects = {project_id for project_id, *_rest in memberships}
+    access.project_admins = {
+        project_id for project_id, role, *_rest in memberships if role in PROJECT_MANAGER_ROLES
     }
-    access.human_project_admins = {
-        project_id
-        for project_id, role, user_id in memberships
-        if user_id == access.principal.username and role == "admin"
-    }
+    mine = [(project_id, role) for project_id, role, user_id, _archived in memberships
+            if user_id == access.principal.username]
+    access.human_projects = {project_id for project_id, _role in mine}
+    access.human_project_admins = {project_id for project_id, role in mine if role in PROJECT_MANAGER_ROLES}
+    access.human_project_owners = {project_id for project_id, role in mine if role == "owner"}
+    access.human_project_viewers = {project_id for project_id, role in mine if role == "viewer"}
+    access.archived_projects = {project_id for project_id, *_rest, archived in memberships if archived is not None}
     role_rows = (
         await db.execute(
             select(RoleAssignment.role_name, RoleAssignment.user_id).where(

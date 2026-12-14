@@ -261,6 +261,10 @@ class MemoryVersionInfo(BaseModel):
     stub: str
     content: str = ""
     expires_at: datetime | None = None
+    # Who wrote this version and with what weight, as on the memory itself.
+    weight: float | None = None
+    actor_id: str | None = None
+    driver_id: str | None = None
 
 
 # -- Curation schemas --

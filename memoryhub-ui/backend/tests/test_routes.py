@@ -34,6 +34,7 @@ def _make_node(**kwargs) -> MagicMock:
         "scope": "project",
         "scope_id": "demo-project",
         "status": "active",
+        "deleted_at": None,
         "tenant_id": "default",
         "weight": 0.8,
         "branch_type": None,
@@ -464,7 +465,7 @@ class TestMemoryHistoryEndpoint:
         app.dependency_overrides[get_settings] = lambda: test_settings
 
         with patch(
-            "src.routes.get_memory_history_service",
+            "memoryhub_core.services.memory_views.get_memory_history",
             new=AsyncMock(return_value=service_result),
         ) as mock_service:
             try:
@@ -505,7 +506,7 @@ class TestMemoryHistoryEndpoint:
         app.dependency_overrides[get_settings] = lambda: test_settings
 
         with patch(
-            "src.routes.get_memory_history_service",
+            "memoryhub_core.services.memory_views.get_memory_history",
             new=AsyncMock(side_effect=MemoryNotFoundError(missing_id)),
         ):
             try:
@@ -1804,7 +1805,7 @@ class TestTenantFiltering:
         app.dependency_overrides[get_settings] = lambda: test_settings
 
         with patch(
-            "src.routes.get_memory_history_service",
+            "memoryhub_core.services.memory_views.get_memory_history",
             new=AsyncMock(return_value=service_result),
         ) as mock_service:
             try:
@@ -1832,7 +1833,7 @@ class TestTenantFiltering:
         app.dependency_overrides[get_settings] = lambda: settings
 
         with patch(
-            "src.routes.get_memory_history_service",
+            "memoryhub_core.services.memory_views.get_memory_history",
             new=AsyncMock(side_effect=MemoryNotFoundError(memory_id)),
         ) as mock_service:
             try:

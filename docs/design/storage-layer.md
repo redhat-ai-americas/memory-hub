@@ -145,7 +145,7 @@ This keeps the common read path fast (no S3 round-trip) while giving agents a cl
 
 ### Version chain in S3
 
-Each version of an S3-backed memory gets its own S3 object, keyed as `{tenant_id}/{memory_id}/{version_id}`. On update, a new S3 object is uploaded and the PostgreSQL row's `content_ref` is updated to point to it. The previous version's S3 object lives until the version expires (TTL-based, governed by the same retention policy as PostgreSQL version rows). On delete, S3 objects for all versions in the chain are removed in a single batch operation.
+Each version of an S3-backed memory gets its own S3 object, keyed as `{tenant_id}/{memory_id}/{version_id}`. On update, a new S3 object is uploaded and the PostgreSQL row's `content_ref` is updated to point to it. The previous version's S3 object lives until the version expires (TTL-based, governed by the same retention policy as PostgreSQL version rows). Soft delete retains all referenced S3 objects so the memory can be restored. Hard delete removes the references from PostgreSQL in its transaction, then deletes the deduplicated S3 keys after commit through the shared lifecycle helper.
 
 ### Semantic chunking
 
