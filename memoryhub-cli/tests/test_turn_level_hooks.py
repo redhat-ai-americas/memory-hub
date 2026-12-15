@@ -363,22 +363,23 @@ class TestMergeSettingsHooksActivity:
         payload = {
             "session_id": "session-activity-hook",
             "cwd": str(tmp_path / "project"),
-            "hook_event_name": "UserPromptSubmit",
-            "prompt": "do not store this prompt",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "mcp__memoryhub__memory",
+            "tool_input": {"action": "write"},
+            "tool_response": {"memory": {"id": "mem-1"}},
         }
         result = runner.invoke(
             app,
-            ["activity-hook", "--event", "user-prompt-submit"],
+            ["activity-hook", "--event", "post-tool-use"],
             input=json.dumps(payload),
-            env={"MEMORYHUB_ACTIVITY_DB": str(tmp_path / "activity.sqlite3")},
+            env={"MEMORYHUB_ACTIVITY_STATE_DIR": str(tmp_path / "state")},
         )
 
         assert result.exit_code == 0
         output = json.loads(result.output)
         context = output["hookSpecificOutput"]["additionalContext"]
-        assert output["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-        assert "0 successful new saves" in context
-        assert "0 successful searches" in context
+        assert output["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+        assert "Saved 1 memory" in context
 
     def test_user_prompt_submit_keeps_rebias_and_adds_activity_hook(self, tmp_path):
         from memoryhub_cli.project_config import merge_settings_hooks

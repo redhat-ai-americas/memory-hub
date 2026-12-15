@@ -3271,11 +3271,11 @@ def activity_hook(
         raise typer.Exit(0)
 
     try:
-        activity_db = os.environ.get("MEMORYHUB_ACTIVITY_DB")
+        activity_state_dir = os.environ.get("MEMORYHUB_ACTIVITY_STATE_DIR")
         context = process_activity_hook(
             event,
             payload,
-            database_path=Path(activity_db) if activity_db else None,
+            state_dir=Path(activity_state_dir) if activity_state_dir else None,
         )
     except Exception as exc:
         _log.debug("activity hook skipped: %s", exc)

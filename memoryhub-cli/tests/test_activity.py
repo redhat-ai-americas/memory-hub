@@ -1,4 +1,4 @@
-"""Tests for client-side MemoryHub activity summaries."""
+"""Tests for client-side MemoryHub activity tracking."""
 
 from __future__ import annotations
 
@@ -7,213 +7,260 @@ import json
 from memoryhub_cli.activity import format_hook_output, process_activity_hook
 
 _BASE_NS = 1_700_000_000_000_000_000
+_NO_WRITE_CONFIG = {"activity_reporting": True}
+_DISABLED_CONFIG = {"activity_reporting": False}
 
 
 def _payload(session_id: str, cwd: str, **values):
     return {"session_id": session_id, "cwd": cwd, **values}
 
 
-def test_tracks_successful_tool_activity_and_stores_end_summary(tmp_path):
-    database = tmp_path / "activity.sqlite3"
+def test_post_tool_use_write_emits_confirmation(tmp_path):
     cwd = str(tmp_path / "project")
-    session = "session-one"
+    session = "s1"
 
-    process_activity_hook(
-        "session-start",
-        _payload(session, cwd, source="startup"),
-        database_path=database,
-        now_ns=_BASE_NS,
-    )
-    search_summary = process_activity_hook(
-        "post-tool-use",
-        _payload(
-            session,
-            cwd,
-            tool_name="mcp__memoryhub__memory",
-            tool_input={"action": "search", "query": "private query text"},
-            tool_response={"results": []},
-        ),
-        database_path=database,
-        now_ns=_BASE_NS + 1,
-    )
-    assert search_summary is not None
-    assert "0 successful new saves" in search_summary
-    assert "1 successful searches" in search_summary
-
-    save_summary = process_activity_hook(
+    result = process_activity_hook(
         "post-tool-use",
         _payload(
             session,
             cwd,
             tool_name="mcp__memoryhub__memory",
             tool_input={"action": "write", "content": "private memory text"},
-            tool_response={"memory": {"id": "mem-1", "content": "private memory text"}},
+            tool_response={"memory": {"id": "mem-1"}},
         ),
-        database_path=database,
-        now_ns=_BASE_NS + 2,
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
     )
-    assert save_summary is not None
-    assert "1 successful new saves" in save_summary
+    assert result == "Saved 1 memory."
 
-    gated_summary = process_activity_hook(
+
+def test_post_tool_use_update_emits_confirmation(tmp_path):
+    cwd = str(tmp_path / "project")
+
+    result = process_activity_hook(
+        "post-tool-use",
+        _payload(
+            "s1",
+            cwd,
+            tool_name="mcp__memoryhub__memory",
+            tool_input={"action": "update"},
+            tool_response={"memory": {"id": "mem-1"}},
+        ),
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
+    )
+    assert result == "Updated 1 memory."
+
+
+def test_post_tool_use_failed_write_returns_none(tmp_path):
+    cwd = str(tmp_path / "project")
+
+    for response in (
+        None,
+        {"isError": True},
+        {"success": False},
+        {"status": "error"},
+        {"memory": None, "curation": {"gated": True}},
+    ):
+        payload = _payload(
+            "s1",
+            cwd,
+            tool_name="mcp__memoryhub__memory",
+            tool_input={"action": "write"},
+        )
+        if response is not None:
+            payload["tool_response"] = response
+        result = process_activity_hook(
+            "post-tool-use",
+            payload,
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+        assert result is None, f"Expected None for response={response}"
+
+
+def test_successful_write_resets_turn_counter_and_suppresses_reminder(tmp_path):
+    cwd = str(tmp_path / "project")
+    session = "s1"
+
+    for turn in range(1, 11):
+        process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+
+    # Trigger a successful write to reset the counter
+    process_activity_hook(
         "post-tool-use",
         _payload(
             session,
             cwd,
             tool_name="mcp__memoryhub__memory",
-            tool_input={"action": "write", "content": "duplicate"},
-            tool_response={"memory": None, "curation": {"gated": True}},
+            tool_input={"action": "write"},
+            tool_response={"memory": {"id": "mem-1"}},
         ),
-        database_path=database,
-        now_ns=_BASE_NS + 3,
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
     )
-    assert gated_summary is None
 
-    process_activity_hook(
-        "session-end",
+    # Next user-prompt-submit should not emit a reminder (counter reset to 1)
+    result = process_activity_hook(
+        "user-prompt-submit",
         _payload(session, cwd),
-        database_path=database,
-        now_ns=_BASE_NS + 4,
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
     )
-    previous = process_activity_hook(
-        "session-start",
-        _payload("session-two", cwd, source="startup"),
-        database_path=database,
-        now_ns=_BASE_NS + 5,
-    )
-    assert previous is not None
-    assert "Previous MemoryHub session" in previous
-    assert "1 successful new saves" in previous
-    assert "1 successful searches" in previous
-
-    stored_data = database.read_bytes()
-    assert b"private query text" not in stored_data
-    assert b"private memory text" not in stored_data
+    assert result is None
 
 
-def test_nudges_every_ten_turns_and_resets_after_a_successful_write(tmp_path):
-    database = tmp_path / "activity.sqlite3"
+def test_nudges_at_ten_turns_without_write(tmp_path):
     cwd = str(tmp_path / "project")
-    session = "session-one"
+    session = "s1"
+
+    result = None
+    for turn in range(1, 11):
+        result = process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+    assert result is not None
+    assert "10 user turns" in result
+    assert "No successful memory write" in result
+
+
+def test_nudges_every_ten_turns(tmp_path):
+    cwd = str(tmp_path / "project")
+    session = "s1"
+
+    for turn in range(1, 21):
+        result = process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+    assert result is not None
+    assert "20 user turns" in result
+
+
+def test_no_reminder_before_ten_turns(tmp_path):
+    cwd = str(tmp_path / "project")
+    session = "s1"
+
+    for turn in range(1, 9):
+        result = process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+        assert result is None, f"Expected None at turn {turn}"
+
+
+def test_cli_write_resets_turn_counter(tmp_path):
+    cwd = str(tmp_path / "project")
+    session = "s1"
+
+    for _ in range(5):
+        process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
+        )
+
     process_activity_hook(
-        "session-start",
-        _payload(session, cwd, source="startup"),
-        database_path=database,
-        now_ns=_BASE_NS,
+        "cli-write",
+        _payload(session, cwd, count=2),
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
     )
 
-    for turn in range(1, 11):
-        summary = process_activity_hook(
+    # Next 9 turns should produce no reminder (counter reset)
+    for _ in range(9):
+        result = process_activity_hook(
             "user-prompt-submit",
-            _payload(session, cwd, prompt=f"private prompt {turn}"),
-            database_path=database,
-            now_ns=_BASE_NS + turn,
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_NO_WRITE_CONFIG,
         )
-    assert summary is not None
-    assert "10 user turns" in summary
+        assert result is None
 
-    process_activity_hook(
+
+def test_activity_reporting_disabled_returns_none(tmp_path):
+    cwd = str(tmp_path / "project")
+    session = "s1"
+
+    for _ in range(10):
+        result = process_activity_hook(
+            "user-prompt-submit",
+            _payload(session, cwd),
+            state_dir=tmp_path,
+            _config=_DISABLED_CONFIG,
+        )
+        assert result is None
+
+    result = process_activity_hook(
         "post-tool-use",
         _payload(
             session,
             cwd,
-            tool_name="mcp__memoryhub__write_memory",
-            tool_input={"content": "saved"},
-            tool_response={"id": "mem-1"},
+            tool_name="mcp__memoryhub__memory",
+            tool_input={"action": "write"},
+            tool_response={"memory": {"id": "mem-1"}},
         ),
-        database_path=database,
-        now_ns=_BASE_NS + 11,
+        state_dir=tmp_path,
+        _config=_DISABLED_CONFIG,
     )
-    next_summary = process_activity_hook(
-        "user-prompt-submit",
-        _payload(session, cwd),
-        database_path=database,
-        now_ns=_BASE_NS + 12,
-    )
-    assert next_summary is not None
-    assert "No successful memory write" not in next_summary
-    stored_data = database.read_bytes()
-    assert b"private prompt" not in stored_data
+    assert result is None
 
 
-def test_counts_cli_searches_and_multiple_extracted_writes(tmp_path):
-    database = tmp_path / "activity.sqlite3"
+def test_success_string_in_content_does_not_trigger_false_negative(tmp_path):
+    """A memory whose content starts with 'Error' must still count as a successful write."""
     cwd = str(tmp_path / "project")
-    session = "session-cli"
-    process_activity_hook(
-        "session-start",
-        _payload(session, cwd, source="startup"),
-        database_path=database,
-        now_ns=_BASE_NS,
-    )
-    process_activity_hook(
-        "cli-search",
-        _payload(session, cwd),
-        database_path=database,
-        now_ns=_BASE_NS + 1,
-    )
-    process_activity_hook(
-        "cli-write",
-        _payload(session, cwd, count=2),
-        database_path=database,
-        now_ns=_BASE_NS + 2,
-    )
+    session = "s1"
 
-    summary = process_activity_hook(
-        "user-prompt-submit",
-        _payload(session, cwd),
-        database_path=database,
-        now_ns=_BASE_NS + 3,
-    )
-    assert summary is not None
-    assert "2 successful new saves" in summary
-    assert "1 successful searches" in summary
-
-
-def test_does_not_count_unconfirmed_or_text_error_tool_results(tmp_path):
-    database = tmp_path / "activity.sqlite3"
-    cwd = str(tmp_path / "project")
-    session = "session-errors"
-    process_activity_hook(
-        "session-start",
-        _payload(session, cwd, source="startup"),
-        database_path=database,
-        now_ns=_BASE_NS,
-    )
-
-    for index, payload in enumerate((
-        {
-            "tool_name": "mcp__memoryhub__memory",
-            "tool_input": {"action": "write"},
-        },
-        {
-            "tool_name": "mcp__memoryhub__memory",
-            "tool_input": {"action": "write"},
-            "tool_response": {
-                "content": [{"type": "text", "text": "Error: request rejected"}],
+    result = process_activity_hook(
+        "post-tool-use",
+        _payload(
+            session,
+            cwd,
+            tool_name="mcp__memoryhub__memory",
+            tool_input={"action": "write"},
+            tool_response={
+                "memory": {
+                    "id": "mem-1",
+                    "content": "Error handling should use retries",
+                }
             },
-        },
-        {
-            "tool_name": "mcp__memoryhub__memory",
-            "tool_input": {"action": "write"},
-            "tool_response": {"isError": True},
-        },
-    ), start=1):
-        assert process_activity_hook(
-            "post-tool-use",
-            _payload(session, cwd, **payload),
-            database_path=database,
-            now_ns=_BASE_NS + index,
-        ) is None
-
-    summary = process_activity_hook(
-        "user-prompt-submit",
-        _payload(session, cwd),
-        database_path=database,
-        now_ns=_BASE_NS + 4,
+        ),
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
     )
-    assert summary is not None
-    assert "0 successful new saves" in summary
+    assert result == "Saved 1 memory."
+
+
+def test_state_not_persisted_to_sqlite(tmp_path):
+    """State must be stored as JSON files, not SQLite."""
+    cwd = str(tmp_path / "project")
+    process_activity_hook(
+        "post-tool-use",
+        _payload(
+            "s1",
+            cwd,
+            tool_name="mcp__memoryhub__memory",
+            tool_input={"action": "write"},
+            tool_response={"memory": {"id": "mem-1"}},
+        ),
+        state_dir=tmp_path,
+        _config=_NO_WRITE_CONFIG,
+    )
+    db_files = list(tmp_path.glob("*.sqlite3")) + list(tmp_path.glob("*.db"))
+    assert not db_files, "SQLite files should not be created"
 
 
 def test_formats_host_hook_context_as_json():
@@ -227,7 +274,5 @@ def test_formats_host_hook_context_as_json():
 
 
 def test_format_hook_output_strips_non_alpha_characters():
-    # Event names from hook payloads may contain hyphens, digits, or other chars;
-    # only alpha characters must appear in the envelope's hookEventName field.
     output = json.loads(format_hook_output("post-tool-use-123", "ctx"))
     assert output["hookSpecificOutput"]["hookEventName"] == "posttooluse"

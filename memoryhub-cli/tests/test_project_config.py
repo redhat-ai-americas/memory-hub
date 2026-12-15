@@ -861,7 +861,7 @@ def test_activity_reporting_guidance_is_in_every_instruction_format(instruction_
     assert '"I saved 2 memories."' in instructions
     assert "Describe successful edits as updates" in instructions
     assert "When the user asks how MemoryHub was used" in instructions
-    assert "Without one, report only successful MemoryHub calls" in instructions
+    assert "Report only successful MemoryHub calls" in instructions
 
 
 def test_render_instructions_raw_no_claude_references():

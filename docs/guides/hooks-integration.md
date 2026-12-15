@@ -64,11 +64,11 @@ With the default Claude Code format, the wizard writes or merges:
 - `.memoryhub/hooks/activity-hook.sh` -- shared activity recorder
 - `.claude/settings.json` and `.codex/hooks.json` -- host hook registrations
 
-The activity hooks report successful saves, updates, and searches, and remind
-an agent after 10 user turns without a successful write or update. Counts and
-timestamps are stored locally in
-`~/.config/memoryhub/activity/activity.sqlite3`; prompts and memory contents
-are not stored. If you choose `--format agents-md`, the CLI prints the
+The activity hooks emit a short confirmation after each successful write or
+update, and remind the agent after 10 user turns without one. Per-session
+state (a turn counter) is stored in
+`~/.config/memoryhub/activity/sessions/`; prompts and memory contents are
+not stored. If you choose `--format agents-md`, the CLI prints the
 framework-neutral instructions for `AGENTS.md` and installs the Codex
 activity hooks. Add the printed instructions to your `AGENTS.md` yourself.
 
@@ -76,15 +76,9 @@ The CLI credentials used by the startup shell hook do not configure the
 MemoryHub MCP server in Claude Code or Codex. Connect the MCP server separately
 so the agent can use MemoryHub tools.
 
-Turn-time hooks provide the activity summary before the agent responds.
-`SessionEnd` cannot add context to a response that has already finished, so it
-stores a local session snapshot for the next session's startup hook. The
-last-write time is the latest successful save or update observed on this
-machine for this project; it may not include activity from another machine.
-
 Commit the generated project configuration, instructions, scripts, and hook
-registrations so collaborators can use the same setup. Keep credentials and
-the local activity database out of the repository.
+registrations so collaborators can use the same setup. Keep credentials out
+of the repository.
 
 ### 3. Review the host hook setup
 
