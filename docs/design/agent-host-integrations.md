@@ -137,6 +137,23 @@ context (this is also what happens when the 15s timeout fires).
   fresh transport the first caller's retry is using. Non-auth errors
   propagate without retry.
 
+## Client-side activity visibility (Claude Code and Codex)
+
+Generated MemoryHub instructions tell every host to report confirmed memory
+saves when relevant. They distinguish new saves from updates and exclude
+failed or curation-gated writes. Claude Code and Codex add project-local hooks
+that observe MemoryHub tool calls. The hooks do not persist prompt text,
+memory content, or tool arguments.
+
+`PostToolUse` emits a short confirmation ("Saved 1 memory." / "Updated 1
+memory.") after a successful write or update and resets the turn counter.
+`UserPromptSubmit` reminds the agent every ten turns without a successful write.
+Session state (the turn counter) is stored as a small JSON file in
+`~/.config/memoryhub/activity/sessions/`, keyed by a hash of the project path
+and host session ID. Failure detection relies on structured MCP error envelopes
+(`isError`, `success`, `ok`, `status`, curation gate) so that memory content
+that resembles an error phrase does not trigger a false negative.
+
 ### What opencode expects of a plugin (loading and packaging)
 
 For reviewers unfamiliar with opencode's plugin model:
