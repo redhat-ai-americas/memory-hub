@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from memoryhub_core.exceptions import ProjectQuotaExceededError
 from memoryhub_core.models.schemas import (
     MemoryNodeCreate,
     MemoryNodeRead,
@@ -126,12 +127,15 @@ async def graduate_memory(
             branch_type="evidence",
             content_type="knowledge",
         )
-        await create_memory(
-            data=evidence_data,
-            session=session,
-            embedding_service=embedding_service,
-            tenant_id=tenant_id,
-            skip_curation=True,
-        )
+        try:
+            await create_memory(
+                data=evidence_data,
+                session=session,
+                embedding_service=embedding_service,
+                tenant_id=tenant_id,
+                skip_curation=True,
+            )
+        except ProjectQuotaExceededError:
+            logger.info("Project memory quota prevented evidence branch for %s", graduated_memory.id)
 
     return graduated_memory

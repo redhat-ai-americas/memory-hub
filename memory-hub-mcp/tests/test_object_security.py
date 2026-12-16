@@ -48,10 +48,17 @@ async def test_object_access_enforces_owner_tenant_and_project_membership():
     assert await memory_object_access(session, claims, cross_tenant) == (False, False)
 
     claims["scopes"].extend(["memory:read:project", "memory:write:project"])
+    async def _project_write_state(_session, _tenant, name, _user, *, lock=False):
+        return (False, "owner") if name == "member-project" else (False, None)
+
     with patch(
         "src.tools._object_access.get_projects_for_user_in_tenant",
         new_callable=AsyncMock,
         return_value={"member-project"},
+    ), patch(
+        "src.tools._object_access.project_queries.project_write_state",
+        new_callable=AsyncMock,
+        side_effect=_project_write_state,
     ):
         assert await memory_object_access(session, claims, _node(scope="project", scope_id="member-project")) == (
             True,
@@ -228,13 +235,18 @@ async def test_checkpoint_denies_foreign_project_and_allows_member():
             side_effect=[set(), {"project-a"}],
         ),
         patch(
+            "src.tools._object_access.project_queries.project_write_state",
+            new_callable=AsyncMock,
+            side_effect=[(False, None), (False, "owner")],
+        ),
+        patch(
             "memoryhub_core.services.checkpoint.upsert_checkpoint",
             new_callable=AsyncMock,
             return_value=(checkpoint, True),
         ) as upsert,
     ):
         opts = {"workflow_name": "run", "state": {"step": 1}, "scope": "project", "scope_id": "project-a"}
-        with pytest.raises(ToolError, match="Not authorized to write"):
+        with pytest.raises(ToolError, match="archived or read-only"):
             await _dispatch_checkpoint(opts, None)
         upsert.assert_not_awaited()
         assert (await _dispatch_checkpoint(opts, None))["created"] is True

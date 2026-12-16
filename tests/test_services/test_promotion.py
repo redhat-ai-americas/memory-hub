@@ -1,6 +1,7 @@
 """Tests for memory promotion service."""
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -257,3 +258,70 @@ async def test_promote_same_scope_raises(async_session, embedding_service):
             tenant_id="default",
             promoted_by="alice",
         )
+
+
+@pytest.mark.asyncio
+async def test_promote_s3_memory_copies_full_content_to_new_s3_object(
+    async_session, embedding_service, monkeypatch,
+):
+    """Promotion must hydrate an S3 source and persist its complete contents."""
+    class FakeS3Adapter:
+        def __init__(self):
+            self.objects = {}
+
+        async def get_content(self, content_ref):
+            return self.objects[content_ref]
+
+        async def put_content(self, tenant_id, memory_id, version_id, content):
+            content_ref = f"{tenant_id}/{memory_id}/{version_id}"
+            self.objects[content_ref] = content
+            return content_ref
+
+    full_content = "A full S3-backed memory, beyond the database preview. " * 8
+    preview_chars = 24
+    source_id = uuid.uuid4()
+    source_ref = "default/source/source"
+    s3 = FakeS3Adapter()
+    s3.objects[source_ref] = full_content
+    source = MemoryNode(
+        id=source_id,
+        logical_id=source_id,
+        content=full_content[:preview_chars],
+        stub="S3 source",
+        scope="user",
+        owner_id="alice",
+        tenant_id="default",
+        weight=0.8,
+        embedding=[0.1] * 384,
+        is_current=True,
+        version=1,
+        storage_type="s3",
+        content_ref=source_ref,
+    )
+    async_session.add(source)
+    await async_session.flush()
+
+    monkeypatch.setattr(
+        "memoryhub_core.services.memory.AppSettings",
+        lambda: SimpleNamespace(
+            s3_threshold_bytes=32,
+            s3_prefix_chars=preview_chars,
+            entity_extraction_enabled=False,
+        ),
+    )
+
+    promoted = await promote_memory(
+        memory_id=source_id,
+        target_scope="organizational",
+        session=async_session,
+        embedding_service=embedding_service,
+        tenant_id="default",
+        promoted_by="alice",
+        owner_id="alice",
+        s3_adapter=s3,
+    )
+
+    assert promoted.storage_type == "s3"
+    assert promoted.content_ref != source_ref
+    assert promoted.content == full_content[:preview_chars]
+    assert s3.objects[promoted.content_ref] == full_content

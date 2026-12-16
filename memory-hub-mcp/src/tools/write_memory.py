@@ -28,10 +28,11 @@ from src.tools._deps import (
     release_db_session,
     resolve_driver_id,
 )
-from src.tools._object_access import memory_object_access
+from src.tools._object_access import memory_object_access, project_write_allowed
 from src.tools._push_helpers import broadcast_after_write
 from src.tools.auth import get_current_user
 
+from memoryhub_core.exceptions import ProjectQuotaExceededError, ProjectReadOnlyError
 from memoryhub_core.models.schemas import MemoryNodeCreate
 from memoryhub_core.services.campaign import get_campaigns_for_project
 from memoryhub_core.services.exceptions import (
@@ -136,6 +137,10 @@ async def _extract_facts_via_sampling(
             upstream_trust_level=upstream_trust_level,
         )
         return count
+    except ProjectQuotaExceededError:
+        await session.rollback()
+        logger.info("Project memory quota deferred fact children for %s", parent_id)
+        return "deferred"
     except Exception as exc:
         logger.warning("Failed to create fact children for %s: %s", parent_id, exc)
         return "deferred"
@@ -486,7 +491,7 @@ async def write_memory(
                         existing = set(user.get("project_memberships", []))
                         existing.add(project_id)
                         user["project_memberships"] = sorted(existing)
-            except ProjectInviteOnlyError as exc:
+            except (ProjectInviteOnlyError, ProjectReadOnlyError) as exc:
                 raise ToolError(str(exc)) from exc
             finally:
                 await release_db_session(gen_for_project)
@@ -510,6 +515,22 @@ async def write_memory(
     gen = None
     try:
         session, gen = await get_db_session()
+
+        if scope == "project" and scope_id_value and not await project_write_allowed(
+            session, claims, scope_id_value,
+        ):
+            await record_audit_event(
+                event_type="memory.write",
+                actor_id=actor_id,
+                driver_id=resolved_driver,
+                scope=scope,
+                owner_id=owner_id,
+                memory_id=None,
+                decision="denied",
+                tenant_id=write_tenant_id,
+                session=session,
+            )
+            raise ToolError(f"Project '{scope_id_value}' is archived or read-only for this identity.")
 
         if not authorize_write(
             claims, scope, owner_id, write_tenant_id,
@@ -764,6 +785,8 @@ async def write_memory(
 
     except ToolError:
         raise
+    except ProjectQuotaExceededError as exc:
+        raise ToolError(str(exc)) from None
     except MemoryNotFoundError:
         raise ToolError(
             f"Parent memory {parent_id} not found. Check the parent_id — "
