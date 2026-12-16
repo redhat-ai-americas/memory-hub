@@ -7,7 +7,11 @@ counts, graph nodes or edges, browse or export rows).
 Uses the repository's integration database (tests/integration/compose.yaml,
 localhost:15433) and skips when it is not reachable:
 
-    podman compose -f tests/integration/compose.yaml up -d
+    export MEMORYHUB_INTEGRATION_POSTGRES_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    export MEMORYHUB_INTEGRATION_S3_ACCESS_KEY="mh$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+    export MEMORYHUB_INTEGRATION_S3_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    export MEMORYHUB_DB_PASSWORD="$MEMORYHUB_INTEGRATION_POSTGRES_PASSWORD"
+    podman compose -f tests/integration/compose.yaml up -d postgres
     cd memoryhub-ui/backend && pytest tests/test_admin_privacy_pg.py
 """
 
@@ -56,7 +60,7 @@ REPO = Path(__file__).resolve().parents[3]
 def _url() -> str:
     env = os.environ.get
     return (f"postgresql+asyncpg://{env('MEMORYHUB_DB_USER', 'memoryhub')}:"
-            f"{env('MEMORYHUB_DB_PASSWORD', 'memoryhub-test')}@{env('MEMORYHUB_DB_HOST', 'localhost')}:"
+            f"{env('MEMORYHUB_DB_PASSWORD', '')}@{env('MEMORYHUB_DB_HOST', 'localhost')}:"
             f"{env('MEMORYHUB_DB_PORT', '15433')}/{env('MEMORYHUB_DB_NAME', 'memoryhub')}")
 
 
@@ -78,7 +82,7 @@ def database():
             pytest.fail("MEMORYHUB_REQUIRE_PG=1 but PostgreSQL is not reachable")
         pytest.skip("Integration PostgreSQL (localhost:15433) is not running")
     env = {**os.environ, "MEMORYHUB_DB_PORT": os.environ.get("MEMORYHUB_DB_PORT", "15433"),
-           "MEMORYHUB_DB_PASSWORD": os.environ.get("MEMORYHUB_DB_PASSWORD", "memoryhub-test")}
+           "MEMORYHUB_DB_PASSWORD": os.environ.get("MEMORYHUB_DB_PASSWORD", "")}
     alembic = shutil.which("alembic")
     assert alembic, "alembic executable is required for PostgreSQL integration tests"
     migrated = subprocess.run([alembic, "upgrade", "head"], cwd=REPO, env=env,

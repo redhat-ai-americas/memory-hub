@@ -269,6 +269,8 @@ async def register_session(
     API-key registration requires a stateful MCP session and fails closed
     without one. For HTTP deployments, configure FastMCP with
     ``stateless_http=False`` so the transport provides a stable session ID.
+    Clients using the modern per-request HTTP protocol must use JWT instead,
+    because API-key session state cannot persist between those requests.
     JWT authentication is carried and verified per request; this tool stores
     optional session and driver metadata for that authenticated connection.
 

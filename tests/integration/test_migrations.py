@@ -14,14 +14,126 @@ which broke conftest's upgrade step and blocked every later schema PR.
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
+import uuid
+from contextlib import closing
 from pathlib import Path
 
+import psycopg2
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from psycopg2 import sql
+from sqlalchemy.engine import URL, make_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_DIR = REPO_ROOT / "alembic" / "versions"
+
+
+def _migration_admin_url() -> URL:
+    """Get an admin connection used only to create/drop the disposable DB."""
+    configured_url = os.environ.get("MEMORYHUB_MIGRATION_DB_ADMIN_URL")
+    if configured_url:
+        return make_url(configured_url).set(drivername="postgresql", database="postgres")
+
+    # Keep the documented local Compose workflow convenient, while refusing
+    # to guess admin credentials for a remote database. The integration runner
+    # requires the explicit URL in external mode.
+    host = os.environ.get("MEMORYHUB_DB_HOST", "localhost")
+    if host not in {"localhost", "127.0.0.1", "::1"}:
+        pytest.fail(
+            "Set MEMORYHUB_MIGRATION_DB_ADMIN_URL to a PostgreSQL admin URL "
+            "for the isolated integration database host."
+        )
+    return URL.create(
+        "postgresql",
+        username=os.environ.get("MEMORYHUB_DB_USER", "memoryhub"),
+        password=os.environ.get("MEMORYHUB_DB_PASSWORD", ""),
+        host=host,
+        port=int(os.environ.get("MEMORYHUB_DB_PORT", "15433")),
+        database="postgres",
+    )
+
+
+@pytest.fixture
+def disposable_migration_database():
+    """Create a unique DB and guarantee it is removed after the round-trip."""
+    database_name = f"memoryhub_migration_it_{uuid.uuid4().hex}"
+    admin_url = _migration_admin_url()
+    admin_dsn = admin_url.render_as_string(hide_password=False)
+
+    try:
+        with closing(psycopg2.connect(admin_dsn)) as connection:
+            connection.autocommit = True
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name))
+                )
+    except psycopg2.Error as exc:
+        pytest.fail(
+            "Could not create the disposable Alembic database "
+            f"({type(exc).__name__}); check MEMORYHUB_MIGRATION_DB_ADMIN_URL "
+            "and its CREATEDB permission."
+        )
+
+    try:
+        yield database_name
+    finally:
+        try:
+            with closing(psycopg2.connect(admin_dsn)) as connection:
+                connection.autocommit = True
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = %s AND pid <> pg_backend_pid()",
+                        (database_name,),
+                    )
+                    cursor.execute(
+                        sql.SQL("DROP DATABASE IF EXISTS {}").format(
+                            sql.Identifier(database_name)
+                        )
+                    )
+        except psycopg2.Error as exc:
+            pytest.fail(
+                "Could not clean up the disposable Alembic database "
+                f"({type(exc).__name__}); remove database {database_name!r} manually."
+            )
+
+
+def _run_alembic(database_name: str, *arguments: str) -> None:
+    """Run one Alembic command against the disposable database only."""
+    admin_url = _migration_admin_url()
+    env = os.environ.copy()
+    env.update(
+        {
+            "MEMORYHUB_DB_HOST": admin_url.host or "localhost",
+            "MEMORYHUB_DB_PORT": str(admin_url.port or 5432),
+            "MEMORYHUB_DB_USER": admin_url.username or "",
+            "MEMORYHUB_DB_PASSWORD": admin_url.password or "",
+            "MEMORYHUB_DB_NAME": database_name,
+        }
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *arguments],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        safe_output = f"{result.stdout}\n{result.stderr}"
+        for secret in {admin_url.password, env["MEMORYHUB_DB_PASSWORD"]}:
+            if secret:
+                safe_output = safe_output.replace(secret, "[REDACTED]")
+        pytest.fail(
+            f"alembic {' '.join(arguments)} failed for disposable database "
+            f"{database_name!r} (exit {result.returncode}). Check that "
+            "MEMORYHUB_MIGRATION_DB_ADMIN_URL uses a PostgreSQL superuser "
+            "with permission to create the pgvector extension:\n"
+            f"{safe_output}"
+        )
 
 
 def _literal(node: ast.AST) -> object:
@@ -139,6 +251,27 @@ def test_every_revision_is_reachable_from_head(
     reachable = {rev.revision for rev in script_directory.walk_revisions("base", head)}
     orphaned = set(on_disk) - reachable
     assert not orphaned, f"Revisions exist on disk but are not reachable from head {head!r}: {sorted(orphaned)}"
+
+
+def test_alembic_upgrade_downgrade_upgrade_round_trip(
+    disposable_migration_database: str,
+    script_directory: ScriptDirectory,
+) -> None:
+    """Exercise real DDL on a throwaway DB without downgrading the suite DB."""
+    _run_alembic(disposable_migration_database, "upgrade", "head")
+    _run_alembic(disposable_migration_database, "downgrade", "-1")
+    _run_alembic(disposable_migration_database, "upgrade", "head")
+
+    admin_url = _migration_admin_url().set(database=disposable_migration_database)
+    with (
+        closing(psycopg2.connect(admin_url.render_as_string(hide_password=False))) as connection,
+        connection.cursor() as cursor,
+    ):
+        cursor.execute("SELECT version_num FROM alembic_version")
+        version = cursor.fetchone()
+
+    assert version is not None
+    assert version[0] == script_directory.get_current_head()
 
 
 def _skip_if_dangling(on_disk: dict[str, tuple[str, ...]]) -> None:

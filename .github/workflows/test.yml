@@ -175,7 +175,7 @@ jobs:
         image: pgvector/pgvector:0.8.2-pg16
         env:
           POSTGRES_USER: memoryhub
-          POSTGRES_PASSWORD: memoryhub-test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-integration-pg
           POSTGRES_DB: memoryhub
         ports:
           - 5432:5432
@@ -235,7 +235,7 @@ jobs:
           MEMORYHUB_DB_HOST: localhost
           MEMORYHUB_DB_PORT: "5432"
           MEMORYHUB_DB_USER: memoryhub
-          MEMORYHUB_DB_PASSWORD: memoryhub-test
+          MEMORYHUB_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-integration-pg
           MEMORYHUB_DB_NAME: memoryhub
           MEMORYHUB_REQUIRE_PG: "1"
         run: cd memoryhub-ui/backend && pytest tests/ -v --tb=short
@@ -253,7 +253,7 @@ jobs:
         image: pgvector/pgvector:0.8.2-pg16
         env:
           POSTGRES_USER: memoryhub
-          POSTGRES_PASSWORD: memoryhub-test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-integration-pg
           POSTGRES_DB: memoryhub
         ports:
           - 5432:5432
@@ -283,8 +283,19 @@ jobs:
           filters: |
             integration:
               - 'src/**'
-              - 'tests/integration/**'
+              - 'pyproject.toml'
+              - 'requirements*.txt'
+              - 'alembic.ini'
               - 'alembic/**'
+              - 'tests/integration/**'
+              - 'memoryhub-auth/**'
+              - 'memory-hub-mcp/**'
+              - 'scripts/run-integration-tests.sh'
+              - 'tests/integration/compose.yaml'
+              - 'Makefile'
+              - 'CONTRIBUTING.md'
+              - 'docs/guides/local-development.md'
+              - '.github/workflows/test.yml'
 
       - name: Set up Python 3.11
         if: github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true'
@@ -292,22 +303,58 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Podman
+        if: github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
       - name: Install dependencies
         if: github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -e '.[dev]'
+          pip install -r memory-hub-mcp/requirements.txt
+
+      - name: Start ephemeral MinIO
+        if: github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true'
+        run: |
+          sudo podman run -d --name memoryhub-integration-minio \
+            -p 9000:9000 \
+            -e MINIO_ROOT_USER=mh${{ github.run_id }} \
+            -e MINIO_ROOT_PASSWORD=${{ github.run_id }}-${{ github.run_attempt }}-integration-s3 \
+            cgr.dev/chainguard/minio@sha256:dc455cdd4db6e390b1b26514f15ff37681a777bf8dab41aac445a0259f751e56 \
+            server /data --console-address :9001
+          for attempt in {1..30}; do
+            if curl --fail --silent http://localhost:9000/minio/health/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MinIO did not become ready." >&2
+          exit 1
 
       - name: Run integration tests
         if: github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true'
         env:
+          MEMORYHUB_INTEGRATION_INFRA: external
+          MEMORYHUB_INTEGRATION_ISOLATED: "1"
           MEMORYHUB_DB_HOST: localhost
           MEMORYHUB_DB_PORT: "5432"
           MEMORYHUB_DB_USER: memoryhub
-          MEMORYHUB_DB_PASSWORD: memoryhub-test
+          MEMORYHUB_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-integration-pg
           MEMORYHUB_DB_NAME: memoryhub
+          MEMORYHUB_MIGRATION_DB_ADMIN_URL: postgresql://memoryhub:${{ github.run_id }}-${{ github.run_attempt }}-integration-pg@localhost:5432/postgres
           MEMORYHUB_VALKEY_URL: redis://localhost:6379/0
-        run: pytest tests/integration/ -v --tb=short
+          MEMORYHUB_S3_ENDPOINT: localhost:9000
+          MEMORYHUB_S3_ACCESS_KEY: mh${{ github.run_id }}
+          MEMORYHUB_S3_SECRET_KEY: ${{ github.run_id }}-${{ github.run_attempt }}-integration-s3
+          MEMORYHUB_S3_SECURE: "false"
+        run: scripts/run-integration-tests.sh
+
+      - name: Stop ephemeral MinIO
+        if: always() && (github.event_name != 'pull_request' || steps.integration-changes.outputs.integration == 'true')
+        run: sudo podman rm -f memoryhub-integration-minio || true
 
   integration-plugin-plan:
     name: Integration Plugin Test Plan

@@ -1,11 +1,12 @@
-# Ephemeral PostgreSQL + pgvector + Valkey for integration testing.
-# Usage: podman-compose -f tests/integration/compose.yaml up -d
+# Ephemeral PostgreSQL + pgvector, Valkey, and MinIO for integration testing.
+# The test runner generates the required ephemeral credentials before starting
+# these services. Run `make test-integration` to manage the full lifecycle.
 services:
   postgres:
     image: pgvector/pgvector:0.8.2-pg16
     environment:
       POSTGRES_USER: memoryhub
-      POSTGRES_PASSWORD: memoryhub-test
+      POSTGRES_PASSWORD: ${MEMORYHUB_INTEGRATION_POSTGRES_PASSWORD:?run make test-integration to generate an ephemeral password}
       POSTGRES_DB: memoryhub
     ports:
       - "15433:5432"
@@ -28,3 +29,17 @@ services:
       interval: 2s
       timeout: 5s
       retries: 10
+
+  minio:
+    # Match the image pinned by deploy/minio/deployment.yaml. This image has
+    # no default server arguments, so the command is explicit here.
+    image: cgr.dev/chainguard/minio@sha256:dc455cdd4db6e390b1b26514f15ff37681a777bf8dab41aac445a0259f751e56
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MEMORYHUB_INTEGRATION_S3_ACCESS_KEY:?run make test-integration to generate ephemeral credentials}
+      MINIO_ROOT_PASSWORD: ${MEMORYHUB_INTEGRATION_S3_SECRET_KEY:?run make test-integration to generate ephemeral credentials}
+    ports:
+      - "19000:9000"
+      - "19001:9001"
+    tmpfs:
+      - /data

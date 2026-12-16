@@ -177,18 +177,32 @@ provided by the local Compose stack.
 
 ## Integration tests
 
-The integration test Compose file remains intentionally ephemeral: it uses
-tmpfs for PostgreSQL and Valkey so test runs do not retain state.
+The integration Compose file is intentionally ephemeral: PostgreSQL and
+Valkey use tmpfs, and MinIO stores data only for the run. The helper starts
+those services, applies the core and auth database migrations, starts the auth
+service and MCP server as local processes, runs the tests, and cleans up the
+processes and containers. Alembic round-trip coverage creates a uniquely named
+database on that disposable PostgreSQL service, then drops it even when a
+migration step fails.
 
 ```bash
-podman compose -f tests/integration/compose.yaml up -d
+pip install -e ".[dev]"
+pip install -r memory-hub-mcp/requirements.txt
 make test-integration
-podman compose -f tests/integration/compose.yaml down
 ```
 
-Use `docker compose` instead when Docker is the local container runtime.
-Development uses the persistent root `compose.yaml`; integration tests use a
-separate disposable database.
+For externally managed integration services, set
+`MEMORYHUB_MIGRATION_DB_ADMIN_URL` to a PostgreSQL superuser URL for the
+isolated test PostgreSQL service. The migration round-trip creates a fresh
+database and installs pgvector in it, which requires superuser access. The
+external integration runner requires `MEMORYHUB_INTEGRATION_ISOLATED=1` and
+this URL before it runs. The migration round-trip never downgrades the shared
+integration database.
+
+In CI, PostgreSQL and Valkey are GitHub service containers and MinIO runs in an
+ephemeral container; the same helper starts auth and MCP against those
+services. Development uses the persistent root `compose.yaml`; integration
+tests use separate disposable services and a separate migration-test database.
 
 ## Cluster edition
 
