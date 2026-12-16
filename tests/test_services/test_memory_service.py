@@ -11,8 +11,9 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from memoryhub_core.exceptions import ProjectQuotaExceededError
 from memoryhub_core.models.contradiction import ContradictionReport
-from memoryhub_core.models.memory import MemoryRelationship
+from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.schemas import (
     MemoryNodeCreate,
     MemoryNodeRead,
@@ -508,6 +509,39 @@ async def test_chunk_children_have_logical_id(async_session, embedding_service):
     for chunk in chunks:
         assert chunk.logical_id is not None, "chunk logical_id must not be None"
         assert chunk.logical_id == chunk.id, "chunk logical_id should equal its own id"
+
+
+async def test_create_memory_propagates_chunk_quota_when_caller_owns_transaction(
+    async_session, embedding_service, monkeypatch,
+):
+    """A chunk quota failure must leave rollback to the outer review decision."""
+    content = _make_oversized_content()
+
+    async def reject_chunks(**kwargs):
+        raise ProjectQuotaExceededError("quota-project", 2)
+
+    monkeypatch.setattr("memoryhub_core.services.memory._create_chunk_children", reject_chunks)
+    data = _make_create_data(
+        content=content,
+        scope=MemoryScope.PROJECT,
+        scope_id="quota-project",
+    )
+
+    with pytest.raises(ProjectQuotaExceededError):
+        await _svc_create_memory(
+            data,
+            async_session,
+            embedding_service,
+            tenant_id=_TEST_TENANT_ID,
+            skip_curation=True,
+            commit=False,
+        )
+
+    assert async_session.in_transaction()
+    row = (await async_session.execute(
+        select(MemoryNode).where(MemoryNode.content == content)
+    )).scalar_one()
+    assert row.scope == "project"
 
 
 async def test_fact_children_have_logical_id(async_session, embedding_service):

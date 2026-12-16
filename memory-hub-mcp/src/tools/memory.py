@@ -689,7 +689,7 @@ async def _dispatch_promote(memory_id, project_id, opts, ctx):
     import uuid as uuid_module
 
     from src.core.authz import get_claims_from_context, get_tenant_filter
-    from src.tools._deps import get_db_session, get_embedding_service, release_db_session
+    from src.tools._deps import get_db_session, get_embedding_service, get_s3_adapter, release_db_session
     from src.tools._object_access import project_write_allowed
 
     from memoryhub_core.exceptions import ProjectQuotaExceededError
@@ -723,6 +723,7 @@ async def _dispatch_promote(memory_id, project_id, opts, ctx):
             promoted_by=promoted_by,
             target_scope_id=target_scope_id,
             project_id=project_id,
+            s3_adapter=get_s3_adapter(),
         )
         return {
             "promoted_memory": {

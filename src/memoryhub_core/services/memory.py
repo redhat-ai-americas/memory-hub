@@ -260,6 +260,11 @@ async def create_memory(
                 commit=commit,
             )
         except ProjectQuotaExceededError:
+            if not commit:
+                # The caller owns this transaction (for example, a review
+                # decision that must commit atomically with the promotion).
+                # Do not roll it back or suppress the quota failure here.
+                raise
             await session.rollback()
             logger.info("Project memory quota prevented chunk children for %s", memory_id)
         except Exception:

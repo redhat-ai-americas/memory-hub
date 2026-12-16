@@ -64,8 +64,9 @@ from memoryhub_core.services.audit import stage_event
 from memoryhub_core.services.embeddings import EmbeddingService
 from memoryhub_core.services.extraction_runner import trigger_extraction
 from memoryhub_core.services.project import get_projects_for_user
-from memoryhub_core.services.promotion import promote_memory
+from memoryhub_core.services.promotion import load_promotion_content, promote_memory
 from memoryhub_core.services.requests import mark_decided, require_decision_reason
+from memoryhub_core.storage.s3 import S3StorageAdapter
 
 _POST_COMMIT_EXTRACTIONS = "memoryhub_review_queue_post_commit_extractions"
 
@@ -166,6 +167,7 @@ async def decide(
     approve: bool,
     reason: str,
     embedding_service: EmbeddingService | None = None,
+    s3_adapter: S3StorageAdapter | None = None,
     lifecycle: LifecycleService | None = None,
 ) -> ReviewRequest:
     """Decide an open request in the caller's transaction (see the module docstring).
@@ -181,6 +183,7 @@ async def decide(
     details = {}
     if approve:
         details = await _apply(session, access, request, embedding_service=embedding_service,
+                               s3_adapter=s3_adapter,
                                lifecycle=lifecycle if lifecycle is not None else default_lifecycle())
     post_commit_extraction = details.pop("_post_commit_extraction", None)
     decided = await mark_decided(
@@ -193,7 +196,7 @@ async def decide(
     return decided
 
 
-async def _apply(session, access: Access, request: ReviewRequest, *, embedding_service, lifecycle) -> dict:
+async def _apply(session, access: Access, request: ReviewRequest, *, embedding_service, s3_adapter, lifecycle) -> dict:
     tenant = request.tenant_id
     reviewer = access.principal.username
     if request.kind in ("promotion", "shared_knowledge"):
@@ -219,16 +222,18 @@ async def _apply(session, access: Access, request: ReviewRequest, *, embedding_s
                 ) from exc
         if embedding_service is None:
             raise DecisionUnavailableError("Publishing a memory needs the embedding service")
+        source_content = await load_promotion_content(node, s3_adapter)
         promoted = await promote_memory(
             node.id, request.target_scope, session, embedding_service, tenant_id=tenant,
             promoted_by=request.requested_by, owner_id=owner,
-            target_scope_id=request.target_scope_id, commit=False,
+            target_scope_id=request.target_scope_id, source_content=source_content,
+            s3_adapter=s3_adapter, commit=False,
         )
         details = {"published_memory_id": str(promoted.id)}
         if AppSettings().entity_extraction_enabled and promoted.scope != "entity":
             details["_post_commit_extraction"] = {
                 "memory_id": promoted.id,
-                "content": promoted.content,
+                "content": source_content,
                 "tenant_id": tenant,
                 "owner_id": promoted.owner_id,
                 "embedding_service": embedding_service,

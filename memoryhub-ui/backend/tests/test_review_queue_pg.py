@@ -243,6 +243,76 @@ async def test_promotion_extraction_runs_only_after_the_review_transaction_commi
     assert str(promoted_ids[0]) == event.event_metadata["published_memory_id"]
 
 
+async def test_s3_promotion_preserves_full_content_for_copy_and_extraction(req, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from memoryhub_core.services import memory as memory_service
+
+    class FakeS3Adapter:
+        def __init__(self):
+            self.objects = {}
+
+        async def get_content(self, content_ref):
+            return self.objects[content_ref]
+
+        async def put_content(self, tenant_id, memory_id, version_id, content):
+            content_ref = f"{tenant_id}/{memory_id}/{version_id}"
+            self.objects[content_ref] = content
+            return content_ref
+
+    full_content = "Full S3-backed source content that must survive publication. " * 6
+    prefix_chars = 28
+    s3 = FakeS3Adapter()
+    settings = SimpleNamespace(
+        entity_extraction_enabled=True,
+        s3_threshold_bytes=32,
+        s3_prefix_chars=prefix_chars,
+    )
+    monkeypatch.setattr(memory_service, "AppSettings", lambda: settings)
+    monkeypatch.setattr(review_queue, "AppSettings", lambda: settings)
+
+    source = await req["seed"](full_content, scope="user", owner="alice", actor="alice")
+    source_ref = f"{TENANT}/{source.id}/source-version"
+    s3.objects[source_ref] = full_content
+    async with req["sessions"]() as db:
+        source_row = await db.get(MemoryNode, source.id)
+        source_row.content = full_content[:prefix_chars]
+        source_row.storage_type = "s3"
+        source_row.content_ref = source_ref
+        await db.commit()
+
+    request_id = await _submit(
+        req, ALICE, kind="promotion", memory_id=source.id,
+        target_scope="organizational",
+    )
+
+    observed = []
+
+    async def observe_committed_copy(**kwargs):
+        promoted = await req["fetch"](kwargs["memory_id"])
+        assert promoted.storage_type == "s3"
+        assert kwargs["content"] == full_content
+        assert s3.objects[promoted.content_ref] == full_content
+        observed.append(kwargs["memory_id"])
+
+    trigger = AsyncMock(side_effect=observe_committed_copy)
+    monkeypatch.setattr(review_queue, "trigger_extraction", trigger)
+    monkeypatch.setattr("memoryhub_core.services.extraction_runner.trigger_extraction", trigger)
+
+    async with req["sessions"]() as db:
+        await review_queue.decide(
+            db, PUBLISHER, request_id, approve=True, reason="Reviewed",
+            embedding_service=MockEmbeddingService(), s3_adapter=s3,
+        )
+        trigger.assert_not_awaited()
+        await db.commit()
+        await review_queue.run_post_commit_work(db)
+
+    trigger.assert_awaited_once()
+    assert len(observed) == 1
+
+
 async def test_organizational_publishing_needs_an_admin_who_can_write_it_and_see_the_memory(req):
     note = await req["seed"]("Atlas deploys on Fridays")
     request_id = await _submit(req, ALICE, kind="shared_knowledge", memory_id=note.id, target_scope="organizational")

@@ -21,9 +21,11 @@ still resolved through ``PATCH /api/contradictions/{id}`` (#738).
 from __future__ import annotations
 
 import uuid
+from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from memoryhub_core.config import MinIOSettings
 from memoryhub_core.exceptions import (
     DecisionUnavailableError,
     DuplicateRequestError,
@@ -40,6 +42,7 @@ from memoryhub_core.models.requests import REQUEST_KINDS, ReviewRequest
 from memoryhub_core.queries import review_queue as queue_queries
 from memoryhub_core.services import review_queue
 from memoryhub_core.services.requests import MAX_REASON, create_hard_delete_request
+from memoryhub_core.storage.s3 import S3StorageAdapter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +55,16 @@ DbDep = Annotated[AsyncSession, Depends(get_db)]
 Page = Annotated[int, Query(ge=1)]
 PerPage = Annotated[int, Query(ge=1, le=queue_queries.MAX_PAGE)]
 Kind = Literal["promotion", "shared_knowledge", "project_access", "restore", "hard_delete", "contradiction"]
+
+
+@lru_cache(maxsize=1)
+def get_review_s3_adapter() -> S3StorageAdapter | None:
+    """Return the configured S3 adapter for promotion of S3-backed memories."""
+    settings = MinIOSettings()
+    return S3StorageAdapter(settings) if settings.access_key else None
+
+
+ReviewS3Dep = Annotated[S3StorageAdapter | None, Depends(get_review_s3_adapter)]
 
 
 class DecisionBody(BaseModel):
@@ -222,10 +235,11 @@ async def review_assign(request_id: uuid.UUID, body: AssignBody, db: DbDep, acce
 
 @router.post("/api/review/{request_id}/decision")
 async def review_decision(request_id: uuid.UUID, body: DecisionBody, db: DbDep, access: AccessDep,
-                          embedding: OptionalEmbeddingDep):
+                          embedding: OptionalEmbeddingDep, s3_adapter: ReviewS3Dep):
     try:
         request = await review_queue.decide(db, access, request_id, approve=body.decision == "approve",
-                                            reason=body.comment, embedding_service=embedding)
+                                            reason=body.comment, embedding_service=embedding,
+                                            s3_adapter=s3_adapter)
         await db.commit()
     except RequestNotFoundError:
         await db.rollback()
