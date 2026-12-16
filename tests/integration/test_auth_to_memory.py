@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import uuid
 from typing import Any
@@ -58,9 +59,15 @@ async def test_auth_issued_api_key_writes_memory_to_postgres(
             assert api_key.startswith("mh-dev-")
 
         # API-key registration is stored against a stateful MCP connection.
-        # FastMCP's default auto mode selects the modern per-request protocol,
-        # which has no reusable session ID for this legacy auth flow.
-        async with Client(mcp_url, mode="legacy") as mcp_client:
+        # FastMCP 4 defaults to stateless HTTP, so select its legacy handshake
+        # when available. FastMCP 3 has no mode parameter and uses that handshake
+        # by default.
+        client_options = (
+            {"mode": "legacy"}
+            if "mode" in inspect.signature(Client).parameters
+            else {}
+        )
+        async with Client(mcp_url, **client_options) as mcp_client:
             registration = _tool_data(
                 await mcp_client.call_tool("register_session", {"api_key": api_key})
             )
