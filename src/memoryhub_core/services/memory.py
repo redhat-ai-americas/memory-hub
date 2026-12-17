@@ -18,6 +18,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.config import AppSettings
+from memoryhub_core.exceptions import ProjectQuotaExceededError
 from memoryhub_core.models.contradiction import ContradictionReport
 from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.schemas import (
@@ -29,6 +30,7 @@ from memoryhub_core.models.schemas import (
 )
 from memoryhub_core.models.utils import generate_stub
 from memoryhub_core.queries import contradictions as contradiction_queries
+from memoryhub_core.queries import projects as project_queries
 from memoryhub_core.queries.deletion import delete_closure
 from memoryhub_core.queries.memories import current_children, mark_deleted, memory_by_id
 from memoryhub_core.queries.mutations import RelationshipBoundaryError, mutation_edges
@@ -80,6 +82,7 @@ async def create_memory(
     skip_curation: bool = False,
     force: bool = False,
     s3_adapter: S3StorageAdapter | None = None,
+    commit: bool = True,
 ) -> tuple[MemoryNodeRead | None, dict]:
     """Create a new memory node.
 
@@ -93,6 +96,12 @@ async def create_memory(
 
     Set ``skip_curation=True`` to bypass the pipeline entirely (used for
     downstream writes from merge operations).
+
+    Set ``commit=False`` to write the node (and its chunks) in the caller's
+    transaction: the service flushes instead of committing, and entity
+    extraction, which reads the committed row, is left to the caller. A
+    review decision uses this to publish a memory and mark the request
+    decided in one commit.
 
     Set ``force=True`` to bypass similarity gate checks (near-duplicate and
     exact-duplicate). Tier 1 regex checks (secrets, PII) are still enforced.
@@ -215,8 +224,15 @@ async def create_memory(
 
         node.relevant_until = classify_temporal(data.content, now)
 
+    scope = data.scope.value if hasattr(data.scope, "value") else data.scope
+    if scope == "project" and data.scope_id:
+        await project_queries.assert_project_memory_capacity(session, tenant_id, data.scope_id)
+
     session.add(node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(node)
 
     # Create semantic chunks for oversized memories so each section is
@@ -241,8 +257,16 @@ async def create_memory(
                 now=now,
                 chunk_target_tokens=data.chunk_target_tokens,
                 chunk_overlap_tokens=data.chunk_overlap_tokens,
+                commit=commit,
             )
+        except ProjectQuotaExceededError:
+            await session.rollback()
+            logger.info("Project memory quota prevented chunk children for %s", memory_id)
         except Exception:
+            if not commit:
+                # In the caller's transaction a failed chunk write cannot be
+                # isolated from the node; let the caller's rollback undo both.
+                raise
             logger.warning(
                 "Failed to create chunks for oversized memory %s; "
                 "memory is saved but only prefix is searchable",
@@ -250,9 +274,11 @@ async def create_memory(
                 exc_info=True,
             )
 
-    # Trigger async entity extraction after the write is committed (#170 Phase 2)
+    # A caller-owned transaction cannot safely schedule extraction until its
+    # outer transaction commits. The review queue schedules it post-commit.
     if (
-        app_settings.entity_extraction_enabled
+        commit
+        and app_settings.entity_extraction_enabled
         and data.scope != "entity"
     ):
         from memoryhub_core.services.extraction_runner import trigger_extraction
@@ -284,6 +310,7 @@ async def _create_chunk_children(
     upstream_trust_level: str = "trusted",
     chunk_target_tokens: int | None = None,
     chunk_overlap_tokens: int | None = None,
+    commit: bool = True,
 ) -> bool:
     """Create semantic chunk children for an oversized memory.
 
@@ -300,6 +327,10 @@ async def _create_chunk_children(
         return False
 
     chunk_embeddings = await embedding_service.embed_batch(chunks)
+    if scope == "project" and scope_id:
+        await project_queries.assert_project_memory_capacity(
+            session, tenant_id, scope_id, additional=len(chunks),
+        )
     for i, (chunk_text, chunk_emb) in enumerate(
         zip(chunks, chunk_embeddings, strict=True)
     ):
@@ -334,7 +365,10 @@ async def _create_chunk_children(
             updated_at=now,
         )
         session.add(chunk_node)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return True
 
 
@@ -369,6 +403,10 @@ async def create_fact_children(
 
     fact_texts = [f["content"] for f in facts]
     fact_embeddings = await embedding_service.embed_batch(fact_texts)
+    if scope == "project" and scope_id:
+        await project_queries.assert_project_memory_capacity(
+            session, tenant_id, scope_id, additional=len(facts),
+        )
 
     for i, (fact, fact_emb) in enumerate(
         zip(facts, fact_embeddings, strict=True)
@@ -758,8 +796,8 @@ async def delete_memory(
     deleted nodes, which are filtered from queries). Returns a summary
     dict with the count of deleted versions.
 
-    When ``s3_adapter`` is provided, also removes S3 objects for any
-    versions that used external storage.
+    External S3 objects are retained so a later restore can make the memory
+    available again. ``s3_adapter`` remains accepted for call compatibility.
 
     Raises MemoryNotFoundError if the node doesn't exist, or
     MemoryAlreadyDeletedError if already soft-deleted.
@@ -767,12 +805,8 @@ async def delete_memory(
     plan = await prepare_memory_delete([memory_id], session, tenant_id, expected_ids=expected_ids)
     version_ids = {n.id for n in await _walk_version_chain(plan.roots[0], session)} & plan.nodes.keys()
     child_ids = plan.nodes.keys() - version_ids
-    s3_refs = await stage_memory_delete(plan, session)
+    await stage_memory_delete(plan, session)
     await session.commit()
-
-    # Clean up S3 objects after successful DB commit
-    if s3_adapter is not None and s3_refs:
-        await s3_adapter.delete_contents(s3_refs)
 
     return {
         "deleted_id": str(memory_id),
@@ -834,16 +868,13 @@ async def prepare_memory_delete(
     return MemoryDeletePlan(tenant_id, roots, found, live)
 
 
-async def stage_memory_delete(plan: MemoryDeletePlan, session: AsyncSession) -> list[str]:
+async def stage_memory_delete(plan: MemoryDeletePlan, session: AsyncSession) -> None:
     """Stage the prepared live set without committing the caller's transaction.
 
-    External objects may be removed by the caller only after a successful
-    commit. Historical deletion timestamps are never overwritten.
+    External objects are deliberately retained for restore. Historical
+    deletion timestamps are never overwritten.
     """
-    refs = {node.content_ref for node in plan.nodes.values()
-            if node.storage_type == "s3" and node.content_ref is not None}
     await mark_deleted(session, list(plan.nodes), plan.tenant_id, datetime.now(UTC))
-    return sorted(refs)
 
 
 async def collect_delete_nodes(
@@ -852,8 +883,9 @@ async def collect_delete_nodes(
     tenant_id: str,
     *,
     seed_locked: bool = False,
+    include_logical_copies: bool = False,
 ) -> dict[uuid.UUID, MemoryNode]:
-    """Collect versions and descendants to any depth for BFF and Core deletes."""
+    """Collect versions and descendants; optionally include copied logical nodes."""
     node_id = node.id
     if not seed_locked:
         node = (await session.execute(memory_by_id(node_id, tenant_id, lock=True))).scalar_one_or_none()
@@ -861,7 +893,9 @@ async def collect_delete_nodes(
         raise MemoryNotFoundError(node_id)
     found = {node.id: node}
     while True:
-        closure = delete_closure({node.id}, tenant_id)
+        closure = delete_closure(
+            {node.id}, tenant_id, include_logical_copies=include_logical_copies,
+        )
         rows = (await session.execute(select(MemoryNode).join(
             closure, closure.c.node_id == MemoryNode.id,
         ).where(MemoryNode.tenant_id == tenant_id).with_for_update(of=MemoryNode))).scalars().all()

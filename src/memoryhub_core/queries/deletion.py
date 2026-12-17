@@ -9,17 +9,20 @@ from memoryhub_core.authorization.human import Access
 from memoryhub_core.models.memory import MemoryNode
 
 
-def delete_closure(roots, tenant: str):
+def delete_closure(roots, tenant: str, *, include_logical_copies: bool = False):
     """The version/descendant closure, shared by capability reads and deletion.
 
     UNION bounds cycles, and the tenant predicate applies at every recursive
     step. Deleted rows stay in the traversal so live descendants are reached.
+    Hard delete can also follow copies sharing a logical ID across parent
+    revisions; capability and soft-delete reads leave that behavior disabled.
     """
     closure = (
         select(
             MemoryNode.id.label("root_id"),
             MemoryNode.id.label("node_id"),
             MemoryNode.previous_version_id,
+            MemoryNode.logical_id,
         )
         .where(MemoryNode.tenant_id == tenant, MemoryNode.id.in_(roots))
         .cte(
@@ -28,20 +31,27 @@ def delete_closure(roots, tenant: str):
         )
     )
     # UNION (not UNION ALL) bounds traversal even if a version chain cycles.
+    recursive_links = [
+        MemoryNode.id == closure.c.previous_version_id,
+        MemoryNode.previous_version_id == closure.c.node_id,
+        MemoryNode.parent_id == closure.c.node_id,
+    ]
+    if include_logical_copies:
+        # A parent revision copies its active branches with the same logical_id
+        # but no previous_version_id. Hard delete must include those copies too.
+        recursive_links.append(MemoryNode.logical_id == closure.c.logical_id)
+
     closure = closure.union(
         select(
             closure.c.root_id,
             MemoryNode.id,
             MemoryNode.previous_version_id,
+            MemoryNode.logical_id,
         )
         .select_from(MemoryNode)
         .join(
             closure,
-            or_(
-                MemoryNode.id == closure.c.previous_version_id,
-                MemoryNode.previous_version_id == closure.c.node_id,
-                MemoryNode.parent_id == closure.c.node_id,
-            ),
+            or_(*recursive_links),
         )
         .where(MemoryNode.tenant_id == tenant)
     )

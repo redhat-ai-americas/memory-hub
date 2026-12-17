@@ -15,6 +15,7 @@ from src.core.authz import AuthenticationError
 from src.tools.manage_project import manage_project
 
 _CLAIMS = {"sub": "wjackson", "tenant_id": "default", "scopes": ["memory:admin"]}
+_GOVERNANCE = "memoryhub_core.services.project_governance"
 
 
 @pytest.fixture(autouse=True)
@@ -142,6 +143,8 @@ class TestListAction:
 
 
 class TestCreateAction:
+    """Create goes through project governance with the agent as actor."""
+
     async def test_create_success(self, monkeypatch):
         class FakeProject:
             name = "new-proj"
@@ -149,10 +152,13 @@ class TestCreateAction:
             invite_only = False
             created_by = "wjackson"
 
-        async def fake_create(session, name, tenant_id, created_by, description, invite_only):
+        seen = {}
+
+        async def fake_create(session, actor, name, *, description, invite_only):
+            seen.update(actor=actor, name=name, description=description, invite_only=invite_only)
             return FakeProject()
 
-        monkeypatch.setattr("src.tools.manage_project.create_project", fake_create)
+        monkeypatch.setattr(_GOVERNANCE + ".create_project", fake_create)
         monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
         monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
 
@@ -160,20 +166,31 @@ class TestCreateAction:
             action="create", project_name="new-proj", description="A new project",
         )
         assert result["project"]["name"] == "new-proj"
-        assert "created" in result["message"].lower() or "Created" in result["message"]
+        assert "created" in result["message"].lower()
+        actor = seen["actor"]
+        assert (actor.actor_id, actor.tenant_id, actor.administers, actor.via) == (
+            "wjackson", "default", True, "mcp")
+        assert seen["name"] == "new-proj"
 
     async def test_create_duplicate(self, monkeypatch):
-        from memoryhub_core.services.exceptions import ProjectAlreadyExistsError
+        from memoryhub_core.exceptions import ProjectAlreadyExistsError
 
-        async def fake_create(session, name, tenant_id, created_by, description, invite_only):
+        async def fake_create(session, actor, name, **kwargs):
             raise ProjectAlreadyExistsError("existing")
 
-        monkeypatch.setattr("src.tools.manage_project.create_project", fake_create)
+        monkeypatch.setattr(_GOVERNANCE + ".create_project", fake_create)
         monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
         monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
 
         with pytest.raises(ToolError, match="already exists"):
             await manage_project(action="create", project_name="existing")
+
+    async def test_create_requires_admin_scope(self, monkeypatch):
+        monkeypatch.setattr("src.tools.manage_project.get_claims_from_context", lambda: {
+            "sub": "wjackson", "tenant_id": "default", "scopes": ["memory:write"],
+        })
+        with pytest.raises(ToolError, match="memory:admin"):
+            await manage_project(action="create", project_name="new-proj")
 
 
 class TestDescribeAction:
@@ -225,216 +242,114 @@ class TestDescribeAction:
 
 
 class TestAddMemberAction:
-    async def test_add_member_open_project_requires_project_admin(self, monkeypatch):
-        class FakeProject:
-            invite_only = False
-            tenant_id = "default"
+    """Membership rules live in project governance; the tool maps its answers."""
 
-        class FakeMembership:
-            role = "member"
-
-        async def fake_get(session, name):
-            return FakeProject()
-
-        monkeypatch.setattr("src.tools.manage_project.get_project", fake_get)
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
+    @pytest.fixture(autouse=True)
+    def db(self, monkeypatch):
         monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
         monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
 
-        with pytest.raises(ToolError, match="Only project admins"):
-            await manage_project(
-                action="add_member", project_name="proj", user_id="newguy",
-            )
+    @pytest.mark.parametrize("role", ["member", "admin", "viewer", "owner"])
+    async def test_every_project_role_reaches_governance(self, monkeypatch, role):
+        seen = {}
 
-    async def test_add_member_requires_caller_membership(self, monkeypatch):
-        """Non-members cannot add users even to open projects."""
-        class FakeProject:
-            invite_only = False
-            tenant_id = "default"
-
-        async def fake_get(session, name):
-            return FakeProject()
-
-        monkeypatch.setattr("src.tools.manage_project.get_project", fake_get)
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(None))
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
-        with pytest.raises(ToolError, match="not a member"):
-            await manage_project(
-                action="add_member", project_name="proj", user_id="newguy",
-            )
-
-    async def test_add_member_invite_only_by_non_admin(self, monkeypatch):
-        class FakeProject:
-            invite_only = True
-            tenant_id = "default"
-
-        class FakeMembership:
-            role = "member"
-
-        async def fake_get(session, name):
-            return FakeProject()
-
-        monkeypatch.setattr("src.tools.manage_project.get_project", fake_get)
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
-        with pytest.raises(ToolError, match="Only project admins"):
-            await manage_project(
-                action="add_member", project_name="proj", user_id="newguy",
-            )
-
-    async def test_add_member_invite_only_by_admin(self, monkeypatch):
-        """Admins can add members to invite-only projects."""
-        class FakeProject:
-            invite_only = True
-            tenant_id = "default"
-
-        class FakeMembership:
-            role = "admin"
-
-        async def fake_get(session, name):
-            return FakeProject()
-
-        async def fake_add(session, name, user_id, added_by, role):
+        async def fake_add(session, actor, name, user_id, role):
+            seen.update(actor=actor, args=(name, user_id, role))
             return True
 
-        monkeypatch.setattr("src.tools.manage_project.get_project", fake_get)
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.add_project_member", fake_add)
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
+        monkeypatch.setattr(_GOVERNANCE + ".add_member", fake_add)
+        result = await manage_project(action="add_member", project_name="proj", user_id="newguy", role=role)
+        assert seen["args"] == ("proj", "newguy", role)
+        assert (seen["actor"].actor_id, seen["actor"].administers, seen["actor"].via) == ("wjackson", True, "mcp")
+        assert f"as {role}" in result["message"]
 
-        result = await manage_project(
-            action="add_member", project_name="proj", user_id="newguy",
-        )
-        assert "newguy" in result["message"]
+    async def test_add_member_requires_admin_scope(self, monkeypatch):
+        monkeypatch.setattr("src.tools.manage_project.get_claims_from_context", lambda: {
+            "sub": "wjackson", "tenant_id": "default", "scopes": ["memory:write"],
+        })
+        monkeypatch.setattr(_GOVERNANCE + ".add_member", _fail("governance must not be reached"))
+        with pytest.raises(ToolError, match="memory:admin"):
+            await manage_project(action="add_member", project_name="proj", user_id="newguy")
+
+    async def test_refusal_from_governance(self, monkeypatch):
+        from memoryhub_core.exceptions import ProjectAccessDeniedError
+
+        monkeypatch.setattr(_GOVERNANCE + ".add_member", _fail(ProjectAccessDeniedError("proj")))
+        with pytest.raises(ToolError, match="Only an owner or project admin"):
+            await manage_project(action="add_member", project_name="proj", user_id="newguy")
+
+    async def test_unknown_project(self, monkeypatch):
+        from memoryhub_core.exceptions import ProjectNotFoundError
+
+        monkeypatch.setattr(_GOVERNANCE + ".add_member", _fail(ProjectNotFoundError("proj")))
+        with pytest.raises(ToolError, match="not found"):
+            await manage_project(action="add_member", project_name="proj", user_id="newguy")
 
     async def test_add_member_already_member(self, monkeypatch):
-        """Adding an existing member returns an informative message."""
-        class FakeProject:
-            invite_only = False
-            tenant_id = "default"
-
-        class FakeMembership:
-            role = "admin"
-
-        async def fake_get(session, name):
-            return FakeProject()
-
-        async def fake_add(session, name, user_id, added_by, role):
-            return False  # already a member
-
-        monkeypatch.setattr("src.tools.manage_project.get_project", fake_get)
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.add_project_member", fake_add)
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
-        result = await manage_project(
-            action="add_member", project_name="proj", user_id="existing",
-        )
+        monkeypatch.setattr(_GOVERNANCE + ".add_member", _fake_return(False))
+        result = await manage_project(action="add_member", project_name="proj", user_id="existing")
         assert "already a member" in result["message"]
 
 
 class TestRemoveMemberAction:
     @pytest.fixture(autouse=True)
-    def project_in_tenant(self, monkeypatch):
-        class FakeProject:
-            tenant_id = "default"
-
-        monkeypatch.setattr("src.tools.manage_project.get_project", _fake_return(FakeProject()))
+    def db(self, monkeypatch):
+        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
+        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
 
     async def test_remove_member_success(self, monkeypatch):
-        """Admin can remove another member."""
-        class FakeMembership:
-            role = "admin"
+        seen = {}
 
-        async def fake_remove(session, name, user_id):
-            pass
+        async def fake_remove(session, actor, name, user_id):
+            seen.update(actor=actor, args=(name, user_id))
 
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.remove_project_member", fake_remove)
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
-        result = await manage_project(
-            action="remove_member", project_name="proj", user_id="leaver",
-        )
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", fake_remove)
+        result = await manage_project(action="remove_member", project_name="proj", user_id="leaver")
         assert "leaver" in result["message"]
+        assert seen["args"] == ("proj", "leaver") and seen["actor"].actor_id == "wjackson"
 
-    async def test_remove_member_requires_admin_for_others(self, monkeypatch):
-        """Non-admins cannot remove other users."""
-        class FakeMembership:
-            role = "member"
-
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
-        with pytest.raises(ToolError, match="Only project admins"):
-            await manage_project(
-                action="remove_member", project_name="proj", user_id="other",
-            )
-
-    async def test_remove_self_allowed_for_non_admin(self, monkeypatch):
-        """Users can remove themselves from a project."""
-        async def fake_remove(session, name, user_id):
-            pass
-
-        monkeypatch.setattr("src.tools.manage_project.remove_project_member", fake_remove)
+    async def test_remove_others_requires_admin_scope(self, monkeypatch):
         monkeypatch.setattr("src.tools.manage_project.get_claims_from_context", lambda: {
             "sub": "wjackson", "tenant_id": "default", "scopes": [],
         })
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", _fail("governance must not be reached"))
+        with pytest.raises(ToolError, match="memory:admin"):
+            await manage_project(action="remove_member", project_name="proj", user_id="other")
 
-        # Caller is "wjackson" (from _CLAIMS), removing self
-        result = await manage_project(
-            action="remove_member", project_name="proj", user_id="wjackson",
-        )
+    async def test_remove_self_allowed_without_admin_scope(self, monkeypatch):
+        seen = {}
+
+        async def fake_remove(session, actor, name, user_id):
+            seen["actor"] = actor
+
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", fake_remove)
+        monkeypatch.setattr("src.tools.manage_project.get_claims_from_context", lambda: {
+            "sub": "wjackson", "tenant_id": "default", "scopes": [],
+        })
+        result = await manage_project(action="remove_member", project_name="proj", user_id="wjackson")
         assert "wjackson" in result["message"]
+        assert seen["actor"].administers is False
 
     async def test_remove_member_not_found(self, monkeypatch):
-        """Removing a non-member raises ToolError."""
-        from memoryhub_core.services.exceptions import MembershipNotFoundError
+        from memoryhub_core.exceptions import MembershipNotFoundError
 
-        class FakeMembership:
-            role = "admin"
-
-        async def fake_remove(session, name, user_id):
-            raise MembershipNotFoundError(name, user_id)
-
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.remove_project_member", fake_remove)
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", _fail(MembershipNotFoundError("proj", "ghost")))
         with pytest.raises(ToolError, match="not a member"):
-            await manage_project(
-                action="remove_member", project_name="proj", user_id="ghost",
-            )
+            await manage_project(action="remove_member", project_name="proj", user_id="ghost")
 
     async def test_remove_last_admin(self, monkeypatch):
-        from memoryhub_core.services.exceptions import LastAdminError
+        from memoryhub_core.exceptions import LastAdminError
 
-        class FakeMembership:
-            role = "admin"
-
-        async def fake_remove(session, name, user_id):
-            raise LastAdminError(name)
-
-        monkeypatch.setattr("src.tools.manage_project._get_membership", _fake_return(FakeMembership()))
-        monkeypatch.setattr("src.tools.manage_project.remove_project_member", fake_remove)
-        monkeypatch.setattr("src.tools.manage_project.get_db_session", _fake_db_session)
-        monkeypatch.setattr("src.tools.manage_project.release_db_session", _fake_release)
-
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", _fail(LastAdminError("proj")))
         with pytest.raises(ToolError, match="Cannot remove the last admin"):
-            await manage_project(
-                action="remove_member", project_name="proj", user_id="lastadmin",
-            )
+            await manage_project(action="remove_member", project_name="proj", user_id="lastadmin")
+
+    async def test_remove_last_owner(self, monkeypatch):
+        from memoryhub_core.exceptions import LastOwnerError
+
+        monkeypatch.setattr(_GOVERNANCE + ".remove_member", _fail(LastOwnerError("proj")))
+        with pytest.raises(ToolError, match="last owner"):
+            await manage_project(action="remove_member", project_name="proj", user_id="owner")
 
 
 # ---------------------------------------------------------------------------
@@ -443,8 +358,11 @@ class TestRemoveMemberAction:
 
 
 class _FakeSession:
-    """Minimal session stand-in that supports commit()."""
+    """Minimal session stand-in that supports commit() and rollback()."""
     async def commit(self):
+        pass
+
+    async def rollback(self):
         pass
 
     async def execute(self, stmt):
@@ -462,6 +380,13 @@ async def _fake_db_session():
 
 async def _fake_release(gen):
     pass
+
+
+def _fail(error):
+    """Return an async function that raises ``error`` (an exception, or a message for AssertionError)."""
+    async def _inner(*args, **kwargs):
+        raise error if isinstance(error, Exception) else AssertionError(error)
+    return _inner
 
 
 def _fake_return(value):

@@ -129,7 +129,8 @@ async def test_bootstrap_endpoints_use_existing_oauth_proxy_contract_and_real_co
     app.dependency_overrides[get_access] = lambda: access
     app.dependency_overrides[get_principal] = lambda: access.principal
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[_db_result(scalar=4), _db_result(scalar=2)])
+    db.execute = AsyncMock(side_effect=[_db_result(scalar=4), _db_result(items=[("promotion", 2)]),
+                                        _db_result(scalar=0)])
     app.dependency_overrides[get_db] = lambda: db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         status = await client.get("/api/auth/status")
@@ -144,9 +145,9 @@ async def test_bootstrap_endpoints_use_existing_oauth_proxy_contract_and_real_co
     assert features.json() == {}
     assert logout.json() == {"ok": True, "redirect": "/oauth/sign_out", "method": "GET"}
     assert unsupported_login.status_code == 405
-    review_sql = str(db.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": True}))
+    review_sql = str(db.execute.await_args_list[1].args[0].compile(compile_kwargs={"literal_binds": True}))
     assert "tenant-a" in review_sql and "p1" in review_sql
-    assert "driver_id IS NULL" in review_sql and "actor_id IS NULL" in review_sql
+    assert "review_requests.state = 'open'" in review_sql
 
 
 def test_delete_requires_concrete_project_grant_for_both_roles():

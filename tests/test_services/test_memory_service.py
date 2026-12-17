@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from memoryhub_core.models.contradiction import ContradictionReport
-from memoryhub_core.models.memory import MemoryRelationship
+from memoryhub_core.models.memory import MemoryNode, MemoryRelationship
 from memoryhub_core.models.schemas import (
     MemoryNodeCreate,
     MemoryNodeRead,
@@ -2162,8 +2162,8 @@ async def test_update_memory_oversized_no_s3_retires_old_chunks(async_session, e
 # -- delete_memory: two-tier storage --
 
 
-async def test_delete_memory_s3_removes_objects(async_session, embedding_service):
-    """Deleting an S3-backed memory cleans up the S3 objects."""
+async def test_soft_delete_s3_retains_objects_for_restore(async_session, embedding_service):
+    """Soft-deleting an S3-backed memory leaves its content available for restore."""
     s3 = MockS3Adapter()
     data = _make_create_data(content=_make_oversized_content())
     result, _ = await create_memory(data, async_session, embedding_service, s3_adapter=s3)
@@ -2174,8 +2174,84 @@ async def test_delete_memory_s3_removes_objects(async_session, embedding_service
 
     await _svc_delete_memory(result.id, async_session, s3_adapter=s3)
 
-    assert content_ref in s3.deleted, "S3 object should be deleted"
-    assert content_ref not in s3.store, "S3 object should be removed from store"
+    assert content_ref not in s3.deleted, "soft delete must retain the S3 object"
+    assert content_ref in s3.store, "the retained object must remain available for restore"
+
+
+async def test_hard_delete_removes_s3_branch_copies_across_parent_versions(
+    async_session, embedding_service, monkeypatch,
+):
+    """A copied branch shares its logical ID and S3 object with the old parent version."""
+    from memoryhub_core.services import lifecycle
+
+    root, _ = await create_memory(
+        _make_create_data(content="Root version one", scope=MemoryScope.ORGANIZATIONAL),
+        async_session,
+        embedding_service,
+    )
+    branch, _ = await create_memory(
+        _make_create_data(
+            content="Branch content before update",
+            scope=MemoryScope.ORGANIZATIONAL,
+            parent_id=root.id,
+            branch_type="rationale",
+        ),
+        async_session,
+        embedding_service,
+    )
+    content_ref = "default/shared-branch-object"
+    branch_row = await async_session.get(MemoryNode, branch.id)
+    branch_row.content = "Branch preview"
+    branch_row.storage_type = "s3"
+    branch_row.content_ref = content_ref
+    await async_session.commit()
+
+    next_root = await update_memory(
+        root.id,
+        MemoryNodeUpdate(content="Root version two"),
+        async_session,
+        embedding_service,
+    )
+    copies = (await async_session.execute(
+        select(MemoryNode).where(
+            MemoryNode.logical_id == branch.id,
+            MemoryNode.parent_id == next_root.id,
+        )
+    )).scalars().all()
+    assert len(copies) == 1
+    assert copies[0].content_ref == content_ref
+    assert copies[0].previous_version_id is None
+
+    class FakeS3Adapter:
+        def __init__(self):
+            self.deleted = []
+
+        async def get_content(self, ref):
+            assert ref == content_ref
+            return "Full branch content from S3"
+
+        async def delete_contents(self, refs):
+            self.deleted.extend(refs)
+
+    storage = FakeS3Adapter()
+    monkeypatch.setattr(lifecycle, "get_s3_storage_adapter", lambda: storage)
+    removed = await lifecycle.hard_delete(
+        async_session,
+        memory_id=branch.id,
+        tenant_id=_TEST_TENANT_ID,
+        actor_id="admin",
+        reason="Remove the branch",
+        audit=False,
+    )
+    await async_session.commit()
+    await lifecycle.delete_s3_contents(removed["s3_refs"])
+
+    surviving = (await async_session.execute(
+        select(MemoryNode).where(MemoryNode.logical_id == branch.id)
+    )).scalars().all()
+    assert surviving == []
+    assert removed["removed"] == 2
+    assert storage.deleted == [content_ref]
 
 
 async def test_delete_memory_inline_no_s3_cleanup(async_session, embedding_service):
