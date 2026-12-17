@@ -31,7 +31,7 @@ import hashlib
 import uuid
 from functools import lru_cache
 
-from sqlalchemy import delete, or_, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memoryhub_core.authorization.human import Access
@@ -117,8 +117,10 @@ async def hard_delete(
     """
     root = await _locked_root(session, memory_id, tenant_id, access, action="hard delete",
                               allow_personal=allow_personal)
-    closure = await collect_delete_nodes(root, session, tenant_id, seed_locked=True)
-    refs = sorted({n.content_ref for n in closure.values() if n.storage_type == "s3" and n.content_ref})
+    closure = await collect_delete_nodes(
+        root, session, tenant_id, seed_locked=True, include_logical_copies=True,
+    )
+    refs = {n.content_ref for n in closure.values() if n.storage_type == "s3" and n.content_ref}
     content_hash = await _content_hash(root)
     await session.execute(delete(ReconciliationDecision).where(
         ReconciliationDecision.tenant_id == tenant_id,
@@ -127,6 +129,11 @@ async def hard_delete(
     ))
     await session.execute(delete(MemoryNode).where(MemoryNode.tenant_id == tenant_id, MemoryNode.id.in_(closure)))
     await session.flush()
+    if refs:
+        remaining_refs = set((await session.execute(
+            select(MemoryNode.content_ref).where(MemoryNode.content_ref.in_(refs))
+        )).scalars())
+        refs.difference_update(remaining_refs)
     versions = sum(1 for node in closure.values() if node.parent_id is None)
     if audit:
         stage_event(session, actor_id=actor_id, tenant_id=tenant_id, event_type="memory.hard_deleted",
@@ -134,7 +141,7 @@ async def hard_delete(
                     metadata={"removed": len(closure), "versions": versions, "content_sha256": content_hash,
                               "reason": reason})
     return {"memory_id": str(root.id), "removed": len(closure), "versions": versions,
-            "s3_refs": refs, "content_sha256": content_hash}
+            "s3_refs": sorted(refs), "content_sha256": content_hash}
 
 
 def _current_restored_nodes(batch: dict[uuid.UUID, MemoryNode], root_heads: set[uuid.UUID]) -> set[uuid.UUID]:

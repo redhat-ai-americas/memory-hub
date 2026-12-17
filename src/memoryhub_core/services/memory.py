@@ -883,8 +883,9 @@ async def collect_delete_nodes(
     tenant_id: str,
     *,
     seed_locked: bool = False,
+    include_logical_copies: bool = False,
 ) -> dict[uuid.UUID, MemoryNode]:
-    """Collect versions and descendants to any depth for BFF and Core deletes."""
+    """Collect versions and descendants; optionally include copied logical nodes."""
     node_id = node.id
     if not seed_locked:
         node = (await session.execute(memory_by_id(node_id, tenant_id, lock=True))).scalar_one_or_none()
@@ -892,7 +893,9 @@ async def collect_delete_nodes(
         raise MemoryNotFoundError(node_id)
     found = {node.id: node}
     while True:
-        closure = delete_closure({node.id}, tenant_id)
+        closure = delete_closure(
+            {node.id}, tenant_id, include_logical_copies=include_logical_copies,
+        )
         rows = (await session.execute(select(MemoryNode).join(
             closure, closure.c.node_id == MemoryNode.id,
         ).where(MemoryNode.tenant_id == tenant_id).with_for_update(of=MemoryNode))).scalars().all()
